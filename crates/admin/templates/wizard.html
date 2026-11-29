@@ -1,0 +1,8 @@
+{% extends "base.html" %}
+{% block title %}{{ title }} - {{ shell.brand }}{% endblock %}
+{% block content %}
+<div class="lat-toolbar"><h1>{{ title }}</h1></div>
+<div class="lat-card lat-wizard-page">
+{{ step|safe }}
+</div>
+{% endblock %}

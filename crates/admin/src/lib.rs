@@ -73,6 +73,7 @@ mod upload;
 mod users;
 pub mod widget;
 mod widgets;
+pub mod wizard;
 
 /// The axum a contributed route must build against.
 ///
@@ -128,6 +129,12 @@ pub trait AdminRegistry {
     fn add_bulk_action(&mut self, action: bulk::BulkActionReg);
     /// Adds a counter, nameable by a menu entry's or a settings item's `counter`.
     fn add_counter(&mut self, counter: counter::CounterReg);
+    /// Adds a guided setup. See [`wizard::Wizard`].
+    fn add_wizard(&mut self, wizard: wizard::Wizard);
+    /// Adds a check a wizard step can name.
+    fn add_wizard_check(&mut self, check: wizard::WizardCheckReg);
+    /// Adds what a wizard's Finish can run.
+    fn add_wizard_finish(&mut self, finish: wizard::WizardFinishReg);
     /// Allows the public site to load from `source` in one part of its content
     /// security policy: a statistics script, a font host, a payment frame.
     /// The admin's policy stays as it is. See [`policy`].
@@ -190,6 +197,15 @@ impl AdminRegistry for laterite_core::Registry {
     }
     fn add_counter(&mut self, counter: counter::CounterReg) {
         self.add(counter);
+    }
+    fn add_wizard(&mut self, wizard: wizard::Wizard) {
+        self.add(wizard);
+    }
+    fn add_wizard_check(&mut self, check: wizard::WizardCheckReg) {
+        self.add(check);
+    }
+    fn add_wizard_finish(&mut self, finish: wizard::WizardFinishReg) {
+        self.add(finish);
     }
     fn add_bulk_action(&mut self, action: bulk::BulkActionReg) {
         self.add(action);
@@ -403,6 +419,7 @@ pub(crate) struct AdminState {
     pub(crate) option_sources: Arc<options::OptionRegistry>,
     /// Counters a menu entry or a settings item names.
     pub(crate) counters: Arc<counter::CounterRegistry>,
+    pub(crate) wizards: Arc<wizard::Wizards>,
     /// Handlers a list's bulk action names.
     pub(crate) bulk_actions: Arc<bulk::BulkRegistry>,
     /// The resources whose records the command palette finds, each through
@@ -480,6 +497,7 @@ impl AdminState {
             option_sources: Arc::new(options::OptionRegistry::new()),
             counters: Arc::new(counter::CounterRegistry::new()),
             bulk_actions: Arc::new(bulk::BulkRegistry::new()),
+            wizards: Arc::default(),
             palette: Arc::new(Vec::new()),
             route_map: Arc::new(Vec::new()),
             registry_summary: Arc::new(Vec::new()),
@@ -2210,6 +2228,12 @@ pub struct Contributions {
     pub option_sources: Vec<options::OptionSourceReg>,
     /// Numbers shown beside menu entries and settings items; see [`counter`].
     pub counters: Vec<counter::CounterReg>,
+    /// Guided setups. See [`wizard::Wizard`].
+    pub wizards: Vec<wizard::Wizard>,
+    /// Checks wizard steps name.
+    pub wizard_checks: Vec<wizard::WizardCheckReg>,
+    /// What wizards' Finish runs.
+    pub wizard_finishes: Vec<wizard::WizardFinishReg>,
     /// Handlers for lists' own bulk actions; see [`bulk`].
     pub bulk_actions: Vec<bulk::BulkActionReg>,
     /// Origins the public site may load from; see [`policy`].
@@ -2282,6 +2306,9 @@ pub fn router(
         picker_sources: app_picker_sources,
         option_sources: app_option_sources,
         counters: app_counters,
+        wizards: app_wizards,
+        wizard_checks: app_wizard_checks,
+        wizard_finishes: app_wizard_finishes,
         bulk_actions: app_bulk_actions,
         site_sources,
         persisters: app_persisters,
@@ -2575,6 +2602,21 @@ pub fn router(
         }
     }
     let counters = Arc::new(counters);
+    let wizards = Arc::new(wizard::Wizards::build(
+        app_wizards,
+        app_wizard_checks,
+        app_wizard_finishes,
+    ));
+    for w in wizards.wizards.values() {
+        if let Some(p) = &w.permission {
+            if !permission_known(&permission_codes, p) {
+                panic!(
+                    "wizard `{}` names the permission `{p}`, which nothing registered",
+                    w.key
+                );
+            }
+        }
+    }
     let mut bulk_actions = bulk::BulkRegistry::new();
     for reg in app_bulk_actions {
         let name = reg.name.clone();
@@ -3043,6 +3085,7 @@ pub fn router(
         pickers,
         option_sources,
         counters,
+        wizards,
         bulk_actions,
         palette: Arc::new(palette_sources),
         overrides: Arc::new(field::NoOverrides),
@@ -3409,6 +3452,11 @@ pub fn router(
             ),
         "backend.manage_users",
     ));
+    // A guided setup, gated by its own permission inside the handler.
+    protected = protected.route(
+        &format!("{admin_path}/wizards/{{key}}"),
+        get(wizard::open).post(wizard::advance),
+    );
     // The plugins screen lists the installed plugins and toggles each on or off
     // (an intent applied on the next boot), gated by its own permission.
     protected = protected.merge(guard_with_permission(
@@ -8164,6 +8212,7 @@ mod tests {
             option_sources: Arc::new(options::OptionRegistry::new()),
             counters: Arc::new(counter::CounterRegistry::new()),
             bulk_actions: Arc::new(bulk::BulkRegistry::new()),
+            wizards: Arc::default(),
             palette: Arc::new(Vec::new()),
             route_map: Arc::new(Vec::new()),
             registry_summary: Arc::new(Vec::new()),

@@ -32,6 +32,7 @@
 - [Boards](admin/boards.md)
 - [Charts](admin/charts.md)
 - [Settings Models](admin/settings.md)
+- [Wizards](admin/wizards.md)
 - [Parameters](admin/parameters.md)
 - [Logs](admin/logs.md)
 - [Developer Section](admin/developer.md)

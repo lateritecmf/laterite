@@ -1,0 +1,20 @@
+<div class="lat-wizard" data-wizard="{{ key }}">
+  <ol class="lat-wizard__steps" aria-label='{{ shell.t("Steps") }}'>
+    {% for m in marks %}<li class="lat-wizard__mark {{ m.state }}"{% if m.state == "is-current" %} aria-current="step"{% endif %}><span class="lat-wizard__num">{{ loop.index }}</span><span class="lat-wizard__name">{{ m.title }}</span></li>{% endfor %}
+  </ol>
+  <form class="lat-wizard__form" method="post" action="{{ action }}" hx-post="{{ action }}" hx-target="closest .lat-wizard" hx-swap="outerHTML">
+    {% include "_csrf.html" %}
+    <input type="hidden" name="_state" value="{{ sealed }}">
+    <p class="lat-wizard__count">{{ shell.tf("Step {n} of {m}", [("n", number as i64), ("m", count as i64)]) }}</p>
+    <h3 class="lat-wizard__title">{{ step_title }}</h3>
+    {% for p in paragraphs %}<p class="lat-wizard__text">{{ p }}</p>{% endfor %}
+    {% if !links.is_empty() %}<p class="lat-wizard__links">{% for l in links %}<a href="{{ l.url }}" target="_blank" rel="noopener noreferrer">{{ l.label }} {{ shell.icon("external-link")|safe }}</a>{% endfor %}</p>{% endif %}
+    {% if let Some((src, alt)) = image %}<figure class="lat-wizard__shot"><a href="{{ src }}" target="_blank" rel="noopener"><img src="{{ src }}" alt="{{ alt }}" loading="lazy"></a></figure>{% endif %}
+    {% if let Some(e) = error %}<div class="lat-alert" role="alert">{{ e }}</div>{% endif %}
+    {% if !fields.is_empty() %}<div class="lat-fields">{% for field in fields %}{% include "_settings_field.html" %}{% endfor %}</div>{% endif %}
+    <div class="lat-wizard__actions">
+      {% if !first %}<button class="lat-btn lat-btn--ghost" type="submit" name="_go" value="back" formnovalidate>{{ shell.t("Back") }}</button>{% endif %}
+      <button class="lat-btn lat-btn--primary" type="submit" name="_go" value="next">{% if last %}{{ shell.t("Finish") }}{% else %}{{ shell.t("Next") }}{% endif %}</button>
+    </div>
+  </form>
+</div>

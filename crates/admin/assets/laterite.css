@@ -190,6 +190,21 @@ a:hover{color:var(--text-link-hover);text-decoration:underline;text-underline-of
 .lat-colour{display:flex;gap:8px;align-items:center;max-width:220px}
 .lat-colour__pick{flex:0 0 38px;width:38px;height:38px;padding:2px;border:1px solid var(--border-input);border-radius:var(--radius-control,6px);background:var(--surface-input);cursor:pointer}
 .lat-colour.is-empty .lat-colour__pick{opacity:.35}
+.lat-dialog--wizard{width:min(720px,calc(100vw - 32px))}
+.lat-wizard__steps{display:flex;flex-wrap:wrap;gap:6px 14px;margin:0 0 16px;padding:0;list-style:none;font-size:var(--fs-12);color:var(--text-muted)}
+.lat-wizard__mark{display:flex;align-items:center;gap:6px}
+.lat-wizard__num{display:inline-flex;align-items:center;justify-content:center;width:20px;height:20px;border-radius:999px;border:1px solid var(--border-subtle);font-size:var(--fs-11)}
+.lat-wizard__mark.is-current{color:var(--text-body);font-weight:var(--fw-semibold)}
+.lat-wizard__mark.is-current .lat-wizard__num{background:var(--accent);border-color:var(--accent);color:#fff}
+.lat-wizard__mark.is-done .lat-wizard__num{border-color:var(--accent);color:var(--accent)}
+.lat-wizard__count{margin:0;font-size:var(--fs-11);letter-spacing:var(--ls-caps);text-transform:uppercase;color:var(--text-muted)}
+.lat-wizard__title{margin:2px 0 8px}
+.lat-wizard__text{margin:0 0 10px;line-height:1.55}
+.lat-wizard__links{display:flex;flex-wrap:wrap;gap:12px;margin:0 0 12px}
+.lat-wizard__links svg{width:12px;height:12px;vertical-align:-1px}
+.lat-wizard__shot{margin:0 0 14px}
+.lat-wizard__shot img{display:block;max-width:100%;border:1px solid var(--border-subtle);border-radius:var(--radius-md)}
+.lat-wizard__actions{display:flex;justify-content:flex-end;gap:8px;margin-top:16px}
 .lat-sidebar__heading{padding:12px 16px 4px;font-size:var(--fs-11);font-weight:var(--fw-semibold);letter-spacing:var(--ls-caps-wide);text-transform:uppercase;color:var(--bone-500)}
 .lat-sidebar__ruler,.lat-drawer__ruler{margin:8px 16px;border:0;border-top:1px solid var(--alpha-bone-08)}
 .lat-sidebar__primary{display:flex;justify-content:center;gap:8px;margin:10px 14px}

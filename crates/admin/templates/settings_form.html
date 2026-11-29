@@ -43,10 +43,14 @@
     <button class="lat-btn lat-btn--ghost" type="submit" data-lat-confirm='{{ shell.t("Put every field on this screen back to its default? What is saved here now is discarded.") }}'>{{ shell.t("Reset to defaults") }}</button>
   </form>
   {% for a in actions %}
+  {% if a.wizard %}
+  <a class="lat-btn lat-btn--primary" href="{{ a.path }}" data-lat-wizard>{{ a.label }}</a>
+  {% else %}
   <form method="post" action="{{ a.path }}">
     {% include "_csrf.html" %}
     <button class="lat-btn lat-btn--secondary" type="submit">{{ a.label }}</button>
   </form>
+  {% endif %}
   {% endfor %}
 </div>
 {% endblock %}

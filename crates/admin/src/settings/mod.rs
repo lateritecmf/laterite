@@ -216,11 +216,14 @@ pub struct SettingsTab {
 
 /// A secondary action on a settings screen.
 #[derive(Debug, Clone, Serialize)]
+#[non_exhaustive]
 pub struct SettingsAction {
     /// The button's label, localized at render.
     pub label: Text,
     /// The path the button posts to, under the admin root (`/settings/mail/test`).
     pub path: String,
+    /// The [wizard](crate::wizard::Wizard) the button opens, in place of a post.
+    pub wizard: Option<String>,
 }
 
 /// The longest a settings description may be: two lines of the context sidebar,
@@ -303,6 +306,19 @@ impl SettingsItem {
         self.actions.push(SettingsAction {
             label: label.into(),
             path: path.into(),
+            wizard: None,
+        });
+        self
+    }
+
+    /// A button that opens the [wizard](crate::wizard::Wizard) at `key` in a
+    /// dialog.
+    pub fn wizard(mut self, label: impl Into<Text>, key: impl Into<String>) -> Self {
+        let key = key.into();
+        self.actions.push(SettingsAction {
+            label: label.into(),
+            path: format!("/wizards/{key}"),
+            wizard: Some(key),
         });
         self
     }
@@ -1092,6 +1108,7 @@ fn build(
             .map(|a| ActionView {
                 label: shell.tt(&a.label),
                 path: format!("{}{}", shell.base, a.path),
+                wizard: a.wizard.is_some(),
             })
             .collect(),
         shell: shell.clone(),
@@ -1192,6 +1209,8 @@ struct TabView {
 struct ActionView {
     label: String,
     path: String,
+    /// Opens a wizard in place of a post.
+    wizard: bool,
 }
 
 #[cfg(test)]

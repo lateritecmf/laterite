@@ -761,6 +761,9 @@ impl Bootstrap {
         let option_sources = contributions.take::<crate::options::OptionSourceReg>();
         let site_sources = contributions.take::<crate::policy::SiteSource>();
         let counters = contributions.take::<crate::counter::CounterReg>();
+        let wizards = contributions.take::<crate::wizard::Wizard>();
+        let wizard_checks = contributions.take::<crate::wizard::WizardCheckReg>();
+        let wizard_finishes = contributions.take::<crate::wizard::WizardFinishReg>();
         let bulk_actions = contributions.take::<crate::bulk::BulkActionReg>();
         let persisters = contributions.take::<crate::persist::PersisterReg>();
         let mut listeners = contributions.take::<laterite_core::ModelListenerReg>();
@@ -964,6 +967,9 @@ impl Bootstrap {
                 option_sources,
                 site_sources,
                 counters,
+                wizards,
+                wizard_checks,
+                wizard_finishes,
                 bulk_actions,
                 persisters,
                 listeners,

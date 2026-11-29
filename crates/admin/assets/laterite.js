@@ -1,5 +1,11 @@
 // Laterite admin: shared behaviour and the widget (island) lifecycle.
 
+// Whether a modal dialog is open, which holds the keyboard: page-wide
+// shortcuts leave the keys to it.
+function latUnderModal() {
+  try { return !!document.querySelector('dialog:modal'); } catch (e) { return !!document.querySelector('dialog[open]'); }
+}
+
 function latModeGlyph(m) {
   return m === 'light' ? '☀' : m === 'dark' ? '☾' : '◐';
 }
@@ -2176,6 +2182,31 @@ window.lat.widget('colour', function (root) {
   shown();
 });
 
+// Wizards: a link carrying data-lat-wizard opens its steps in a dialog, each
+// step posted and swapped in place; with no script the link opens the steps
+// as a page. Closing the dialog drops what was entered.
+document.addEventListener('click', function (e) {
+  var link = e.target.closest && e.target.closest('a[data-lat-wizard]');
+  if (!link || !window.htmx || e.metaKey || e.ctrlKey || e.shiftKey) return;
+  var dialog = document.getElementById('lat-wizard-dialog');
+  if (!dialog) {
+    dialog = document.createElement('dialog');
+    dialog.id = 'lat-wizard-dialog';
+    dialog.className = 'lat-dialog lat-dialog--wizard';
+    dialog.innerHTML = '<div class="lat-dialog__head"><h2></h2><button type="button" class="lat-dialog__close" data-lat-dialog-close>&times;</button></div><div class="lat-dialog__body" data-wizard-body></div>';
+    dialog.querySelector('.lat-dialog__close').setAttribute('aria-label', document.body.getAttribute('data-lat-cancel') || 'Close');
+    dialog.addEventListener('close', function () { dialog.querySelector('[data-wizard-body]').innerHTML = ''; });
+    document.body.appendChild(dialog);
+  }
+  if (typeof dialog.showModal !== 'function') return;
+  e.preventDefault();
+  dialog.querySelector('h2').textContent = link.textContent.trim();
+  var body = dialog.querySelector('[data-wizard-body]');
+  body.innerHTML = '';
+  window.htmx.ajax('GET', link.getAttribute('href'), { target: body, swap: 'innerHTML' });
+  dialog.showModal();
+});
+
 // Form tabs: one pane of a form's tab set shows at a time. A tab opens on a
 // click, on the arrow keys from the strip, and by the address's fragment when
 // the set carries `data-linkable`, which then keeps the fragment in step. A
@@ -3098,6 +3129,8 @@ window.lat.widget('palette', function (button) {
   });
   document.addEventListener('keydown', function (e) {
     if ((e.metaKey || e.ctrlKey) && !e.shiftKey && !e.altKey && (e.key === 'k' || e.key === 'K')) {
+      // A dialog holds the keyboard: the palette would open beneath it.
+      if (latUnderModal()) return;
       e.preventDefault();
       if (overlay.classList.contains('is-open')) close(); else open();
     }

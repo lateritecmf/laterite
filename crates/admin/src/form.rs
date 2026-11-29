@@ -2597,7 +2597,7 @@ pub(crate) fn max_length(rules: &[Rule]) -> Option<usize> {
 }
 
 /// Whether any rule marks the field required.
-fn has_required(rules: &[Rule]) -> bool {
+pub(crate) fn has_required(rules: &[Rule]) -> bool {
     rules
         .iter()
         .any(|r| matches!(r, Rule::Required | Rule::RequiredOn(_)))
