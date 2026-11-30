@@ -20,6 +20,7 @@ versions follow [Semantic Versioning](https://semver.org/) as Cargo reads it: be
 
 ### Added
 
+- `lat credential` stores credentials for private plugin sources, and `lat plugin fetch` clones each plugin listed with a `source` (a `credential` signs in).
 - The media library announces `media.renamed`, `media.moved` and `media.folder.changed` beside `media.stored` and `media.removed`.
 - `Mail::send_in`, `send_at`, `send_on` and `send_on_at` queue a message for later or on a named queue; `Queue::push_named_at` does it for any job.
 - A `datetime` form field stores a moment as UTC and shows it in the browser's timezone.

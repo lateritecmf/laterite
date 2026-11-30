@@ -40,6 +40,17 @@ pub enum PluginCommand {
         /// Folder name to use under plugins/. Defaults to the crate's own name.
         #[arg(long)]
         r#as: Option<String>,
+        /// Sign in to the git source with this `lat credential`. The plugin is then
+        /// fetched rather than vendored: its folder stays out of the repository and
+        /// `lat plugin fetch` brings it back on another machine.
+        #[arg(long)]
+        credential: Option<String>,
+    },
+    /// Clone every listed plugin that has a source and is not on disk yet.
+    Fetch {
+        /// Also bring fetched plugins already on disk up to date.
+        #[arg(long)]
+        update: bool,
     },
     /// Remove a plugin from the list by crate name or folder.
     Remove {
@@ -70,7 +81,17 @@ pub enum PluginCommand {
 pub fn run(command: PluginCommand) -> Result<()> {
     let project = crate::project::Project::locate()?;
     match command {
-        PluginCommand::Add { source, r#as } => add_plugin(&project.root, &source, r#as.as_deref()),
+        PluginCommand::Add {
+            source,
+            r#as,
+            credential,
+        } => add_plugin_with(
+            &project.root,
+            &source,
+            r#as.as_deref(),
+            credential.as_deref(),
+        ),
+        PluginCommand::Fetch { update } => fetch(&project.root, update),
         PluginCommand::Remove { name, delete } => remove(&project.root, &name, delete),
         PluginCommand::Sync => sync(&project.root),
         PluginCommand::List => list(&project.root),
@@ -119,6 +140,11 @@ struct Entry {
     /// it, so a plugin vendored by hand simply has none.
     #[serde(default)]
     source: Option<String>,
+    /// The `lat credential` that signs in to `source`. A plugin with one is
+    /// fetched rather than vendored: `lat plugin fetch` clones it, and its folder
+    /// stays out of the application's repository.
+    #[serde(default)]
+    credential: Option<String>,
 }
 
 /// A resolved entry: its recorded path plus the crate name its own manifest
@@ -440,6 +466,7 @@ fn scan_legacy(dir: &Path) -> Result<Vec<Entry>> {
                 found.push(Entry {
                     path: format!("{}/{}", file_name(&author), file_name(&plugin)),
                     source: None,
+                    credential: None,
                 });
             }
         }
@@ -465,6 +492,9 @@ fn write_list(root: &Path, entries: &[Entry]) -> Result<()> {
         if let Some(source) = &entry.source {
             out.push_str(&format!("source = {source:?}\n"));
         }
+        if let Some(credential) = &entry.credential {
+            out.push_str(&format!("credential = {credential:?}\n"));
+        }
     }
     let file = list_path(root);
     fs::create_dir_all(file.parent().unwrap())?;
@@ -485,6 +515,15 @@ pub fn scaffold(root: &Path) -> Result<()> {
 /// Installs a plugin. A static website without a Cargo project of its own
 /// gets one first, since a plugin is compiled into a binary.
 pub(crate) fn add_plugin(root: &Path, source: &str, folder: Option<&str>) -> Result<()> {
+    add_plugin_with(root, source, folder, None)
+}
+
+fn add_plugin_with(
+    root: &Path,
+    source: &str,
+    folder: Option<&str>,
+    credential: Option<&str>,
+) -> Result<()> {
     if is_static_site(root) && !root.join("Cargo.toml").is_file() {
         crate::new::scaffold_static_crate(root, None)?;
         println!(
@@ -493,7 +532,7 @@ pub(crate) fn add_plugin(root: &Path, source: &str, folder: Option<&str>) -> Res
             root.display()
         );
     }
-    add(root, source, folder)
+    add(root, source, folder, credential)
 }
 
 /// Whether the project at `root` is a static website (`[theme] folder`).
@@ -504,7 +543,10 @@ fn is_static_site(root: &Path) -> bool {
         .is_some_and(|site| site.folder.is_some())
 }
 
-fn add(root: &Path, source: &str, folder: Option<&str>) -> Result<()> {
+fn add(root: &Path, source: &str, folder: Option<&str>, credential: Option<&str>) -> Result<()> {
+    if credential.is_some() && !is_git_url(source) {
+        bail!("--credential signs in to a git source; {source} is a local path");
+    }
     let dir = root.join(PLUGINS_DIR);
     fs::create_dir_all(&dir)?;
 
@@ -523,7 +565,7 @@ fn add(root: &Path, source: &str, folder: Option<&str>) -> Result<()> {
     }
 
     let (entry, created) = if is_git_url(source) {
-        (clone(&dir, source, folder)?, true)
+        (clone(&dir, source, folder, credential)?, true)
     } else {
         local(&dir, source, folder)?
     };
@@ -838,8 +880,10 @@ fn is_git_url(source: &str) -> bool {
         || source.ends_with(".git")
 }
 
-/// Clones into `plugins/<name>` and records the URL for provenance.
-fn clone(dir: &Path, url: &str, folder: Option<&str>) -> Result<Entry> {
+/// Clones into `plugins/<name>` and records the URL for provenance. Without a
+/// credential the clone is vendored; with one it is a fetched checkout, kept out
+/// of the application's repository.
+fn clone(dir: &Path, url: &str, folder: Option<&str>, credential: Option<&str>) -> Result<Entry> {
     let name = folder.map(str::to_string).unwrap_or_else(|| {
         url.trim_end_matches('/')
             .rsplit('/')
@@ -855,13 +899,14 @@ fn clone(dir: &Path, url: &str, folder: Option<&str>) -> Result<Entry> {
             target.display()
         );
     }
-    let status = Command::new("git")
-        .args(["clone", "--depth", "1", url])
-        .arg(&target)
-        .status()
-        .context("running git clone (is git installed?)")?;
-    if !status.success() {
-        bail!("git clone failed for {url}");
+    git_clone(url, &target, credential)?;
+    if let Some(credential) = credential {
+        ignore_fetched(dir, &name)?;
+        return Ok(Entry {
+            path: name,
+            source: Some(url.to_string()),
+            credential: Some(credential.to_string()),
+        });
     }
     // The clone is vendored: its files belong to this application's repo,
     // so a fresh checkout builds. Keeping `.git` would make the folder an
@@ -879,6 +924,7 @@ fn clone(dir: &Path, url: &str, folder: Option<&str>) -> Result<Entry> {
     Ok(Entry {
         path: name,
         source: Some(url.to_string()),
+        credential: None,
     })
 }
 
@@ -901,6 +947,7 @@ fn local(dir: &Path, source: &str, folder: Option<&str>) -> Result<(Entry, bool)
             Entry {
                 path: inside.to_string_lossy().replace('\\', "/"),
                 source: None,
+                credential: None,
             },
             false,
         ));
@@ -923,9 +970,113 @@ fn local(dir: &Path, source: &str, folder: Option<&str>) -> Result<(Entry, bool)
         Entry {
             path: name,
             source: None,
+            credential: None,
         },
         true,
     ))
+}
+
+/// Runs git with credential `name` presented to the source's host, if any.
+fn git(credential: Option<(&str, &str)>) -> Result<Command> {
+    let mut cmd = Command::new("git");
+    if let Some((name, source)) = credential {
+        let (key, value) = crate::credential::git_header(name, source)?;
+        cmd.env("GIT_CONFIG_COUNT", "1")
+            .env("GIT_CONFIG_KEY_0", key)
+            .env("GIT_CONFIG_VALUE_0", value)
+            .env("GIT_TERMINAL_PROMPT", "0");
+    }
+    Ok(cmd)
+}
+
+fn git_clone(url: &str, target: &Path, credential: Option<&str>) -> Result<()> {
+    let status = git(credential.map(|c| (c, url)))?
+        .args(["clone", "--depth", "1", url])
+        .arg(target)
+        .status()
+        .context("running git clone (is git installed?)")?;
+    if !status.success() {
+        match credential {
+            Some(c) => bail!("git clone failed for {url} with credential {c}"),
+            None => bail!("git clone failed for {url}"),
+        }
+    }
+    Ok(())
+}
+
+/// Lists a fetched plugin's folder in `plugins/.gitignore`, so its code never
+/// enters the application's repository.
+fn ignore_fetched(dir: &Path, folder: &str) -> Result<()> {
+    let file = dir.join(".gitignore");
+    let mut text = fs::read_to_string(&file).unwrap_or_else(|_| {
+        "# Plugins fetched by `lat plugin fetch`; their code stays in their own repositories.\n"
+            .to_string()
+    });
+    let line = format!("/{folder}/");
+    if text.lines().any(|l| l.trim() == line) {
+        return Ok(());
+    }
+    if !text.ends_with('\n') {
+        text.push('\n');
+    }
+    text.push_str(&line);
+    text.push('\n');
+    fs::write(&file, text).with_context(|| format!("writing {}", file.display()))
+}
+
+/// The list's entries as written, without resolving their crates: the folders
+/// `fetch` is about to create do not exist yet.
+fn read_entries(root: &Path) -> Result<Vec<Entry>> {
+    let file = list_path(root);
+    if !file.is_file() {
+        return Ok(Vec::new());
+    }
+    let text = fs::read_to_string(&file).with_context(|| format!("reading {}", file.display()))?;
+    let parsed: PluginList =
+        toml::from_str(&text).with_context(|| format!("parsing {}", file.display()))?;
+    Ok(parsed.plugins)
+}
+
+/// `lat plugin fetch`: clones each listed plugin that has a source and no folder,
+/// signing in with its credential; `update` also pulls fetched checkouts.
+fn fetch(root: &Path, update: bool) -> Result<()> {
+    let dir = root.join(PLUGINS_DIR);
+    let mut cloned = 0;
+    for entry in read_entries(root)? {
+        let Some(source) = entry.source.as_deref() else {
+            continue;
+        };
+        let target = dir.join(&entry.path);
+        let credential = entry.credential.as_deref();
+        if target.is_symlink() {
+            println!("{}: linked to a local folder, left as it is", entry.path);
+        } else if !target.exists() {
+            if let Some(parent) = target.parent() {
+                fs::create_dir_all(parent)?;
+            }
+            git_clone(source, &target, credential)?;
+            if credential.is_some() {
+                ignore_fetched(&dir, &entry.path)?;
+            }
+            println!("{}: fetched from {source}", entry.path);
+            cloned += 1;
+        } else if update && target.join(".git").exists() {
+            let status = git(credential.map(|c| (c, source)))?
+                .arg("-C")
+                .arg(&target)
+                .args(["pull", "--ff-only", "--quiet"])
+                .status()
+                .context("running git pull")?;
+            if !status.success() {
+                bail!("git pull failed in {}", target.display());
+            }
+            println!("{}: up to date with {source}", entry.path);
+        }
+    }
+    if cloned > 0 {
+        sync(root)?;
+    }
+    Ok(())
 }
 
 #[cfg(unix)]
@@ -1130,6 +1281,7 @@ mod tests {
             &[Entry {
                 path: "anything-at-all".into(),
                 source: None,
+                credential: None,
             }],
         )
         .unwrap();
@@ -1152,6 +1304,7 @@ mod tests {
             &[Entry {
                 path: "listed".into(),
                 source: None,
+                credential: None,
             }],
         )
         .unwrap();
@@ -1169,6 +1322,7 @@ mod tests {
             &[Entry {
                 path: "gone".into(),
                 source: None,
+                credential: None,
             }],
         )
         .unwrap();
@@ -1210,10 +1364,12 @@ mod tests {
             Entry {
                 path: "one".into(),
                 source: None,
+                credential: None,
             },
             Entry {
                 path: "two".into(),
                 source: Some("https://example.test/two.git".into()),
+                credential: Some("acme-git".into()),
             },
         ];
         write_list(app.path(), &entries).unwrap();
@@ -1230,6 +1386,73 @@ mod tests {
     }
 
     #[test]
+    fn fetch_clones_a_listed_source_missing_from_disk_and_leaves_present_ones() {
+        let upstream = tempfile::tempdir().unwrap();
+        let repo = upstream.path();
+        fs::write(
+            repo.join("Cargo.toml"),
+            "[package]\nname = \"acme-blog\"\nversion = \"0.1.0\"\n\n\
+             [package.metadata.laterite]\nplugin = \"acme.blog\"\n",
+        )
+        .unwrap();
+        let git = |args: &[&str]| {
+            let ok = Command::new("git")
+                .arg("-C")
+                .arg(repo)
+                .args(["-c", "user.name=acme", "-c", "user.email=dev@acme.com"])
+                .args(args)
+                .status()
+                .unwrap()
+                .success();
+            assert!(ok, "git {args:?}");
+        };
+        git(&["init", "-q"]);
+        git(&["add", "."]);
+        git(&["commit", "-q", "-m", "first"]);
+
+        let app = app();
+        write_plugin(app.path(), "present", "acme-present");
+        write_list(
+            app.path(),
+            &[
+                Entry {
+                    path: "acme/blog".into(),
+                    source: Some(repo.to_string_lossy().into_owned()),
+                    credential: None,
+                },
+                Entry {
+                    path: "present".into(),
+                    // Never contacted: the folder is already there.
+                    source: Some("https://example.test/present.git".into()),
+                    credential: Some("acme-git".into()),
+                },
+            ],
+        )
+        .unwrap();
+
+        fetch(app.path(), false).unwrap();
+
+        let fetched = app.path().join(PLUGINS_DIR).join("acme/blog");
+        assert!(fetched.join("Cargo.toml").is_file());
+        let manifest =
+            fs::read_to_string(app.path().join(MANIFEST_DIR).join("Cargo.toml")).unwrap();
+        assert!(manifest.contains("acme-blog"), "{manifest}");
+        assert!(manifest.contains("acme-present"), "{manifest}");
+    }
+
+    #[test]
+    fn a_fetched_folder_is_ignored_once() {
+        let app = app();
+        let dir = app.path().join(PLUGINS_DIR);
+        ignore_fetched(&dir, "acme/blog").unwrap();
+        ignore_fetched(&dir, "acme/blog").unwrap();
+        ignore_fetched(&dir, "acme/shop").unwrap();
+        let text = fs::read_to_string(dir.join(".gitignore")).unwrap();
+        assert_eq!(text.matches("/acme/blog/").count(), 1, "{text}");
+        assert!(text.ends_with("/acme/shop/\n"), "{text}");
+    }
+
+    #[test]
     fn plugins_are_ordered_by_crate_name_so_the_manifest_is_stable() {
         let app = app();
         write_plugin(app.path(), "b", "acme-zebra");
@@ -1240,10 +1463,12 @@ mod tests {
                 Entry {
                     path: "b".into(),
                     source: None,
+                    credential: None,
                 },
                 Entry {
                     path: "a".into(),
                     source: None,
+                    credential: None,
                 },
             ],
         )
@@ -1271,10 +1496,12 @@ mod tests {
                 Entry {
                     path: "here".into(),
                     source: None,
+                    credential: None,
                 },
                 Entry {
                     path: "there".into(),
                     source: None,
+                    credential: None,
                 },
             ],
         )
@@ -1378,6 +1605,7 @@ mod tests {
                 entry: Entry {
                     path: "one".into(),
                     source: None,
+                    credential: None,
                 },
                 crate_name: "acme-one".into(),
             },
@@ -1385,6 +1613,7 @@ mod tests {
                 entry: Entry {
                     path: "nested/two".into(),
                     source: None,
+                    credential: None,
                 },
                 crate_name: "acme-two".into(),
             },
@@ -1401,6 +1630,7 @@ mod tests {
             entry: Entry {
                 path: "nested/two".into(),
                 source: None,
+                credential: None,
             },
             crate_name: "acme-two".into(),
         }];

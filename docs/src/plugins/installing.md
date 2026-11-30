@@ -47,6 +47,48 @@ Command | Description
 
 Two entries resolving to one crate are refused.
 
+## Private plugins
+
+```console
+$ lat credential add acme-git --kind github --domain github.com --secret-command "gh auth token"
+$ lat plugin add https://github.com/acme/private-plugin --credential acme-git
+```
+
+```toml
+# plugins/plugins.toml
+[[plugin]]
+path = "private-plugin"
+source = "https://github.com/acme/private-plugin"
+credential = "acme-git"
+```
+
+A plugin with a `credential` is fetched: its folder keeps its `.git`, is listed in `plugins/.gitignore`, and is cloned again on another machine by:
+
+```console
+$ lat plugin fetch
+```
+
+Kind | Secret | Username
+--- | --- | ---
+`github` | A GitHub token, or a GitHub App installation token | Not needed
+`gitlab` | A GitLab access token | Not needed
+`bitbucket` | A Bitbucket app password | `--username`
+`basic` | A password | `--username`
+
+Setting | Description
+--- | ---
+`LAT_CREDENTIALS` | Path of the credentials file. Default `credentials.toml` in `$XDG_CONFIG_HOME/lat`, else `~/.config/lat`.
+`LAT_CREDENTIAL_<NAME>` | The secret for credential `<NAME>` (`acme-git` reads `LAT_CREDENTIAL_ACME_GIT`). Wins over the file; for `github.com`, `gitlab.com` and `bitbucket.org` no stored entry is needed.
+
+A credential is sent only to its own `--domain`, over `https://`.
+
+```yaml
+# .github/workflows/ci.yml
+- run: lat plugin fetch
+  env:
+    LAT_CREDENTIAL_ACME_GIT: ${{ secrets.ACME_PLUGINS_TOKEN }}
+```
+
 ## Enable and disable
 
 **Settings → Plugins** turns a compiled-in plugin off without a rebuild. The

@@ -13,6 +13,7 @@ use laterite_core::config::DatabaseConfig;
 use laterite_core::Db;
 
 mod cache;
+mod credential;
 mod crypt;
 mod deps;
 mod doctor;
@@ -81,6 +82,11 @@ enum Command {
     Admin {
         #[command(subcommand)]
         command: AdminCommand,
+    },
+    /// Credentials for plugin sources that need signing in to.
+    Credential {
+        #[command(subcommand)]
+        command: credential::CredentialCommand,
     },
     /// Manage this application's plugins (the plugins/ folder tree).
     Plugin {
@@ -197,6 +203,7 @@ async fn main() -> Result<()> {
         Command::Domain(args) => domain::run(args),
         Command::Doctor => doctor::run().await,
         Command::Admin { command } => run_admin(command, cli.database_url).await,
+        Command::Credential { command } => credential::run(command),
         Command::Plugin { command } => match command {
             plugin::PluginCommand::Enable { id } => {
                 plugin::set_enabled(&id, true, cli.database_url).await
