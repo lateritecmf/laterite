@@ -1698,6 +1698,7 @@ pub(crate) fn builtin_field_types() -> Vec<Arc<dyn FieldType>> {
         Arc::new(SwitchField),
         Arc::new(SectionField),
         Arc::new(DateField),
+        Arc::new(DateTimeField),
         Arc::new(PasswordField),
         Arc::new(SensitiveField::new(Arc::new(
             laterite_core::Crypt::ephemeral(),
@@ -3012,6 +3013,110 @@ impl FieldType for SectionField {
     fn render_default(&self, _vm: &FieldVm) -> Markup {
         // The wrapper renders the heading and the help; there is no control.
         Markup::default()
+    }
+}
+
+#[derive(Template)]
+#[template(path = "fields/datetime.html")]
+struct DateTimeTmpl<'a> {
+    name: &'a str,
+    id: &'a str,
+    /// The stored instant to the minute, as UTC, for the control and the script.
+    value: &'a str,
+    required: bool,
+}
+
+/// A moment: a date and a time, stored as UTC (RFC 3339, microseconds).
+///
+/// The control is the browser's date-and-time picker in the browser's own
+/// timezone. Its script shows a stored instant in local time and, on submit,
+/// writes the exact UTC instant into a companion input (`<name>__utc`), which
+/// is what is stored. Without a script the typed time is read as UTC.
+pub(crate) struct DateTimeField;
+
+impl DateTimeField {
+    /// The instant a submission names, as stored: the companion's UTC instant
+    /// when the script wrote one, else the typed local time read as UTC.
+    fn instant(field: &SubmittedField<'_>) -> Result<Option<String>, String> {
+        use chrono::{DateTime, NaiveDateTime, SecondsFormat, Utc};
+        let companion = format!("{}__utc", field.name());
+        let utc = field
+            .all()
+            .get(&companion)
+            .map(|v| v.trim())
+            .filter(|v| !v.is_empty());
+        if let Some(utc) = utc {
+            return DateTime::parse_from_rfc3339(utc)
+                .map(|t| {
+                    Some(
+                        t.with_timezone(&Utc)
+                            .to_rfc3339_opts(SecondsFormat::Micros, true),
+                    )
+                })
+                .map_err(|_| "Choose a date and a time.".to_string());
+        }
+        match field.value().map(str::trim).unwrap_or_default() {
+            "" => Ok(None),
+            typed => ["%Y-%m-%dT%H:%M", "%Y-%m-%dT%H:%M:%S", "%Y-%m-%d %H:%M"]
+                .iter()
+                .find_map(|f| NaiveDateTime::parse_from_str(typed, f).ok())
+                .map(|t| Some(t.and_utc().to_rfc3339_opts(SecondsFormat::Micros, true)))
+                .ok_or_else(|| "Choose a date and a time.".to_string()),
+        }
+    }
+}
+
+impl FieldType for DateTimeField {
+    fn view_key(&self) -> &'static str {
+        "datetime"
+    }
+    fn option_keys(&self, _raw: &serde_json::Value) -> Option<Vec<String>> {
+        keys(&[])
+    }
+
+    fn to_attr(
+        &self,
+        field: &SubmittedField<'_>,
+        _opts: &ResolvedOptions,
+        _mode: Mode,
+    ) -> Result<Option<AttrValue>, String> {
+        if field.value().is_none() && !field.all().contains_key(&format!("{}__utc", field.name())) {
+            return Ok(None);
+        }
+        Ok(Some(match Self::instant(field)? {
+            Some(instant) => AttrValue::Text(instant),
+            None => AttrValue::Null,
+        }))
+    }
+
+    /// The stored instant to the minute (`2026-12-01T18:30`), as UTC.
+    fn to_control(&self, stored: Option<&str>, _opts: &ResolvedOptions) -> String {
+        let stored = stored.unwrap_or_default().trim();
+        match chrono::DateTime::parse_from_rfc3339(stored) {
+            Ok(t) => t
+                .with_timezone(&chrono::Utc)
+                .format("%Y-%m-%dT%H:%M")
+                .to_string(),
+            Err(_) => stored.chars().take(16).collect(),
+        }
+    }
+
+    fn view_model(&self, cx: &FieldCx<'_>) -> FieldVm {
+        scalar_vm("datetime", cx)
+    }
+
+    fn assets(&self, _opts: &ResolvedOptions) -> Vec<&'static str> {
+        vec!["fields/datetime.js"]
+    }
+
+    fn render_default(&self, vm: &FieldVm) -> Markup {
+        Markup::from_template(&DateTimeTmpl {
+            name: &vm.name,
+            id: &vm.id,
+            value: vm.value.as_text(),
+            required: vm.required,
+        })
+        .unwrap_or_default()
     }
 }
 
@@ -4774,6 +4879,57 @@ mod save_contract_tests {
             assert!(f.to_control(Some(off), &none()).is_empty(), "{off} is off");
         }
         assert!(f.to_control(None, &none()).is_empty());
+    }
+
+    #[test]
+    fn a_moment_is_stored_as_utc_from_the_scripts_instant_or_the_typed_time() {
+        let f = DateTimeField;
+        let text = |v: Option<AttrValue>| match v {
+            Some(AttrValue::Text(t)) => Some(t),
+            Some(AttrValue::Null) => Some(String::new()),
+            _ => None,
+        };
+        // The script's instant wins over the local time typed beside it.
+        let mut data = one(Some("2026-12-01T18:30"));
+        data.insert("f__utc".into(), "2026-12-01T13:00:00.000Z".into());
+        let got = f
+            .to_attr(&SubmittedField::new("f", &data), &none(), Mode::Create)
+            .unwrap();
+        assert_eq!(text(got).as_deref(), Some("2026-12-01T13:00:00.000000Z"));
+        // With no script, the typed time is read as UTC.
+        let got = f
+            .to_attr(
+                &SubmittedField::new("f", &one(Some("2026-12-01T18:30"))),
+                &none(),
+                Mode::Create,
+            )
+            .unwrap();
+        assert_eq!(text(got).as_deref(), Some("2026-12-01T18:30:00.000000Z"));
+        // Blank clears; absent leaves the column alone; nonsense is refused.
+        let got = f
+            .to_attr(
+                &SubmittedField::new("f", &one(Some(""))),
+                &none(),
+                Mode::Update,
+            )
+            .unwrap();
+        assert_eq!(text(got).as_deref(), Some(""));
+        assert!(f
+            .to_attr(&SubmittedField::new("f", &one(None)), &none(), Mode::Update)
+            .unwrap()
+            .is_none());
+        assert!(f
+            .to_attr(
+                &SubmittedField::new("f", &one(Some("tomorrow"))),
+                &none(),
+                Mode::Create
+            )
+            .is_err());
+        // The control shows the stored instant to the minute.
+        assert_eq!(
+            f.to_control(Some("2026-12-01T13:00:00.000000Z"), &none()),
+            "2026-12-01T13:00"
+        );
     }
 
     #[test]

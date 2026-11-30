@@ -176,6 +176,12 @@ pub struct WizardCx<'a> {
 }
 
 impl WizardCx<'_> {
+    /// The application's key, for a finish that stores a secret where the
+    /// application keeps them.
+    pub fn crypt(&self) -> &laterite_core::Crypt {
+        self.crypt
+    }
+
     /// The value typed into the `sensitive` field `name`, opened: a sensitive
     /// field's answer is sealed as soon as it is submitted, so `values` holds
     /// it sealed. `None` when the field is empty or the value is not one.

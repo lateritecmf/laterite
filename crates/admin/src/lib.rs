@@ -4496,6 +4496,13 @@ pub(crate) fn builtin_assets() -> AssetRegistry {
             },
         ),
         (
+            "fields/datetime.js",
+            AdminAsset {
+                mime: "text/javascript; charset=utf-8",
+                bytes: std::borrow::Cow::Borrowed(include_bytes!("../assets/fields/datetime.js")),
+            },
+        ),
+        (
             "fields/sensitive.js",
             AdminAsset {
                 mime: "text/javascript; charset=utf-8",

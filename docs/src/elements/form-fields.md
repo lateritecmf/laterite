@@ -228,6 +228,16 @@ fields:
 
 No keys. The value must be a date.
 
+## datetime
+
+```yaml
+fields:
+  publish_at: { type: datetime }
+```
+
+No keys. Stores a moment as UTC (`2026-12-01T13:00:00.000000Z`). The picker shows it, and takes
+it, in the browser's timezone; without a script the typed time is read as UTC.
+
 ## password
 
 ```yaml

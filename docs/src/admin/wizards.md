@@ -77,6 +77,7 @@ impl WizardFinish for Connect {
 `user` | Who is going through the wizard.
 `wizard` | The wizard's key.
 `secret(values, name)` | The value typed into the `sensitive` field `name`; `values` holds it sealed.
+`crypt()` | The application's key, to store a secret.
 
 Finish is recorded in the audit log as `backend.wizard.finish`. Without a redirect, the
 page it was opened from shows again with the message.

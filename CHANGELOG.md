@@ -22,6 +22,7 @@ versions follow [Semantic Versioning](https://semver.org/) as Cargo reads it: be
 
 - The media library announces `media.renamed`, `media.moved` and `media.folder.changed` beside `media.stored` and `media.removed`.
 - `Mail::send_in`, `send_at`, `send_on` and `send_on_at` queue a message for later or on a named queue; `Queue::push_named_at` does it for any job.
+- A `datetime` form field stores a moment as UTC and shows it in the browser's timezone.
 - Wizards: a module registers a guided setup (`Wizard`, `WizardStep`, `WizardCheck`, `WizardFinish`) that opens in a dialog from `SettingsItem::wizard` or any `data-lat-wizard` link.
 - The command palette's shortcut waits while a modal dialog is open.
 - The media library shows its files as tiles or as a list.
