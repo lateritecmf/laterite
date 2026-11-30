@@ -65,20 +65,32 @@ fn app(db: &Db, kept: Arc<Mutex<Option<Map<String, Value>>>>) -> Router {
         AuthService::new(db.clone(), AuthConfig::default()),
         db.clone(),
         Contributions {
-            wizards: vec![Wizard::new(
-                "acme.shop.connect",
-                "Connect the shop",
-                "acme.shop.connect",
-            )
-            .step(
-                WizardStep::new("key", "Paste the key")
-                    .text("Open the shop's settings and copy its key.")
-                    .link("Shop settings", "https://shop.acme.example/settings")
-                    .field(FormField::text("key", "Key").required())
-                    .field(FormField::of("secret", "Secret", "sensitive"))
-                    .check("acme.shop.key_works"),
-            )
-            .step(WizardStep::new("name", "Name it").field(FormField::text("label", "Label")))],
+            wizards: vec![
+                Wizard::new("acme.shop.connect", "Connect the shop", "acme.shop.connect")
+                    .step(
+                        WizardStep::new("key", "Paste the key")
+                            .text("Open the shop's settings and copy its key.")
+                            .link("Shop settings", "https://shop.acme.example/settings")
+                            .field(FormField::text("key", "Key").required())
+                            .field(FormField::of("secret", "Secret", "sensitive"))
+                            .check("acme.shop.key_works"),
+                    )
+                    .step(
+                        WizardStep::new("name", "Name it").field(FormField::text("label", "Label")),
+                    ),
+                Wizard::new("acme.shop.phased", "Connect in phases", "acme.shop.connect")
+                    .step(
+                        WizardStep::new("hook", "Register the hook")
+                            .group("Shop")
+                            .copy("Callback", "{admin}/acme/hook"),
+                    )
+                    .step(WizardStep::new("check", "Check it"))
+                    .step(
+                        WizardStep::new("site", "This site")
+                            .group("Site")
+                            .field(FormField::text("url", "Address").default_value("{site}/shop")),
+                    ),
+            ],
             wizard_checks: vec![WizardCheckReg::new(
                 "acme.shop.key_works",
                 Arc::new(KeyWorks),
@@ -87,12 +99,12 @@ fn app(db: &Db, kept: Arc<Mutex<Option<Map<String, Value>>>>) -> Router {
                 "acme.shop.connect",
                 Arc::new(Connect(kept)),
             )],
-            settings: vec![SettingsItem::new(
-                "acme.shop",
-                t!("Shop"),
-                vec![FormField::text("x", "X")],
-            )
-            .wizard(t!("Set up the shop"), "acme.shop.connect")],
+            settings: vec![
+                SettingsItem::new("acme.shop", t!("Shop"), vec![FormField::text("x", "X")])
+                    .wizard(t!("Set up the shop"), "acme.shop.connect"),
+                SettingsItem::new("acme.shop.phased", t!("Phased"), Vec::new())
+                    .wizard(t!("Set up in phases"), "acme.shop.phased"),
+            ],
             ..Default::default()
         },
         config,
@@ -381,4 +393,58 @@ fn a_step_naming_an_unregistered_check_aborts_the_start() {
             Arc::new(CatalogStore::default()),
         );
     });
+}
+
+#[tokio::test]
+async fn phases_show_as_tabs_addresses_fill_in_and_a_finished_phase_is_reachable() {
+    let (db, _g) = test_db().await;
+    let app = app(&db, Arc::new(Mutex::new(None)));
+    let root = session(&db).await;
+    let path = "/admin/wizards/acme.shop.phased";
+
+    // A settings screen with only a wizard shows no empty form.
+    let (_, page) = get(&app, "/admin/settings/acme/shop/phased", &root).await;
+    assert!(page.contains("Set up in phases"), "{page}");
+    assert!(
+        !page.contains("Reset to defaults") && !page.contains("lat-card--form"),
+        "{page}"
+    );
+
+    let (_, html) = get(&app, path, &root).await;
+    assert!(html.contains("lat-wizard__phases"), "{html}");
+    assert!(html.contains("Step 1 of 2 in Shop"), "{html}");
+    assert!(
+        html.contains(r#"value="https://acme.test/admin/acme/hook" readonly"#),
+        "{html}"
+    );
+
+    // A forward jump is not offered: it moves one step, like Next.
+    let (_, html, _) = post(
+        &app,
+        path,
+        &root,
+        &form(&state_of(&html), &[("_go", "to:2")]),
+    )
+    .await;
+    assert!(html.contains("Step 2 of 2 in Shop"), "{html}");
+    let (_, html, _) = post(
+        &app,
+        path,
+        &root,
+        &form(&state_of(&html), &[("_go", "next")]),
+    )
+    .await;
+    assert!(html.contains("Step 1 of 1 in Site"), "{html}");
+    assert!(html.contains("https://acme.test/shop"), "{html}");
+    assert!(html.contains(r#"value="to:0""#), "{html}");
+
+    // The finished phase's tab goes back to its first step.
+    let (_, html, _) = post(
+        &app,
+        path,
+        &root,
+        &form(&state_of(&html), &[("_go", "to:0")]),
+    )
+    .await;
+    assert!(html.contains("Register the hook"), "{html}");
 }

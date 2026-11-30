@@ -2192,7 +2192,7 @@ document.addEventListener('click', function (e) {
   if (!dialog) {
     dialog = document.createElement('dialog');
     dialog.id = 'lat-wizard-dialog';
-    dialog.className = 'lat-dialog lat-dialog--wizard';
+    dialog.className = 'lat-dialog lat-dialog--wide';
     dialog.innerHTML = '<div class="lat-dialog__head"><h2></h2><button type="button" class="lat-dialog__close" data-lat-dialog-close>&times;</button></div><div class="lat-dialog__body" data-wizard-body></div>';
     dialog.querySelector('.lat-dialog__close').setAttribute('aria-label', document.body.getAttribute('data-lat-cancel') || 'Close');
     dialog.addEventListener('close', function () { dialog.querySelector('[data-wizard-body]').innerHTML = ''; });

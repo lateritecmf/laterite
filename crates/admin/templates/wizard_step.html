@@ -1,14 +1,13 @@
 <div class="lat-wizard" data-wizard="{{ key }}">
-  <ol class="lat-wizard__steps" aria-label='{{ shell.t("Steps") }}'>
-    {% for m in marks %}<li class="lat-wizard__mark {{ m.state }}"{% if m.state == "is-current" %} aria-current="step"{% endif %}><span class="lat-wizard__num">{{ loop.index }}</span><span class="lat-wizard__name">{{ m.title }}</span></li>{% endfor %}
-  </ol>
   <form class="lat-wizard__form" method="post" action="{{ action }}" hx-post="{{ action }}" hx-target="closest .lat-wizard" hx-swap="outerHTML">
     {% include "_csrf.html" %}
     <input type="hidden" name="_state" value="{{ sealed }}">
-    <p class="lat-wizard__count">{{ shell.tf("Step {n} of {m}", [("n", number as i64), ("m", count as i64)]) }}</p>
+    {% if !phases.is_empty() %}<nav class="lat-pagetabs lat-wizard__phases" aria-label='{{ shell.t("Steps") }}'>{% for p in phases %}{% if p.state == "is-done" %}<button class="lat-pagetabs__tab lat-wizard__phase is-done" type="submit" name="_go" value="to:{{ p.first_step }}" formnovalidate><span class="lat-wizard__num">{{ shell.icon("check")|safe }}</span>{{ p.title }}</button>{% else if p.state == "is-current" %}<span class="lat-pagetabs__tab lat-wizard__phase is-active" aria-current="step"><span class="lat-wizard__num">{{ p.number }}</span>{{ p.title }}</span>{% else %}<span class="lat-pagetabs__tab lat-wizard__phase"><span class="lat-wizard__num">{{ p.number }}</span>{{ p.title }}</span>{% endif %}{% endfor %}</nav>{% endif %}
+    <p class="lat-wizard__count">{% if let Some(name) = phase %}{{ shell.tfs("Step {n} of {m} in {phase}", [("n", number.to_string().as_str()), ("m", count.to_string().as_str()), ("phase", name.as_str())]) }}{% else %}{{ shell.tf("Step {n} of {m}", [("n", number as i64), ("m", count as i64)]) }}{% endif %}</p>
     <h3 class="lat-wizard__title">{{ step_title }}</h3>
     {% for p in paragraphs %}<p class="lat-wizard__text">{{ p }}</p>{% endfor %}
     {% if !links.is_empty() %}<p class="lat-wizard__links">{% for l in links %}<a href="{{ l.url }}" target="_blank" rel="noopener noreferrer">{{ l.label }} {{ shell.icon("external-link")|safe }}</a>{% endfor %}</p>{% endif %}
+    {% for c in copies %}<div class="lat-wizard__copy"><span class="lat-label">{{ c.label }}</span><div class="lat-input-group"><input class="lat-input" type="text" value="{{ c.value }}" readonly aria-label="{{ c.label }}"><button type="button" class="lat-btn lat-btn--secondary lat-input-group__btn" data-lat-widget="copy">{{ shell.t("Copy") }}</button></div></div>{% endfor %}
     {% if let Some((src, alt)) = image %}<figure class="lat-wizard__shot"><a href="{{ src }}" target="_blank" rel="noopener"><img src="{{ src }}" alt="{{ alt }}" loading="lazy"></a></figure>{% endif %}
     {% if let Some(e) = error %}<div class="lat-alert" role="alert">{{ e }}</div>{% endif %}
     {% if !fields.is_empty() %}<div class="lat-fields">{% for field in fields %}{% include "_settings_field.html" %}{% endfor %}</div>{% endif %}

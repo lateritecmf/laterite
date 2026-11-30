@@ -7,6 +7,11 @@
 //! is for. Steps run in order; a failed check keeps the person on that step
 //! with the reason, and Next tries it again.
 //!
+//! Steps may be grouped into phases ([`WizardStep::group`]), shown as a row of
+//! tabs; a finished phase's tab goes back to it. A step's copy values and its
+//! fields' defaults may name `{site}` (the configured site address), `{admin}`
+//! (the admin's address) and `{module}` (the owning module's admin address).
+//!
 //! What has been entered travels with the form, sealed with the application's
 //! key and bound to the wizard and the person, so nothing is kept on the server
 //! between steps and a secret typed in one step is never shown back.
@@ -45,6 +50,9 @@ pub struct Wizard {
     pub steps: Vec<WizardStep>,
     /// The registered [`WizardFinish`] that the last step's Finish runs.
     pub finish: String,
+    /// The owning module's admin path (`/acme/shop`), resolved at boot.
+    #[serde(skip)]
+    pub(crate) module_path: String,
 }
 
 /// One step of a [`Wizard`].
@@ -74,6 +82,24 @@ pub struct WizardStep {
     /// A registered [`WizardCheck`] that must pass before the next step.
     #[serde(default)]
     pub check: Option<String>,
+    /// The phase the step belongs to, shown as a tab. A step without one stays
+    /// in the phase before it.
+    #[serde(default)]
+    pub group: Option<Text>,
+    /// Values to paste elsewhere, each shown with a Copy button.
+    #[serde(default)]
+    pub copies: Vec<WizardCopy>,
+}
+
+/// A value a step shows for copying.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+#[non_exhaustive]
+pub struct WizardCopy {
+    /// The value's label.
+    pub label: Text,
+    /// The value; `{site}`, `{admin}` and `{module}` are filled in.
+    pub value: String,
 }
 
 /// A link a step points to.
@@ -97,6 +123,7 @@ impl Wizard {
             permission: None,
             steps: Vec::new(),
             finish: finish.into(),
+            module_path: String::new(),
         }
     }
 
@@ -125,7 +152,26 @@ impl WizardStep {
             links: Vec::new(),
             fields: Vec::new(),
             check: None,
+            group: None,
+            copies: Vec::new(),
         }
+    }
+
+    /// Starts phase `name` at this step; the steps after it stay in it until
+    /// another names a new one.
+    pub fn group(mut self, name: impl Into<Text>) -> Self {
+        self.group = Some(name.into());
+        self
+    }
+
+    /// Shows `value` under `label` with a Copy button. `{site}`, `{admin}` and
+    /// `{module}` in it are filled in.
+    pub fn copy(mut self, label: impl Into<Text>, value: impl Into<String>) -> Self {
+        self.copies.push(WizardCopy {
+            label: label.into(),
+            value: value.into(),
+        });
+        self
     }
 
     /// Adds a paragraph of instructions.
@@ -379,10 +425,55 @@ fn unseal(
     serde_json::from_slice(&plain).ok()
 }
 
-/// One entry of the progress list.
-struct StepMark {
+/// One phase tab.
+struct PhaseTab {
+    number: usize,
     title: String,
+    /// `is-done`, `is-current`, or empty for one still ahead.
     state: &'static str,
+    /// The step a finished phase's tab goes back to.
+    first_step: usize,
+}
+
+/// A copy value as the step shows it.
+struct CopyView {
+    label: String,
+    value: String,
+}
+
+/// The site's address: the configured `app.url`, else the request's host
+/// (a development setup that declares none).
+fn site_of(state: &AdminState, headers: &HeaderMap) -> String {
+    if !state.origin.is_empty() {
+        return state.origin.trim_end_matches('/').to_string();
+    }
+    let host = headers
+        .get(axum::http::header::HOST)
+        .and_then(|h| h.to_str().ok())
+        .unwrap_or("localhost");
+    format!("http://{host}")
+}
+
+/// Fills `{site}`, `{admin}` and `{module}` in a step's value.
+fn expand(state: &AdminState, site: &str, wizard: &Wizard, value: &str) -> String {
+    let admin = format!("{site}{}", state.admin_path);
+    value
+        .replace("{module}", &format!("{admin}{}", wizard.module_path))
+        .replace("{admin}", &admin)
+        .replace("{site}", site)
+}
+
+/// Each step's phase index, and the phases' titles with their first steps.
+fn phases(wizard: &Wizard) -> (Vec<usize>, Vec<(Option<&Text>, usize)>) {
+    let mut of_step = Vec::with_capacity(wizard.steps.len());
+    let mut list: Vec<(Option<&Text>, usize)> = Vec::new();
+    for (i, step) in wizard.steps.iter().enumerate() {
+        if list.is_empty() || step.group.is_some() {
+            list.push((step.group.as_ref(), i));
+        }
+        of_step.push(list.len() - 1);
+    }
+    (of_step, list)
 }
 
 /// A link as the step shows it.
@@ -399,9 +490,12 @@ struct StepTemplate {
     title: String,
     action: String,
     sealed: String,
-    marks: Vec<StepMark>,
+    phases: Vec<PhaseTab>,
+    /// The current phase's title, when the wizard has phases.
+    phase: Option<String>,
     number: usize,
     count: usize,
+    copies: Vec<CopyView>,
     step_title: String,
     paragraphs: Vec<String>,
     image: Option<(String, String)>,
@@ -427,31 +521,72 @@ fn step_view(
     wizard: &Wizard,
     carried: &Carried,
     error: Option<Text>,
+    headers: &HeaderMap,
 ) -> StepTemplate {
+    let site = site_of(state, headers);
     let index = carried.step.min(wizard.steps.len() - 1);
     let step = &wizard.steps[index];
-    let stored = Value::Object(carried.values.clone());
+    // A field not answered yet shows its default, with the addresses filled in.
+    let mut shown = carried.values.clone();
+    for field in &step.fields {
+        if let (false, Some(Value::String(default))) =
+            (shown.contains_key(&field.name), &field.default)
+        {
+            shown.insert(
+                field.name.clone(),
+                Value::String(expand(state, &site, wizard, default)),
+            );
+        }
+    }
+    let stored = Value::Object(shown);
+    let (of_step, list) = phases(wizard);
+    let current = of_step[index];
+    let in_phase: Vec<usize> = (0..wizard.steps.len())
+        .filter(|&i| of_step[i] == current)
+        .collect();
+    let grouped = list.iter().any(|(title, _)| title.is_some());
     StepTemplate {
         shell: shell.clone(),
         key: wizard.key.clone(),
         title: shell.tt(&wizard.title),
         action: format!("{}/wizards/{}", state.admin_path, wizard.key),
         sealed: seal(state, &wizard.key, user, carried),
-        marks: wizard
-            .steps
+        phases: if grouped {
+            list.iter()
+                .enumerate()
+                .map(|(i, (title, first))| PhaseTab {
+                    number: i + 1,
+                    title: title.map(|t| shell.tt(t)).unwrap_or_default(),
+                    state: match i.cmp(&current) {
+                        std::cmp::Ordering::Less => "is-done",
+                        std::cmp::Ordering::Equal => "is-current",
+                        std::cmp::Ordering::Greater => "",
+                    },
+                    first_step: *first,
+                })
+                .collect()
+        } else {
+            Vec::new()
+        },
+        phase: grouped.then(|| list[current].0.map(|t| shell.tt(t)).unwrap_or_default()),
+        number: if grouped {
+            in_phase.iter().position(|&i| i == index).unwrap_or(0) + 1
+        } else {
+            index + 1
+        },
+        count: if grouped {
+            in_phase.len()
+        } else {
+            wizard.steps.len()
+        },
+        copies: step
+            .copies
             .iter()
-            .enumerate()
-            .map(|(i, s)| StepMark {
-                title: shell.tt(&s.title),
-                state: match i.cmp(&index) {
-                    std::cmp::Ordering::Less => "is-done",
-                    std::cmp::Ordering::Equal => "is-current",
-                    std::cmp::Ordering::Greater => "",
-                },
+            .map(|c| CopyView {
+                label: shell.tt(&c.label),
+                value: expand(state, &site, wizard, &c.value),
             })
             .collect(),
-        number: index + 1,
-        count: wizard.steps.len(),
         step_title: shell.tt(&step.title),
         paragraphs: step.text.iter().map(|p| shell.tt(p)).collect(),
         image: step.image.as_ref().map(|key| {
@@ -516,7 +651,15 @@ pub(crate) async fn open(
         return crate::not_found();
     };
     respond(
-        step_view(&state, &shell, &user, wizard, &Carried::default(), None),
+        step_view(
+            &state,
+            &shell,
+            &user,
+            wizard,
+            &Carried::default(),
+            None,
+            &headers,
+        ),
         &headers,
     )
 }
@@ -547,6 +690,7 @@ pub(crate) async fn advance(
                 wizard,
                 &fresh,
                 Some(t!("Start again from here.")),
+                &headers,
             ),
             &headers,
         );
@@ -566,15 +710,37 @@ pub(crate) async fn advance(
         Ok(_) => {}
         Err(message) => {
             return respond(
-                step_view(&state, &shell, &user, wizard, &carried, Some(message)),
+                step_view(
+                    &state,
+                    &shell,
+                    &user,
+                    wizard,
+                    &carried,
+                    Some(message),
+                    &headers,
+                ),
                 &headers,
             );
         }
     }
+    // A finished phase's tab names its first step; only an earlier step is
+    // reachable this way, so no check is skipped going forward.
+    let jump = data
+        .get("_go")
+        .and_then(|go| go.strip_prefix("to:"))
+        .and_then(|n| n.parse::<usize>().ok())
+        .filter(|&n| n < carried.step);
+    if let Some(to) = jump {
+        carried.step = to;
+        return respond(
+            step_view(&state, &shell, &user, wizard, &carried, None, &headers),
+            &headers,
+        );
+    }
     if data.get("_go").map(String::as_str) == Some("back") {
         carried.step = carried.step.saturating_sub(1);
         return respond(
-            step_view(&state, &shell, &user, wizard, &carried, None),
+            step_view(&state, &shell, &user, wizard, &carried, None, &headers),
             &headers,
         );
     }
@@ -600,6 +766,7 @@ pub(crate) async fn advance(
                     wizard,
                     &carried,
                     Some(t!("Fill in {field} first.", field = label)),
+                    &headers,
                 ),
                 &headers,
             );
@@ -609,7 +776,15 @@ pub(crate) async fn advance(
         if let Some(check) = state.wizards.checks.get(name) {
             if let Err(message) = check.check(&cx, &mut carried.values).await {
                 return respond(
-                    step_view(&state, &shell, &user, wizard, &carried, Some(message)),
+                    step_view(
+                        &state,
+                        &shell,
+                        &user,
+                        wizard,
+                        &carried,
+                        Some(message),
+                        &headers,
+                    ),
                     &headers,
                 );
             }
@@ -618,7 +793,7 @@ pub(crate) async fn advance(
     if carried.step + 1 < wizard.steps.len() {
         carried.step += 1;
         return respond(
-            step_view(&state, &shell, &user, wizard, &carried, None),
+            step_view(&state, &shell, &user, wizard, &carried, None, &headers),
             &headers,
         );
     }
@@ -656,7 +831,15 @@ pub(crate) async fn advance(
             Redirect::to(&to).into_response()
         }
         Err(message) => respond(
-            step_view(&state, &shell, &user, wizard, &carried, Some(message)),
+            step_view(
+                &state,
+                &shell,
+                &user,
+                wizard,
+                &carried,
+                Some(message),
+                &headers,
+            ),
             &headers,
         ),
     }

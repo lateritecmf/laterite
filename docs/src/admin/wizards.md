@@ -1,8 +1,8 @@
 # Wizards
 
-A wizard is a "Set up" button that opens a dialog of numbered steps: instructions, a
-screenshot, links, the fields a step asks for, and a check before Next. Finish hands
-everything entered to the module.
+A wizard is a "Set up" button that opens a dialog of steps grouped into phases:
+instructions, a screenshot, links, values to copy, the fields a step asks for, and a check
+before Next. Finish hands everything entered to the module.
 
 ```rust
 use laterite_admin::wizard::{Wizard, WizardStep, WizardCheckReg, WizardFinishReg};
@@ -11,6 +11,12 @@ registry.add_wizard(
     Wizard::new("acme.shop.connect", "Connect the shop", "acme.shop.connect")
         .permission("acme.shop.manage")
         .step(
+            WizardStep::new("hook", "Register this site")
+                .group("Shop")
+                .text("Paste this address under the shop's webhooks.")
+                .copy("Callback URL", "{module}/callback"),
+        )
+        .step(
             WizardStep::new("key", "Paste the key")
                 .text("Open the shop's settings and copy its key.")
                 .image("acme/wizard/key.png", "The shop's settings page with the key field")
@@ -18,7 +24,11 @@ registry.add_wizard(
                 .field(FormField::of("key", "Key", "sensitive").required())
                 .check("acme.shop.key_works"),
         )
-        .step(WizardStep::new("name", "Name it").field(FormField::text("label", "Label"))),
+        .step(
+            WizardStep::new("site", "This site's address")
+                .group("Site")
+                .field(FormField::text("url", "Address").default_value("{site}")),
+        ),
 );
 registry.add_wizard_check(WizardCheckReg::new("acme.shop.key_works", Arc::new(KeyWorks)));
 registry.add_wizard_finish(WizardFinishReg::new("acme.shop.connect", Arc::new(Connect)));
@@ -29,12 +39,23 @@ Builder | Description
 `Wizard::new(key, title, finish)` | A wizard at `{admin}/wizards/{key}`, finished by the `WizardFinish` registered as `finish`.
 `.permission(code)` | Needed to open it; without it the address is not found.
 `.step(step)` | A step after the others.
-`WizardStep::new(key, title)` | A step; the title is its name in the progress list.
+`WizardStep::new(key, title)` | A step, titled `title`.
+`.group(name)` | Starts the phase `name` at this step, shown as a tab; the steps after it stay in it until another names a new one. A finished phase's tab goes back to it.
 `.text(paragraph)` | A paragraph of instructions.
 `.image(asset_key, alt)` | A screenshot from an asset the module contributed.
 `.link(label, url)` | An `https` link, opened in a new tab.
+`.copy(label, value)` | A value shown read-only with a Copy button.
 `.field(field)` | A field, as a settings form takes it; `.required()` must be filled before Next.
 `.check(name)` | The `WizardCheck` registered as `name`, run before Next.
+
+Placeholder | Filled with
+--- | ---
+`{site}` | The site's address, from `app.url` (`https://acme.com`).
+`{admin}` | The admin's address (`https://acme.com/admin`).
+`{module}` | The owning module's admin address, with any `[backend.paths]` move (`https://acme.com/admin/acme/shop`).
+
+Placeholders fill a `.copy` value and a field's `default_value`. A field's default shows until
+the step is answered.
 
 ## Check a step
 

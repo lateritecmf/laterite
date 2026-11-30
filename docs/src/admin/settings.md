@@ -80,7 +80,7 @@ Key | Default | Meaning
 `label` | required | The menu label.
 `description` | none | Under the label in the settings index. At most 72 characters.
 `hint` | none | Above the form.
-`category` | the band's name | Groups items in the index, in order of first appearance.
+`category` | the band's name | Groups items in the index, in order of first appearance. An item without one is under Miscellaneous.
 `icon` | a generic glyph | An [icon](../reference/icons.md). An unknown name stops the boot.
 `permission` | any operator | Hides the item from operators without the grant.
 `order`, `slot` | `0`, `application` | Sort within the band; the band (`laterite_core::arrange::slot`).

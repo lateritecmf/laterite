@@ -761,7 +761,18 @@ impl Bootstrap {
         let option_sources = contributions.take::<crate::options::OptionSourceReg>();
         let site_sources = contributions.take::<crate::policy::SiteSource>();
         let counters = contributions.take::<crate::counter::CounterReg>();
-        let wizards = contributions.take::<crate::wizard::Wizard>();
+        // A wizard's `{module}` is its owner's admin path, wherever the
+        // deployment moved it.
+        let wizards: Vec<crate::wizard::Wizard> = contributions
+            .take_owned::<crate::wizard::Wizard>()
+            .into_iter()
+            .map(|(owner, mut wizard)| {
+                let base = bases.get(owner.as_str()).copied().flatten();
+                wizard.module_path =
+                    crate::routemap::resolve(owner, "", base, &config.backend.paths);
+                wizard
+            })
+            .collect();
         let wizard_checks = contributions.take::<crate::wizard::WizardCheckReg>();
         let wizard_finishes = contributions.take::<crate::wizard::WizardFinishReg>();
         let bulk_actions = contributions.take::<crate::bulk::BulkActionReg>();

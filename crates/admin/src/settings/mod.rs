@@ -1013,7 +1013,14 @@ pub(crate) fn sidebar_groups(
     let mut groups: Vec<CategoryView> = Vec::new();
     for placed in arranged {
         let i = placed.item;
-        let category = tr.t(&i.category);
+        // An item that names no category is grouped under one rather than
+        // under a heading with no name.
+        let unnamed = i.category.source().is_empty();
+        let category = if unnamed {
+            tr.t(&t!("Miscellaneous"))
+        } else {
+            tr.t(&i.category)
+        };
         let view = ItemView {
             key: i.code.clone(),
             label: tr.t(&i.label),
@@ -1027,7 +1034,11 @@ pub(crate) fn sidebar_groups(
         match groups.iter_mut().find(|g| g.name == category) {
             Some(group) => group.items.push(view),
             None => {
-                let key = i.category.source().to_string();
+                let key = if unnamed {
+                    "Miscellaneous".to_string()
+                } else {
+                    i.category.source().to_string()
+                };
                 groups.push(CategoryView {
                     open: !collapsed.contains(&key),
                     key,
