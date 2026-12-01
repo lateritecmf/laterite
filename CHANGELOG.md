@@ -20,6 +20,7 @@ versions follow [Semantic Versioning](https://semver.org/) as Cargo reads it: be
 
 ### Added
 
+- The copy button (`data-lat-widget="copy"`) copies a textarea as well as an input.
 - Wizard steps group into phases shown as tabs (`WizardStep::group`), show values to copy (`copy`), and fill `{site}`, `{admin}` and `{module}` in copy values and field defaults.
 - `lat credential` stores credentials for private plugin sources, and `lat plugin fetch` clones each plugin listed with a `source` (a `credential` signs in).
 - The media library announces `media.renamed`, `media.moved` and `media.folder.changed` beside `media.stored` and `media.removed`.
@@ -60,6 +61,7 @@ versions follow [Semantic Versioning](https://semver.org/) as Cargo reads it: be
 
 ### Fixed
 
+- A list's toolbar actions wrap on a narrow screen, and an empty list's message stays in view when its table scrolls sideways.
 - A settings screen with only actions shows no empty form, a selected sidebar icon stays visible under a dark brand accent, and the wizard dialog opens wide.
 - A colour field left blank stores no colour: it was submitted as black, so saving Admin Branding without an accent turned the panel black.
 - Saving a user preference no longer fails when two saves arrive together, as folding sidebar groups quickly did.

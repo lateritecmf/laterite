@@ -21,13 +21,13 @@
       </tr></thead>
       <tbody>
         {% if rows.is_empty() %}
-        <tr><td class="lat-table__empty" colspan="99">
+        <tr><td class="lat-table__empty" colspan="99"><div class="lat-table__empty-text">
           {% if filtered %}
           {{ shell.t("No records match.") }}
           {% else %}
           {% if let Some(m) = no_records_message %}{{ m }}{% else %}{{ shell.t("No records yet.") }}{% endif %}
           {% endif %}
-        </td></tr>
+        </div></td></tr>
         {% else %}
         {% include "_list_rows.html" %}
         {% endif %}

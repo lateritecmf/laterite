@@ -1877,7 +1877,7 @@ window.lat.widget('copy', function (btn) {
   var label = btn.textContent;
   btn.addEventListener('click', function () {
     var group = btn.closest('.lat-input-group');
-    var input = group && group.querySelector('input');
+    var input = group && group.querySelector('input, textarea');
     if (!input || !navigator.clipboard) return;
     navigator.clipboard.writeText(input.value).then(function () {
       window.lat.emit(btn, 'copy:copied', { value: input.value });
