@@ -116,5 +116,35 @@ SettingsItem::new("acme.shop", "Shop", fields).wizard("Set up the shop", "acme.s
 A link carrying `data-lat-wizard` opens the steps in a dialog. Without a script it opens them
 as a page.
 
+## Show it is set up
+
+```rust
+use laterite_admin::wizard::{WizardState, WizardStatus, WizardStatusCx, WizardStatusReg};
+
+struct ShopConnected;
+
+#[async_trait]
+impl WizardStatus for ShopConnected {
+    async fn status(&self, cx: &WizardStatusCx<'_>) -> Option<WizardState> {
+        let shop = acme::shop::connected(cx.db).await?;
+        Some(WizardState::new(format!("Connected to {}", shop.name)).again("Reconnect the shop"))
+    }
+}
+
+registry.add_wizard_status(WizardStatusReg::new("acme.shop.connect", Arc::new(ShopConnected)));
+```
+
+`WizardState` | Description
+--- | ---
+`new(summary)` | Set up; the settings screen shows `summary` beside a key.
+`again(label)` | The button's label once set up. Default "Run setup again".
+
+`WizardStatusCx` | Holds
+--- | ---
+`db` | The database.
+`crypt()` | The application's key, to open what the wizard stored.
+
+`None` keeps the button as registered.
+
 A wizard with no steps, a step naming a check nobody registered, a finish nobody registered,
-two steps with one key, or a link that is not `https`, aborts the start.
+two steps with one key, two statuses for one wizard, a status for no wizard, or a link that is not `https`, aborts the start.

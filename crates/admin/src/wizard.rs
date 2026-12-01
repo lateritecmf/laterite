@@ -12,6 +12,9 @@
 //! fields' defaults may name `{site}` (the configured site address), `{admin}`
 //! (the admin's address) and `{module}` (the owning module's admin address).
 //!
+//! A [`WizardStatus`] registered for a wizard says whether it has already been
+//! run: the settings screen then shows what is set up and offers to run it again.
+//!
 //! What has been entered travels with the form, sealed with the application's
 //! key and bound to the wizard and the person, so nothing is kept on the server
 //! between steps and a secret typed in one step is never shown back.
@@ -287,6 +290,77 @@ impl WizardDone {
     }
 }
 
+/// What a [`WizardStatus`] can read.
+#[non_exhaustive]
+pub struct WizardStatusCx<'a> {
+    /// The database.
+    pub db: &'a Db,
+    crypt: &'a laterite_core::Crypt,
+}
+
+impl<'a> WizardStatusCx<'a> {
+    /// A context over `db`, opening stored secrets with `crypt`.
+    pub fn new(db: &'a Db, crypt: &'a laterite_core::Crypt) -> Self {
+        Self { db, crypt }
+    }
+
+    /// The application's key, to open what the wizard stored.
+    pub fn crypt(&self) -> &laterite_core::Crypt {
+        self.crypt
+    }
+}
+
+/// Whether a wizard has been run, read when its settings screen opens.
+#[laterite_core::strata::async_trait]
+pub trait WizardStatus: Send + Sync + 'static {
+    /// What the wizard set up, or `None` while it has not been run.
+    async fn status(&self, cx: &WizardStatusCx<'_>) -> Option<WizardState>;
+}
+
+/// What a run wizard set up, as its settings screen shows it.
+#[derive(Debug, Clone)]
+#[non_exhaustive]
+pub struct WizardState {
+    /// One line naming what is set up, such as the connected account.
+    pub summary: Text,
+    /// The button that runs the wizard again; "Run setup again" when unset.
+    pub again: Option<Text>,
+}
+
+impl WizardState {
+    /// Set up, described by `summary`.
+    pub fn new(summary: impl Into<Text>) -> Self {
+        Self {
+            summary: summary.into(),
+            again: None,
+        }
+    }
+
+    /// Labels the button that runs the wizard again.
+    pub fn again(mut self, label: impl Into<Text>) -> Self {
+        self.again = Some(label.into());
+        self
+    }
+}
+
+/// A registered [`WizardStatus`] for the wizard `wizard`.
+pub struct WizardStatusReg {
+    /// The key of the wizard it reports on.
+    pub wizard: String,
+    /// The status.
+    pub status: Arc<dyn WizardStatus>,
+}
+
+impl WizardStatusReg {
+    /// Registers `status` for the wizard keyed `wizard`.
+    pub fn new(wizard: impl Into<String>, status: Arc<dyn WizardStatus>) -> Self {
+        Self {
+            wizard: wizard.into(),
+            status,
+        }
+    }
+}
+
 /// A registered [`WizardCheck`] under its dotted key.
 pub struct WizardCheckReg {
     /// The check's dotted `vendor.name` key.
@@ -329,6 +403,7 @@ pub(crate) struct Wizards {
     pub(crate) wizards: HashMap<String, Wizard>,
     pub(crate) checks: HashMap<String, Arc<dyn WizardCheck>>,
     pub(crate) finishes: HashMap<String, Arc<dyn WizardFinish>>,
+    pub(crate) statuses: HashMap<String, Arc<dyn WizardStatus>>,
 }
 
 impl Wizards {
@@ -338,8 +413,18 @@ impl Wizards {
         wizards: Vec<Wizard>,
         checks: Vec<WizardCheckReg>,
         finishes: Vec<WizardFinishReg>,
+        statuses: Vec<WizardStatusReg>,
     ) -> Self {
         let mut out = Self::default();
+        for reg in statuses {
+            if out
+                .statuses
+                .insert(reg.wizard.clone(), reg.status)
+                .is_some()
+            {
+                panic!("two statuses for the wizard `{}`", reg.wizard);
+            }
+        }
         for reg in checks {
             if out.checks.insert(reg.name.clone(), reg.check).is_some() {
                 panic!("duplicate wizard check `{}`", reg.name);
@@ -385,6 +470,11 @@ impl Wizards {
             let key = wizard.key.clone();
             if out.wizards.insert(key.clone(), wizard).is_some() {
                 panic!("duplicate wizard `{key}`");
+            }
+        }
+        for key in out.statuses.keys() {
+            if !out.wizards.contains_key(key) {
+                panic!("a wizard status names `{key}`, which is no wizard");
             }
         }
         out

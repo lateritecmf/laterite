@@ -546,6 +546,10 @@ textarea.lat-input[rows]:not([data-lat-grow="off"]){min-height:calc(var(--rows) 
 .lat-rowactions .lat-btn--icon:hover{background:var(--accent-quiet);color:var(--accent)}
 .lat-rowactions__edit{color:var(--accent)}
 .lat-table__empty{padding:28px 16px;text-align:center;color:var(--text-muted)}
+.lat-setup-done{display:flex;gap:12px;align-items:flex-start;margin-bottom:16px}
+.lat-setup-done__icon{flex:none;color:var(--success);display:inline-flex}
+.lat-setup-done strong{display:block}
+.lat-setup-done .lat-card__hint{margin:2px 0 0}
 /* Kept in view when a wide table scrolls sideways on a narrow screen. */
 .lat-table__empty-text{position:sticky;left:16px;max-width:calc(100vw - 80px)}
 

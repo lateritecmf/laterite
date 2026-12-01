@@ -489,18 +489,24 @@ pub(crate) async fn edit_form(
         }
     }
     let item = &with_sources(state, item, &stored, &shell).await;
-    render(with_assets(
-        build(
-            item,
-            &state.field_types,
-            state.overrides.as_ref(),
-            None,
-            &stored,
-            &shell,
-        ),
-        state,
-        item,
-    ))
+    render(
+        with_setup(
+            with_assets(
+                build(
+                    item,
+                    &state.field_types,
+                    state.overrides.as_ref(),
+                    None,
+                    &stored,
+                    &shell,
+                ),
+                state,
+                item,
+            ),
+            state,
+        )
+        .await,
+    )
 }
 
 /// `item` with each field's named option source asked for its choices, so a
@@ -684,34 +690,46 @@ pub(crate) async fn update(
                 .await
                 .flatten()
                 .unwrap_or(Value::Null);
-            return render(with_assets(
-                build(
-                    item,
-                    &state.field_types,
-                    state.overrides.as_ref(),
-                    Some(message),
-                    &stored,
-                    &shell,
-                ),
-                state,
-                item,
-            ));
+            return render(
+                with_setup(
+                    with_assets(
+                        build(
+                            item,
+                            &state.field_types,
+                            state.overrides.as_ref(),
+                            Some(message),
+                            &stored,
+                            &shell,
+                        ),
+                        state,
+                        item,
+                    ),
+                    state,
+                )
+                .await,
+            );
         }
     };
     // A field shown to people who are not signed in takes no private file.
     if let Some(message) = private_pick(state, item, &data).await {
-        return render(with_assets(
-            build(
-                item,
-                &state.field_types,
-                state.overrides.as_ref(),
-                Some(message),
-                &value,
-                &shell,
-            ),
-            state,
-            item,
-        ));
+        return render(
+            with_setup(
+                with_assets(
+                    build(
+                        item,
+                        &state.field_types,
+                        state.overrides.as_ref(),
+                        Some(message),
+                        &value,
+                        &shell,
+                    ),
+                    state,
+                    item,
+                ),
+                state,
+            )
+            .await,
+        );
     }
     let written = if item.per_operator {
         store::set_for(&state.db, user.user.id, &item.code, &value)
@@ -1120,6 +1138,8 @@ fn build(
                 label: shell.tt(&a.label),
                 path: format!("{}{}", shell.base, a.path),
                 wizard: a.wizard.is_some(),
+                key: a.wizard.clone(),
+                done: None,
             })
             .collect(),
         shell: shell.clone(),
@@ -1222,6 +1242,33 @@ struct ActionView {
     path: String,
     /// Opens a wizard in place of a post.
     wizard: bool,
+    /// The wizard's key, when it opens one.
+    key: Option<String>,
+    /// What the wizard set up, when its status says it has been run.
+    done: Option<String>,
+}
+
+/// Fills in what each wizard on the page has set up, from its registered
+/// status; the button then runs it again.
+async fn with_setup(mut page: SettingsFormTemplate, state: &AdminState) -> SettingsFormTemplate {
+    let cx = crate::wizard::WizardStatusCx::new(&state.db, &state.crypt);
+    for action in &mut page.actions {
+        let Some(status) = action
+            .key
+            .as_ref()
+            .and_then(|k| state.wizards.statuses.get(k))
+        else {
+            continue;
+        };
+        if let Some(done) = status.status(&cx).await {
+            action.done = Some(page.shell.tt(&done.summary));
+            action.label = match &done.again {
+                Some(again) => page.shell.tt(again),
+                None => page.shell.t("Run setup again"),
+            };
+        }
+    }
+    page
 }
 
 #[cfg(test)]

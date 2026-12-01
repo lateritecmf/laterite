@@ -8,7 +8,7 @@ use laterite_admin::form::FormField;
 use laterite_admin::settings::SettingsItem;
 use laterite_admin::wizard::{
     Wizard, WizardCheck, WizardCheckReg, WizardCx, WizardDone, WizardFinish, WizardFinishReg,
-    WizardStep,
+    WizardState, WizardStatus, WizardStatusCx, WizardStatusReg, WizardStep,
 };
 use laterite_admin::{router, AdminConfig, Contributions};
 use laterite_auth::{AuthConfig, AuthService, NewOperator, RequestContext};
@@ -58,6 +58,20 @@ impl WizardFinish for Connect {
     }
 }
 
+/// Set up once the finish has kept something.
+struct Connected(Arc<Mutex<Option<Map<String, Value>>>>);
+
+#[laterite_core::strata::async_trait]
+impl WizardStatus for Connected {
+    async fn status(&self, _cx: &WizardStatusCx<'_>) -> Option<WizardState> {
+        let kept = self.0.lock().unwrap().clone()?;
+        Some(WizardState::new(format!(
+            "Connected to {}",
+            kept["shop"].as_str().unwrap_or_default()
+        )))
+    }
+}
+
 fn app(db: &Db, kept: Arc<Mutex<Option<Map<String, Value>>>>) -> Router {
     let mut config = AdminConfig::default();
     config.origin = "https://acme.test".to_string();
@@ -97,7 +111,11 @@ fn app(db: &Db, kept: Arc<Mutex<Option<Map<String, Value>>>>) -> Router {
             )],
             wizard_finishes: vec![WizardFinishReg::new(
                 "acme.shop.connect",
-                Arc::new(Connect(kept)),
+                Arc::new(Connect(kept.clone())),
+            )],
+            wizard_statuses: vec![WizardStatusReg::new(
+                "acme.shop.connect",
+                Arc::new(Connected(kept)),
             )],
             settings: vec![
                 SettingsItem::new("acme.shop", t!("Shop"), vec![FormField::text("x", "X")])
@@ -220,6 +238,7 @@ async fn a_wizard_goes_step_by_step_and_hands_everything_to_its_finish() {
 
     // The settings screen offers the button; the wizard opens at step one.
     let (_, html) = get(&app, "/admin/settings/acme/shop", &root).await;
+    assert!(!html.contains("lat-setup-done"), "not run yet: {html}");
     assert!(
         html.contains("data-lat-wizard") && html.contains(PATH),
         "{html}"
@@ -331,6 +350,17 @@ async fn a_wizard_goes_step_by_step_and_hands_everything_to_its_finish() {
     // The finish sees the secret sealed, never as typed.
     assert_ne!(got["secret"], "s3cret");
     assert!(got["secret"].as_str().is_some_and(|s| s.len() > 20));
+
+    // Once run, the settings screen says what is set up and offers to run it again.
+    let (_, html) = get(&app, "/admin/settings/acme/shop", &root).await;
+    assert!(
+        html.contains("lat-setup-done") && html.contains("Connected to Acme Store"),
+        "{html}"
+    );
+    assert!(
+        html.contains("Run setup again") && !html.contains("Set up the shop"),
+        "{html}"
+    );
 }
 
 #[tokio::test]

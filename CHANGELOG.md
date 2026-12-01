@@ -20,6 +20,7 @@ versions follow [Semantic Versioning](https://semver.org/) as Cargo reads it: be
 
 ### Added
 
+- A `WizardStatus` (`add_wizard_status`) says a wizard has been run: its settings screen shows what is set up and offers to run it again.
 - The copy button (`data-lat-widget="copy"`) copies a textarea as well as an input.
 - Wizard steps group into phases shown as tabs (`WizardStep::group`), show values to copy (`copy`), and fill `{site}`, `{admin}` and `{module}` in copy values and field defaults.
 - `lat credential` stores credentials for private plugin sources, and `lat plugin fetch` clones each plugin listed with a `source` (a `credential` signs in).

@@ -135,6 +135,8 @@ pub trait AdminRegistry {
     fn add_wizard_check(&mut self, check: wizard::WizardCheckReg);
     /// Adds what a wizard's Finish can run.
     fn add_wizard_finish(&mut self, finish: wizard::WizardFinishReg);
+    /// Adds what says whether a wizard has been run.
+    fn add_wizard_status(&mut self, status: wizard::WizardStatusReg);
     /// Allows the public site to load from `source` in one part of its content
     /// security policy: a statistics script, a font host, a payment frame.
     /// The admin's policy stays as it is. See [`policy`].
@@ -206,6 +208,9 @@ impl AdminRegistry for laterite_core::Registry {
     }
     fn add_wizard_finish(&mut self, finish: wizard::WizardFinishReg) {
         self.add(finish);
+    }
+    fn add_wizard_status(&mut self, status: wizard::WizardStatusReg) {
+        self.add(status);
     }
     fn add_bulk_action(&mut self, action: bulk::BulkActionReg) {
         self.add(action);
@@ -2234,6 +2239,8 @@ pub struct Contributions {
     pub wizard_checks: Vec<wizard::WizardCheckReg>,
     /// What wizards' Finish runs.
     pub wizard_finishes: Vec<wizard::WizardFinishReg>,
+    /// What says whether a wizard has been run.
+    pub wizard_statuses: Vec<wizard::WizardStatusReg>,
     /// Handlers for lists' own bulk actions; see [`bulk`].
     pub bulk_actions: Vec<bulk::BulkActionReg>,
     /// Origins the public site may load from; see [`policy`].
@@ -2309,6 +2316,7 @@ pub fn router(
         wizards: app_wizards,
         wizard_checks: app_wizard_checks,
         wizard_finishes: app_wizard_finishes,
+        wizard_statuses: app_wizard_statuses,
         bulk_actions: app_bulk_actions,
         site_sources,
         persisters: app_persisters,
@@ -2606,6 +2614,7 @@ pub fn router(
         app_wizards,
         app_wizard_checks,
         app_wizard_finishes,
+        app_wizard_statuses,
     ));
     for w in wizards.wizards.values() {
         if let Some(p) = &w.permission {
