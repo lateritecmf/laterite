@@ -2915,15 +2915,17 @@ window.lat.widget('topnav-scroll', function (rail) {
   update();
 });
 
-// Command palette: one box that finds a page, a setting or a record and goes
-// there. The search button opens it, as does Ctrl+K (Cmd+K on a Mac); the
-// arrows move, Enter goes, Escape closes. Without scripting the button is a
-// link to the same finder as a page.
+// Command palette: one box that finds a page, a setting or a record, offers
+// what can be done by name, and sends what is typed to whoever answers. The
+// search button opens it, as does Ctrl+K (Cmd+K on a Mac); the arrows move,
+// Enter takes the marked row, Escape closes. Without scripting the button is
+// a link to the same finder as a page.
 //
-// It has modes beside the finder, fetched when it first opens. In a mode what
-// is typed is posted to the mode's URL and the markup that answers fills the
-// canvas under the box; an answer carrying data-palette-raise moves the
-// palette to the top of the screen and widens it.
+// Its modes are fetched when it first opens. A live mode is posted what is
+// typed and its hits join the list; the first mode that is not live is sent
+// what is typed, from the last row, the send button or Ctrl+Enter. The markup
+// that answers fills the canvas under the box; an answer carrying
+// data-palette-raise moves the palette to the top of the screen and widens it.
 window.lat.widget('palette', function (button) {
   var url = button.getAttribute('data-palette-url');
   if (!url) return;
@@ -2934,33 +2936,63 @@ window.lat.widget('palette', function (button) {
   overlay.innerHTML =
     '<div class="lat-palette__backdrop" data-palette-close></div>' +
     '<div class="lat-palette__panel">' +
-    '<div class="lat-palette__modes" role="tablist" hidden></div>' +
+    '<div class="lat-palette__bar">' +
     '<input class="lat-palette__input" type="text" autocomplete="off" role="combobox" aria-expanded="true" aria-autocomplete="list">' +
+    '<button class="lat-palette__send" type="button" hidden><svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 19V5"/><path d="m5 12 7-7 7 7"/></svg></button>' +
+    '</div>' +
+    '<div class="lat-palette__progress" hidden></div>' +
     '<ul class="lat-palette__list" role="listbox"></ul>' +
     '<div class="lat-palette__canvas" hidden></div>' +
+    '<p class="lat-palette__status" role="status" aria-live="polite"></p>' +
     '</div>';
   document.body.appendChild(overlay);
   var input = overlay.querySelector('input');
   var list = overlay.querySelector('ul');
-  var tabs = overlay.querySelector('.lat-palette__modes');
+  var send = overlay.querySelector('.lat-palette__send');
+  var progress = overlay.querySelector('.lat-palette__progress');
+  var status = overlay.querySelector('.lat-palette__status');
   var canvas = overlay.querySelector('.lat-palette__canvas');
-  var finder = {
-    code: '',
-    label: button.getAttribute('aria-label') || 'Go to',
-    placeholder: button.getAttribute('data-palette-placeholder') || '',
-    url: null
-  };
-  var modes = [finder];
-  var mode = finder;
+  var label = button.getAttribute('aria-label') || '';
+  var working = button.getAttribute('data-palette-working') || '';
+  var suggesters = [];
+  var asker = null;
   var loaded = false;
+  // Whether the canvas shows, and whether what it shows is the asker's answer.
+  var showing = false;
+  var talking = false;
   var active = -1;
   var timer = null;
   var latest = 0;
+  var found = { pages: [], more: {} };
+  var pending = 0;
+  input.placeholder = button.getAttribute('data-palette-placeholder') || '';
+  input.setAttribute('aria-label', label);
+  // A mode's prefix, typed first, keeps the box to that mode: what was typed
+  // without it, and the mode.
+  function typed() {
+    var q = input.value;
+    var only = q && suggesters.concat(asker ? [asker] : []).filter(function (m) { return m.prefix === q.charAt(0); })[0];
+    return { q: only ? q.slice(1) : q, only: only || null };
+  }
   function csrf() {
     try { return JSON.parse(document.body.getAttribute('hx-headers') || '{}')['X-CSRF-Token'] || ''; } catch (e) { return ''; }
   }
+  function headers(post) {
+    var h = { 'X-Requested-With': 'fetch', 'HX-Request': 'true' };
+    if (post) { h['X-CSRF-Token'] = csrf(); h['Content-Type'] = 'application/x-www-form-urlencoded'; }
+    return h;
+  }
+  function busy(on) {
+    pending = Math.max(0, pending + (on ? 1 : -1));
+    var is = pending > 0;
+    overlay.classList.toggle('is-busy', is);
+    progress.hidden = !is;
+    send.disabled = is;
+    input.setAttribute('aria-busy', is ? 'true' : 'false');
+    status.textContent = is ? working : '';
+  }
   function items() {
-    var from = mode.url ? canvas : list;
+    var from = showing ? canvas : list;
     return Array.prototype.slice.call(from.querySelectorAll('.lat-palette__hit'));
   }
   function mark(index) {
@@ -2970,9 +3002,44 @@ window.lat.widget('palette', function (button) {
     all.forEach(function (a, i) { a.classList.toggle('is-active', i === active); });
     all[active].scrollIntoView({ block: 'nearest' });
   }
-  function show(found) {
+  function row(hit) {
+    var li = document.createElement('li');
+    var a = document.createElement('a');
+    a.className = 'lat-palette__hit';
+    a.href = hit.href;
+    a.setAttribute('role', 'option');
+    var name = document.createElement('span');
+    name.className = 'lat-palette__label';
+    name.textContent = hit.label;
+    a.appendChild(name);
+    if (hit.hint) {
+      var hint = document.createElement('span');
+      hint.className = 'lat-palette__hint';
+      hint.textContent = hit.hint;
+      a.appendChild(hint);
+    }
+    if (hit.into) a.setAttribute('data-palette-into', hit.into);
+    li.appendChild(a);
+    return li;
+  }
+  // The list: pages and records, then what can be done, then the row that
+  // sends what was typed. A sentence, or a query nothing matches, marks the
+  // last row; anything else marks the first hit.
+  function draw() {
+    var now = typed();
+    var q = now.q.trim();
+    var hits = now.only ? [] : found.pages.slice();
+    suggesters.forEach(function (m) { if (!now.only || now.only === m) hits = hits.concat(found.more[m.code] || []); });
     list.innerHTML = '';
-    if (!found.length) {
+    hits.forEach(function (hit) { list.appendChild(row(hit)); });
+    var asks = !!asker && !!q;
+    if (asks) {
+      var li = row({ href: '#', label: q, hint: asker.label });
+      li.firstChild.classList.add('lat-palette__hit--ask');
+      li.firstChild.setAttribute('data-palette-ask', '');
+      list.appendChild(li);
+    }
+    if (!hits.length && !asks) {
       var empty = document.createElement('li');
       empty.className = 'lat-palette__empty';
       empty.textContent = button.getAttribute('data-palette-empty') || '';
@@ -2980,61 +3047,71 @@ window.lat.widget('palette', function (button) {
       active = -1;
       return;
     }
-    found.forEach(function (hit) {
-      var li = document.createElement('li');
-      var a = document.createElement('a');
-      a.className = 'lat-palette__hit';
-      a.href = hit.href;
-      a.setAttribute('role', 'option');
-      var label = document.createElement('span');
-      label.className = 'lat-palette__label';
-      label.textContent = hit.label;
-      a.appendChild(label);
-      if (hit.hint) {
-        var hint = document.createElement('span');
-        hint.className = 'lat-palette__hint';
-        hint.textContent = hit.hint;
-        a.appendChild(hint);
-      }
-      li.appendChild(a);
-      list.appendChild(li);
-    });
-    mark(0);
+    var sentence = q.split(/\s+/).length > 3;
+    mark(asks && (sentence || !hits.length || now.only === asker) ? hits.length : 0);
   }
   function search() {
     var seq = ++latest;
-    fetch(url + '?q=' + encodeURIComponent(input.value), { credentials: 'same-origin', headers: { 'X-Requested-With': 'fetch' } })
+    var q = typed().q;
+    fetch(url + '?q=' + encodeURIComponent(q), { credentials: 'same-origin', headers: { 'X-Requested-With': 'fetch' } })
       .then(function (r) { return r.json(); })
-      .then(function (data) { if (seq === latest && !mode.url) show(data.items || []); })
-      .catch(function () { if (seq === latest && !mode.url) show([]); });
+      .then(function (data) { if (seq === latest) { found.pages = data.items || []; draw(); } })
+      .catch(function () { if (seq === latest) { found.pages = []; draw(); } });
+    suggesters.forEach(function (m) {
+      if (!q.trim()) { found.more[m.code] = []; return; }
+      fetch(m.url, { method: 'POST', credentials: 'same-origin', headers: headers(true), body: 'q=' + encodeURIComponent(q) })
+        .then(function (r) { return r.ok ? r.text() : ''; })
+        .then(function (html) {
+          if (seq !== latest) return;
+          var box = document.createElement('div');
+          box.innerHTML = html;
+          found.more[m.code] = Array.prototype.map.call(box.querySelectorAll('a.lat-palette__hit'), function (a) {
+            var name = a.querySelector('.lat-palette__label');
+            var hint = a.querySelector('.lat-palette__hint');
+            return { href: a.getAttribute('href'), label: (name || a).textContent, hint: hint ? hint.textContent : '', into: a.hasAttribute('hx-get') ? 'canvas' : '' };
+          });
+          draw();
+        })
+        .catch(function () {});
+    });
   }
   // What the canvas holds decides where the palette sits and what has focus.
   function settle(focus) {
-    var raised = !!canvas.querySelector('[data-palette-raise]') || (!!mode.url && !mode.live && canvas.children.length > 0);
-    overlay.classList.toggle('is-raised', raised);
+    overlay.classList.toggle('is-raised', showing && canvas.children.length > 0);
     mark(0);
     var wanted = focus && canvas.querySelector('[data-palette-focus]');
     if (wanted) wanted.focus();
   }
-  function ask() {
+  function view(canvasShows, answer) {
+    showing = canvasShows;
+    talking = canvasShows && !!answer;
+    canvas.hidden = !canvasShows;
+    list.hidden = canvasShows;
+    if (!canvasShows) { canvas.innerHTML = ''; overlay.classList.remove('is-raised'); }
+    active = -1;
+  }
+  // Puts what `request` answers in the canvas, busy until it has.
+  function fill(request, answer, focus) {
     var seq = ++latest;
-    var asked = mode;
-    fetch(mode.url, {
-      method: 'POST',
-      credentials: 'same-origin',
-      headers: { 'X-Requested-With': 'fetch', 'HX-Request': 'true', 'X-CSRF-Token': csrf(), 'Content-Type': 'application/x-www-form-urlencoded' },
-      body: 'q=' + encodeURIComponent(input.value)
-    })
-      .then(function (r) { return r.text(); })
+    busy(true);
+    request
+      .then(function (r) {
+        var go = r.headers.get('HX-Redirect');
+        if (go) { window.location.assign(go); return null; }
+        return r.text();
+      })
       .then(function (html) {
-        if (seq !== latest || asked !== mode) return;
+        busy(false);
+        if (html === null || seq !== latest) return;
+        view(true, answer);
         canvas.innerHTML = html;
         if (window.htmx) window.htmx.process(canvas);
-        settle(!mode.live);
+        settle(focus);
       })
       .catch(function () {
-        if (seq !== latest || asked !== mode) return;
-        canvas.innerHTML = '';
+        busy(false);
+        if (seq !== latest) return;
+        view(true, answer);
         var failed = document.createElement('p');
         failed.className = 'lat-palette__empty';
         failed.setAttribute('role', 'alert');
@@ -3043,53 +3120,45 @@ window.lat.widget('palette', function (button) {
         settle(false);
       });
   }
-  function drawModes() {
-    tabs.hidden = modes.length < 2;
-    tabs.innerHTML = '';
-    modes.forEach(function (m) {
-      var tab = document.createElement('button');
-      tab.type = 'button';
-      tab.className = 'lat-palette__mode' + (m === mode ? ' is-active' : '');
-      tab.setAttribute('role', 'tab');
-      tab.setAttribute('aria-selected', m === mode ? 'true' : 'false');
-      tab.textContent = m.label;
-      tab.addEventListener('click', function () { setMode(m); input.focus(); });
-      tabs.appendChild(tab);
-    });
+  function ask() {
+    var q = typed().q.trim();
+    if (!asker || !q || pending) return;
+    fill(fetch(asker.url, { method: 'POST', credentials: 'same-origin', headers: headers(true), body: 'q=' + encodeURIComponent(q) }), true, true);
+    input.select();
   }
-  function setMode(next) {
-    mode = next;
-    latest++;
-    input.placeholder = mode.placeholder || '';
-    input.setAttribute('aria-label', mode.label);
-    canvas.innerHTML = '';
-    canvas.hidden = !mode.url;
-    list.hidden = !!mode.url;
-    overlay.classList.remove('is-raised');
-    active = -1;
-    drawModes();
-    if (!mode.url) search(); else if (mode.live) ask();
+  function take(hit) {
+    if (hit.hasAttribute('data-palette-ask')) { ask(); return; }
+    if (hit.getAttribute('data-palette-into') === 'canvas') {
+      fill(fetch(hit.getAttribute('href'), { credentials: 'same-origin', headers: headers(false) }), false, true);
+      return;
+    }
+    hit.click();
   }
   function loadModes() {
     if (loaded) return;
     loaded = true;
     fetch(url + '/modes', { credentials: 'same-origin', headers: { 'X-Requested-With': 'fetch' } })
       .then(function (r) { return r.ok ? r.json() : []; })
-      .then(function (found) {
-        (found || []).forEach(function (m) { modes.push(m); });
-        drawModes();
-        // A prefix typed before the modes arrived still switches.
-        var first = input.value.charAt(0);
-        var chosen = !mode.url && first && modes.filter(function (m) { return m.prefix === first; })[0];
-        if (chosen) { input.value = input.value.slice(1); setMode(chosen); }
+      .then(function (modes) {
+        (modes || []).forEach(function (m) {
+          if (m.live) suggesters.push(m); else if (!asker) asker = m;
+        });
+        if (asker) {
+          send.hidden = false;
+          send.setAttribute('aria-label', asker.label);
+          send.title = asker.label;
+          if (asker.placeholder) input.placeholder = asker.placeholder;
+        }
+        if (!showing) search();
       })
       .catch(function () {});
   }
   function open() {
     overlay.classList.add('is-open');
     input.value = '';
+    view(false);
     loadModes();
-    setMode(finder);
+    search();
     input.focus();
   }
   function close() {
@@ -3097,31 +3166,41 @@ window.lat.widget('palette', function (button) {
     button.focus();
   }
   button.addEventListener('click', function (e) { e.preventDefault(); open(); });
+  send.addEventListener('click', function () { ask(); input.focus(); });
   overlay.addEventListener('click', function (e) {
-    if (e.target.closest('[data-palette-close]')) close();
-  });
-  canvas.addEventListener('htmx:afterSwap', function () { settle(true); });
-  input.addEventListener('input', function () {
-    // A mode's prefix, typed first in the finder, switches to it.
-    if (!mode.url && input.value) {
-      var first = input.value.charAt(0);
-      var chosen = modes.filter(function (m) { return m.prefix === first; })[0];
-      if (chosen) { input.value = input.value.slice(1); setMode(chosen); return; }
+    if (e.target.closest('[data-palette-close]')) { close(); return; }
+    var hit = e.target.closest('.lat-palette__list .lat-palette__hit');
+    if (hit && (hit.hasAttribute('data-palette-ask') || hit.hasAttribute('data-palette-into'))) {
+      e.preventDefault();
+      take(hit);
     }
-    if (mode.url && !mode.live) return;
+  });
+  canvas.addEventListener('htmx:beforeRequest', function () { busy(true); });
+  canvas.addEventListener('htmx:afterRequest', function () { busy(false); });
+  canvas.addEventListener('htmx:afterSwap', function () {
+    // An emptied canvas ends what it showed: back to the list.
+    if (!canvas.children.length) { view(false); search(); input.focus(); return; }
+    settle(true);
+  });
+  input.addEventListener('input', function () {
+    // While an answer shows, what is typed is the next thing to send.
+    if (talking) return;
+    if (showing) view(false);
     clearTimeout(timer);
-    timer = setTimeout(mode.url ? ask : search, 150);
+    timer = setTimeout(search, 150);
   });
   input.addEventListener('keydown', function (e) {
     if (e.key === 'ArrowDown') { e.preventDefault(); mark(active + 1); }
     else if (e.key === 'ArrowUp') { e.preventDefault(); mark(active - 1); }
     else if (e.key === 'Enter') {
-      var all = items();
-      if (active >= 0 && all[active]) { e.preventDefault(); all[active].click(); }
-      else if (mode.url && !mode.live && input.value.trim()) { e.preventDefault(); ask(); }
-    } else if (e.key === 'Backspace' && mode.url && input.value === '') {
       e.preventDefault();
-      setMode(finder);
+      var all = items();
+      if (e.metaKey || e.ctrlKey || talking) ask();
+      else if (active >= 0 && all[active]) { if (showing) all[active].click(); else take(all[active]); }
+    } else if (e.key === 'Backspace' && showing && input.value === '') {
+      e.preventDefault();
+      view(false);
+      search();
     }
   });
   overlay.addEventListener('keydown', function (e) {

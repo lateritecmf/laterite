@@ -16,6 +16,7 @@ versions follow [Semantic Versioning](https://semver.org/) as Cargo reads it: be
 
 ### Changed
 
+- The command palette is one box: pages, records and abilities share its list, and a send button passes what was typed to the mode that answers. The mode tabs are gone; a busy bar shows while a request runs.
 - `lat new` scaffolds no application module: a project's own screens, tables and permissions go in a plugin under `plugins/`, made with `lat make:plugin`.
 
 ### Added
@@ -62,6 +63,7 @@ versions follow [Semantic Versioning](https://semver.org/) as Cargo reads it: be
 
 ### Fixed
 
+- A list sorted by a number column sorts it as a number. It was sorted as text, so 996 came before 9,887.
 - A list's toolbar actions wrap on a narrow screen, and an empty list's message stays in view when its table scrolls sideways.
 - A settings screen with only actions shows no empty form, a selected sidebar icon stays visible under a dark brand accent, and the wizard dialog opens wide.
 - A colour field left blank stores no colour: it was submitted as black, so saving Admin Branding without an accent turned the panel black.

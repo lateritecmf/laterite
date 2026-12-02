@@ -172,3 +172,43 @@ async fn a_gated_column_is_hidden_from_an_operator_without_the_permission() {
         "export leaks nothing: {csv:?}"
     );
 }
+
+#[tokio::test]
+async fn a_number_column_sorts_as_a_number() {
+    use laterite_core::query::{bind_values, build};
+    use laterite_core::sea_query::{Alias, Query};
+    let (db, _guard) = test_db().await;
+    let token = superuser(&db).await;
+    // Enough rows for the ids to reach two digits: as text, 9 follows 10.
+    for n in 1..=11 {
+        let (sql, values) = build(
+            db.backend,
+            Query::insert()
+                .into_table(Alias::new("backend_roles"))
+                .columns(["code", "name", "created_at"].map(Alias::new))
+                .values_panic([
+                    format!("r{n:02}").into(),
+                    format!("Role {n:02}").into(),
+                    "2026-01-01T00:00:00Z".into(),
+                ])
+                .to_owned(),
+        );
+        bind_values(laterite_core::sqlx::query(&sql), values)
+            .execute(&db.pool)
+            .await
+            .unwrap();
+    }
+    let list = things(vec![
+        ListColumn::new("id", "Id"),
+        ListColumn::new("name", "Name"),
+    ]);
+    let (_, html) = page_at(app(db, list), "/admin/things?sort=id&dir=desc", &token).await;
+    let at = |name: &str| {
+        html.find(name)
+            .unwrap_or_else(|| panic!("{name} is listed"))
+    };
+    assert!(
+        at("Role 11") < at("Role 10") && at("Role 10") < at("Role 09"),
+        "the largest id leads"
+    );
+}

@@ -17,27 +17,31 @@ use crate::{nav, render, AdminState, Shell};
 
 /// A second thing the command palette does, beside finding a page.
 ///
-/// The palette shows a mode as a tab above its box. In a mode, what the
-/// person types is posted to `path` as the form field `q`, and the markup
-/// that comes back fills the panel under the box, where HTMX attributes work
-/// as on any page. An answer carrying `data-palette-raise` moves the palette
-/// to the top of the screen and widens it, for a form, a card or a result.
+/// The palette is one box. A [`live`](PaletteMode::live) mode is posted what
+/// the person types, as the form field `q`, and the hits in the markup it
+/// answers join the palette's list. The first mode that is not live is sent
+/// what was typed when the person presses the send button or takes the last
+/// row, and the markup it answers fills the panel under the box, where HTMX
+/// attributes work as on any page. An answer carrying `data-palette-raise`
+/// moves the palette to the top of the screen and widens it, for a form, a
+/// card or a result.
 #[derive(Debug, Clone)]
 #[non_exhaustive]
 pub struct PaletteMode {
     /// Dotted, the module's id first (`acme.assistant`).
     pub code: String,
-    /// The tab's name.
+    /// The mode's name: the hint on its row and the send button's label.
     pub label: Text,
     /// The hint inside the empty box.
     pub placeholder: Option<Text>,
-    /// A character that, typed first, switches to this mode.
+    /// A character that, typed first, keeps the box to this mode.
     pub prefix: Option<char>,
     /// The permission a person needs to be offered the mode.
     pub permission: Option<String>,
     /// Where the palette posts, under the admin root (`/acme/assistant/ask`).
     pub path: String,
-    /// Posts as the person types; otherwise when they press Enter.
+    /// Posts as the person types and adds its hits to the list; otherwise
+    /// it is sent what was typed.
     pub live: bool,
 }
 
@@ -62,7 +66,7 @@ impl PaletteMode {
         self
     }
 
-    /// A character that, typed first in the box, switches to this mode.
+    /// A character that, typed first in the box, keeps it to this mode.
     pub fn prefix(mut self, prefix: char) -> Self {
         self.prefix = Some(prefix);
         self
@@ -74,7 +78,7 @@ impl PaletteMode {
         self
     }
 
-    /// Posts as the person types, for a mode that suggests.
+    /// Posts as the person types and adds its hits to the list.
     pub fn live(mut self) -> Self {
         self.live = true;
         self

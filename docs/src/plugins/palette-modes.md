@@ -1,7 +1,8 @@
 # Palette Modes
 
-A palette mode is a tab in the command palette (Ctrl+K, Cmd+K) that posts
-what a person types to a route of yours and shows the markup it answers.
+A palette mode adds to the command palette (Ctrl+K, Cmd+K): it is posted
+what a person types, at a route of yours, and the palette shows the markup
+it answers.
 
 ## Add a mode
 
@@ -23,11 +24,11 @@ fn register(&self, registry: &mut laterite_core::Registry) {
 
 Method | Sets | Default
 --- | --- | ---
-`new(code, label, path)` | the dotted code with the module's id first, the tab's name, the route under the admin root | required
+`new(code, label, path)` | the dotted code with the module's id first, the mode's name, the route under the admin root | required
 `placeholder` | the hint in the empty box | none
-`prefix` | a character that, typed first, switches to the mode | none
+`prefix` | a character that, typed first, keeps the box to the mode | none
 `permission` | the permission a person needs to be offered the mode | every signed-in person
-`live()` | posts as the person types | posts on Enter
+`live()` | posts as the person types; its hits join the list | sent what was typed, from the send button, the last row or Ctrl+Enter
 
 ## Answer the palette
 
@@ -63,6 +64,7 @@ post carries the form field `q`.
 Markup | Does
 --- | ---
 `class="lat-palette__list"` with `lat-palette__hit` links | a result list the arrow keys walk and Enter opens
+`hx-get` on a `lat-palette__hit` of a live mode | Enter loads that address into the panel in place of opening the link
 `class="lat-palette__empty"` | a line for no result
 `class="lat-palette__card"` | a form, a card or a result with a title
 `data-palette-raise` on the answer's root | moves the palette to the top of the screen and widens it

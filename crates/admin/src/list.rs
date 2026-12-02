@@ -2716,6 +2716,22 @@ fn column_expr(config: &ListConfig, column: &ListColumn, backend: DbBackend) -> 
     )
 }
 
+/// What a list sorts `field` by: the table's own column, named with its
+/// table so a number sorts as a number. The bare name would be taken for the
+/// selected cell of that name, which is text. A related column has no column
+/// on this table and sorts by its cell.
+fn sort_expr(config: &ListConfig, field: &str) -> SimpleExpr {
+    let related = config
+        .columns
+        .iter()
+        .any(|c| c.field == field && related_of(config, c).is_some());
+    if related {
+        Expr::col(Alias::new(field)).into()
+    } else {
+        Expr::col((Alias::new(&config.entity), Alias::new(field))).into()
+    }
+}
+
 /// What narrows a list to one parent record's rows: a relation section sets
 /// it per request.
 #[derive(Clone, Debug)]
@@ -2903,7 +2919,11 @@ pub(crate) async fn query(
             .from(Alias::new(&config.entity))
             // Empty values last whichever way the column sorts, so the largest
             // or smallest real values lead.
-            .order_by_with_nulls(Alias::new(req.order_by), dir, sea_query::NullOrdering::Last);
+            .order_by_expr_with_nulls(
+                sort_expr(config, req.order_by),
+                dir,
+                sea_query::NullOrdering::Last,
+            );
         if let Some(parent_key) = req.children_of {
             let child = Alias::new("lat_child");
             select.expr_as(
@@ -2929,7 +2949,7 @@ pub(crate) async fn query(
         }
         // Ties fall back to the id, so paging and reordering see one order.
         if req.order_by != config.id_field {
-            select.order_by(Alias::new(&config.id_field), Order::Asc);
+            select.order_by_expr(sort_expr(config, &config.id_field), Order::Asc);
         }
         select
             .limit(req.per_page.unwrap_or(config.per_page).max(0) as u64)
