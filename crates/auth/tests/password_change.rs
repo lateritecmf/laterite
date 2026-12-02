@@ -344,10 +344,18 @@ async fn a_wrong_current_password_changes_nothing_and_counts_as_a_failure() {
             Err(laterite_auth::AuthError::InvalidCredentials)
         ));
     }
-    assert!(matches!(
-        svc.change_own_password(id, OLD, NEW, &here, &ctx).await,
-        Err(laterite_auth::AuthError::TooManyAttempts)
-    ));
+    // The outcome and the access log are shown on a failure: this assertion
+    // failed once in a full run, and never again in 320 reruns under load.
+    let locked = svc.change_own_password(id, OLD, NEW, &here, &ctx).await;
+    let access = svc.recent_access(id, 12).await.unwrap();
+    assert!(
+        matches!(locked, Err(laterite_auth::AuthError::TooManyAttempts)),
+        "expected a lockout, got {locked:?}; the access log, newest first: {:?}",
+        access
+            .iter()
+            .map(|a| format!("{} at {}", a.event, a.created_at))
+            .collect::<Vec<_>>()
+    );
     assert!(
         svc.authenticate("ada", OLD, &RequestContext::default())
             .await

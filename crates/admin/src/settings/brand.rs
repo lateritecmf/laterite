@@ -336,26 +336,102 @@ pub(crate) async fn link_images(db: &Db) {
 }
 
 /// The variables an accent colour sets, for both modes: the colour, its
-/// pressed shades, and its two tints. `None` for anything but `#rrggbb`.
+/// pressed shades, its two tints, the link colour and the text set on it.
+/// Each mode keeps the colour where it reads against that mode's surfaces and
+/// moves it toward the readable end where it does not: a black accent is
+/// drawn light in dark mode, a pale one dark as a link in light mode. `None`
+/// for anything but `#rrggbb`.
 pub(crate) fn accent_css(hex: &str) -> Option<String> {
-    let (r, g, b) = parse_hex(hex)?;
-    let shade = |k: f32| {
+    let picked = parse_hex(hex)?;
+    // The page in light mode and a card in dark mode: what a link or a
+    // button sits on.
+    const LIGHT: Rgb = (0xF4, 0xED, 0xE4);
+    const DARK: Rgb = (0x2A, 0x21, 0x1C);
+    let block = |selector: &str, accent: Rgb, link: Rgb| {
+        let (r, g, b) = accent;
+        let tint = |a: f32| format!("rgba({r},{g},{b},{a})");
+        // Text on the accent: the light default, or dark where that reads better.
+        let on = match contrast(accent, ON_LIGHT) >= contrast(accent, ON_DARK) {
+            true => ON_LIGHT,
+            false => ON_DARK,
+        };
         format!(
-            "#{:02X}{:02X}{:02X}",
-            (r as f32 * k) as u8,
-            (g as f32 * k) as u8,
-            (b as f32 * k) as u8
+            "{selector}{{--accent:{};--accent-hover:{};--accent-active:{};--accent-subtle:{};--accent-quiet:{};--text-link:{};--text-link-hover:{};--text-on-accent:{}}}",
+            hex_of(accent),
+            hex_of(shade(accent, 0.88)),
+            hex_of(shade(accent, 0.76)),
+            tint(0.14),
+            tint(0.09),
+            hex_of(link),
+            hex_of(shade(link, 0.88)),
+            hex_of(on),
         )
     };
-    let tint = |a: f32| format!("rgba({r},{g},{b},{a})");
-    Some(format!(
-        ":root{{--accent:{hex};--accent-hover:{};--accent-active:{};--accent-subtle:{};--accent-quiet:{};--text-link:{hex};--text-link-hover:{}}}",
-        shade(0.88),
-        shade(0.76),
-        tint(0.14),
-        tint(0.09),
-        shade(0.88),
-    ))
+    const WHITE: Rgb = (255, 255, 255);
+    let light = block(
+        ":root",
+        picked,
+        readable(picked, LIGHT, 3.0, 4.5, (0, 0, 0)),
+    );
+    // A fill too dark to see becomes a light button with dark text.
+    let dark = block(
+        r#"[data-theme="dark"]"#,
+        readable(picked, DARK, 2.0, 11.0, WHITE),
+        readable(picked, DARK, 3.0, 4.5, WHITE),
+    );
+    // The first block opens with the colour as it was picked.
+    Some(light.replacen(&hex_of(picked), hex.trim(), 1) + &dark)
+}
+
+type Rgb = (u8, u8, u8);
+
+/// The light and the dark text an accent can carry.
+const ON_LIGHT: Rgb = (0xFF, 0xF7, 0xF2);
+const ON_DARK: Rgb = (0x1E, 0x17, 0x14);
+
+fn hex_of((r, g, b): Rgb) -> String {
+    format!("#{r:02X}{g:02X}{b:02X}")
+}
+
+fn shade((r, g, b): Rgb, k: f32) -> Rgb {
+    let part = |v: u8| (f32::from(v) * k) as u8;
+    (part(r), part(g), part(b))
+}
+
+/// The WCAG contrast ratio of two colours, 1 to 21.
+fn contrast(a: Rgb, b: Rgb) -> f32 {
+    let luminance = |(r, g, b): Rgb| {
+        let part = |v: u8| {
+            let v = f32::from(v) / 255.0;
+            match v <= 0.03928 {
+                true => v / 12.92,
+                false => ((v + 0.055) / 1.055).powf(2.4),
+            }
+        };
+        0.2126 * part(r) + 0.7152 * part(g) + 0.0722 * part(b)
+    };
+    let (a, b) = (luminance(a), luminance(b));
+    (a.max(b) + 0.05) / (a.min(b) + 0.05)
+}
+
+/// `colour` as it is where its contrast against `surface` is at `least`,
+/// else mixed toward `end` until it reaches `target`.
+fn readable(colour: Rgb, surface: Rgb, least: f32, target: f32, end: Rgb) -> Rgb {
+    if contrast(colour, surface) >= least {
+        return colour;
+    }
+    let mix = |t: f32| {
+        let part = |a: u8, b: u8| (f32::from(a) + (f32::from(b) - f32::from(a)) * t).round() as u8;
+        (
+            part(colour.0, end.0),
+            part(colour.1, end.1),
+            part(colour.2, end.2),
+        )
+    };
+    (1..=20)
+        .map(|step| mix(step as f32 / 20.0))
+        .find(|mixed| contrast(*mixed, surface) >= target)
+        .unwrap_or(end)
 }
 
 fn parse_hex(hex: &str) -> Option<(u8, u8, u8)> {
@@ -376,6 +452,38 @@ pub(crate) fn clean_css(css: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn an_accent_is_kept_readable_in_both_modes() {
+        // A mid colour reads in both modes and is kept as picked.
+        let css = accent_css("#C44E2F").unwrap();
+        assert!(css.starts_with(":root{--accent:#C44E2F;"), "{css}");
+        assert!(
+            css.contains(r#"[data-theme="dark"]{--accent:#C44E2F;"#),
+            "{css}"
+        );
+
+        // Black cannot be read on a dark surface: drawn light there, with
+        // dark text on it, and left alone in light mode.
+        let css = accent_css("#000000").unwrap();
+        let (light, dark) = css.split_once(r#"[data-theme="dark"]"#).unwrap();
+        assert!(light.contains("--accent:#000000;") && light.contains("--text-link:#000000;"));
+        assert!(light.contains("--text-on-accent:#FFF7F2"), "{light}");
+        assert!(!dark.contains("#000000"), "{dark}");
+        assert!(dark.contains("--text-on-accent:#1E1714"), "{dark}");
+        let lifted = |name: &str| {
+            let at = dark.find(name).unwrap() + name.len();
+            parse_hex(&dark[at..at + 7]).unwrap()
+        };
+        assert!(contrast(lifted("--text-link:"), (0x2A, 0x21, 0x1C)) >= 4.5);
+        assert!(contrast(lifted("--accent:"), (0x2A, 0x21, 0x1C)) >= 7.0);
+
+        // A pale accent keeps its fill in light mode and darkens as a link.
+        let css = accent_css("#FFE066").unwrap();
+        let (light, _) = css.split_once(r#"[data-theme="dark"]"#).unwrap();
+        assert!(light.contains("--accent:#FFE066;") && !light.contains("--text-link:#FFE066"));
+        assert!(light.contains("--text-on-accent:#1E1714"), "{light}");
+    }
 
     #[test]
     fn a_picked_image_is_read_as_the_media_field_stores_it() {
