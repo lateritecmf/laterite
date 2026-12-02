@@ -343,20 +343,34 @@ impl RecordKind {
             }
             params.push((param, value));
         }
-        let sort = text(input, "sort");
+        let sort = text(input, "sort").trim();
         if !sort.is_empty() {
-            if self
+            // A column by its name, or by the label the person reads on the
+            // list (`Followers` for `follower_count`).
+            let named = self
                 .columns(user)
-                .any(|(_, c)| c.field == sort && c.sortable)
-            {
-                params.push(("sort".to_string(), sort.to_string()));
-                let dir = match text(input, "dir") {
-                    "desc" => "desc",
-                    _ => "asc",
-                };
-                params.push(("dir".to_string(), dir.to_string()));
-            } else {
-                faults.push(format!("sort: this kind does not sort by `{sort}`"));
+                .filter(|(_, c)| c.sortable)
+                .find(|(_, c)| c.field == sort || c.label.source().eq_ignore_ascii_case(sort));
+            match named {
+                Some((_, column)) => {
+                    params.push(("sort".to_string(), column.field.clone()));
+                    let dir = match text(input, "dir") {
+                        "desc" => "desc",
+                        _ => "asc",
+                    };
+                    params.push(("dir".to_string(), dir.to_string()));
+                }
+                None => {
+                    let offered: Vec<String> = self
+                        .columns(user)
+                        .filter(|(_, c)| c.sortable)
+                        .map(|(_, c)| format!("{} ({})", c.field, c.label.source()))
+                        .collect();
+                    faults.push(format!(
+                        "sort: this kind does not sort by `{sort}`; it sorts by {}",
+                        offered.join(", ")
+                    ));
+                }
             }
         }
         if faults.is_empty() {
@@ -943,11 +957,11 @@ fn filters_property() -> Value {
 }
 
 fn sort_property() -> Value {
-    json!({ "type": "string", "description": "A column the kind sorts by, from its `sorts`." })
+    json!({ "type": "string", "description": "A column the kind sorts by, from its `sorts`: its name or its label. Set it, with `dir`, whenever an order is asked for (most, fewest, newest, oldest, top, popular, largest)." })
 }
 
 fn dir_property() -> Value {
-    json!({ "type": "string", "enum": ["asc", "desc"] })
+    json!({ "type": "string", "enum": ["asc", "desc"], "description": "`desc` for most, newest or largest first; `asc` otherwise." })
 }
 
 fn resource_property() -> Value {
@@ -1007,7 +1021,7 @@ pub(crate) static ABILITIES: LazyLock<Vec<Ability>> = LazyLock::new(|| {
             .effect(Effect::Read),
         Ability::new("backend.records.open", t!("Open a list"), Arc::new(Open))
             .describe(t!(
-                "Takes the person to one kind's list with a search, filters and an order set, for them to look through. Use it when they ask to see or show records."
+                "Takes the person to one kind's list with a search, filters and an order set, for them to look through. Use it when they ask to see, show or list records; when they ask for an order, set `sort` and `dir`."
             ))
             .input_schema(json!({
                 "type": "object",

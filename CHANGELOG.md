@@ -71,6 +71,7 @@ versions follow [Semantic Versioning](https://semver.org/) as Cargo reads it: be
 
 ### Fixed
 
+- The Open a list and Find records abilities take a sort column by its label as well as its name, and a wrong one is answered with the columns the list sorts by.
 - A list sorted by a number column sorts it as a number. It was sorted as text, so 996 came before 9,887.
 - A list's toolbar actions wrap on a narrow screen, and an empty list's message stays in view when its table scrolls sideways.
 - A settings screen with only actions shows no empty form, a selected sidebar icon stays visible under a dark brand accent, and the wizard dialog opens wide.

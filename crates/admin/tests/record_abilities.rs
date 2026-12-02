@@ -466,6 +466,21 @@ async fn a_list_says_its_filters_and_is_found_and_opened_through_them() {
         Some("/admin/posts?q=post+%26+more&f_name=second&f_code=b&sort=name&dir=asc")
     );
 
+    // An order asked for by the column's label, as the list shows it.
+    let by_label = abilities
+        .run(
+            &writer,
+            "backend.records.open",
+            json!({ "resource": "/posts", "sort": "Name", "dir": "desc" }),
+            None,
+        )
+        .await
+        .unwrap();
+    assert_eq!(
+        by_label.go.as_deref(),
+        Some("/admin/posts?sort=name&dir=desc")
+    );
+
     // What the list does not offer is named, and nothing is opened.
     for (input, fault) in [
         (json!({ "filters": { "audit": "x" } }), "filters/audit"),
