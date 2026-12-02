@@ -35,7 +35,11 @@ impl Module for PluginsModule {
     fn migrations(&self) -> MigrationSet {
         MigrationSet::new(
             MODULE_ID,
-            vec![Box::new(CreatePlugins), Box::new(AddPluginAbout)],
+            vec![
+                Box::new(CreatePlugins),
+                Box::new(AddPluginAbout),
+                Box::new(AddPluginPending),
+            ],
         )
     }
 }
@@ -64,6 +68,7 @@ enum LateritePlugins {
     UpdatedAt,
     Name,
     Description,
+    Pending,
 }
 
 struct CreatePlugins;
@@ -139,6 +144,71 @@ impl Migration for AddPluginAbout {
     }
 }
 
+/// Adds what is queued for a plugin at the next start.
+struct AddPluginPending;
+
+#[async_trait(?Send)]
+impl Migration for AddPluginPending {
+    fn name(&self) -> &str {
+        "0003_add_plugin_pending"
+    }
+    async fn up(&self, s: &mut Schema<'_>) -> CoreResult<()> {
+        s.exec(
+            Table::alter()
+                .table(LateritePlugins::Table)
+                .add_column(ColumnDef::new(LateritePlugins::Pending).text())
+                .to_owned(),
+        )
+        .await
+    }
+    async fn down(&self, s: &mut Schema<'_>) -> CoreResult<()> {
+        s.exec(
+            Table::alter()
+                .table(LateritePlugins::Table)
+                .drop_column(LateritePlugins::Pending)
+                .to_owned(),
+        )
+        .await
+    }
+}
+
+/// What [`set_pending`] records for a plugin whose tables are to be removed
+/// at the next start.
+pub const TEARDOWN: &str = "teardown";
+
+/// Queues `action` for a plugin at the next start, or clears what was queued.
+pub async fn set_pending(db: &Db, plugin_id: &str, action: Option<&str>) -> anyhow::Result<()> {
+    let (sql, values) = build(
+        db.backend,
+        Query::update()
+            .table(LateritePlugins::Table)
+            .value(LateritePlugins::Pending, action.map(str::to_string))
+            .value(LateritePlugins::UpdatedAt, chrono::Utc::now().to_rfc3339())
+            .and_where(Expr::col(LateritePlugins::PluginId).eq(plugin_id))
+            .to_owned(),
+    );
+    bind_values(sqlx::query(&sql), values)
+        .execute(&db.pool)
+        .await?;
+    Ok(())
+}
+
+/// The plugins with something queued, each with what is queued.
+pub async fn pending(db: &Db) -> anyhow::Result<Vec<(String, String)>> {
+    Ok(list_plugins(db)
+        .await?
+        .into_iter()
+        .filter_map(|p| p.pending.map(|action| (p.id, action)))
+        .collect())
+}
+
+/// Removes a plugin's tables by reversing every migration it has applied, and
+/// clears what was queued. A migration that cannot be reversed stops it.
+pub async fn teardown(db: &Db, set: &MigrationSet) -> anyhow::Result<()> {
+    laterite_core::migration::reset(&db.pool, db.backend, set).await?;
+    set_pending(db, set.module_id, None).await
+}
+
 /// Records what a plugin says about itself: its name, description and
 /// version, as the running binary has them. An empty value clears what an
 /// older binary recorded.
@@ -201,6 +271,8 @@ pub struct PluginRow {
     pub name: Option<String>,
     /// The plugin's own line on what it does, when it gives one.
     pub description: Option<String>,
+    /// What is queued for the next start: [`TEARDOWN`], or why it failed.
+    pub pending: Option<String>,
 }
 
 /// Every registered plugin with its state, ordered by id, for the admin screen.
@@ -215,6 +287,7 @@ pub async fn list_plugins(db: &Db) -> anyhow::Result<Vec<PluginRow>> {
                 LateritePlugins::QuarantinedReason,
                 LateritePlugins::Name,
                 LateritePlugins::Description,
+                LateritePlugins::Pending,
             ])
             .from(LateritePlugins::Table)
             .order_by(LateritePlugins::PluginId, Order::Asc)
@@ -232,6 +305,7 @@ pub async fn list_plugins(db: &Db) -> anyhow::Result<Vec<PluginRow>> {
             quarantined_reason: r.get_text_opt("quarantined_reason").unwrap_or_default(),
             name: r.get_text_opt("name").unwrap_or_default(),
             description: r.get_text_opt("description").unwrap_or_default(),
+            pending: r.get_text_opt("pending").unwrap_or_default(),
         })
         .collect())
 }
@@ -284,6 +358,9 @@ pub async fn set_enabled(db: &Db, plugin_id: &str, enabled: bool) -> anyhow::Res
         .rows_affected();
     if affected == 0 {
         insert_row(db, plugin_id, enabled, &now).await?;
+    }
+    if enabled {
+        set_pending(db, plugin_id, None).await?;
     }
     Ok(())
 }
@@ -525,6 +602,10 @@ struct PluginView {
     action_label: &'static str,
     /// The state the toggle posts: the opposite of the current intent.
     action_target: bool,
+    /// Its data is queued for removal at the next start.
+    removing: bool,
+    /// Why the last removal did not finish, when it did not.
+    removal_failed: String,
 }
 
 impl PluginView {
@@ -537,6 +618,13 @@ impl PluginView {
             quarantined_reason: row.quarantined_reason.unwrap_or_default(),
             action_label: if row.enabled { "Disable" } else { "Enable" },
             action_target: !row.enabled,
+            removing: row.pending.as_deref() == Some(TEARDOWN),
+            removal_failed: row
+                .pending
+                .as_deref()
+                .filter(|p| *p != TEARDOWN)
+                .unwrap_or_default()
+                .to_string(),
             enabled: row.enabled,
             id: row.id,
         }
@@ -549,6 +637,8 @@ struct PluginsTemplate {
     shell: Shell,
     /// The POST target for a toggle, under the admin mount.
     toggle_action: String,
+    /// The POST target that queues or cancels a data removal.
+    data_action: String,
     plugins: Vec<PluginView>,
 }
 
@@ -565,6 +655,7 @@ pub(crate) async fn index(
     render(PluginsTemplate {
         shell,
         toggle_action: format!("{}/plugins/toggle", state.admin_path),
+        data_action: format!("{}/plugins/data", state.admin_path),
         plugins: rows.into_iter().map(PluginView::from_row).collect(),
     })
 }
@@ -616,6 +707,66 @@ pub(crate) async fn toggle(
     }
 }
 
+/// The data form: which plugin, and whether to remove (`1`) or keep (`0`).
+#[derive(serde::Deserialize)]
+pub(crate) struct DataForm {
+    plugin_id: String,
+    remove: i32,
+}
+
+/// Queues the removal of a disabled plugin's tables for the next start, or
+/// cancels one that is queued.
+pub(crate) async fn data(
+    State(state): State<AdminState>,
+    Extension(session): Extension<crate::session::SessionHandle>,
+    Extension(user): Extension<laterite_auth::AuthenticatedUser>,
+    Form(form): Form<DataForm>,
+) -> Response {
+    let back = format!("{}/plugins", state.admin_path);
+    let removing = form.remove != 0;
+    let Ok(rows) = list_plugins(&state.db).await else {
+        return render_error();
+    };
+    let Some(row) = rows.iter().find(|r| r.id == form.plugin_id) else {
+        return Redirect::to(&back).into_response();
+    };
+    if removing && row.enabled {
+        session.push_flash(
+            crate::session::FlashLevel::Error,
+            t!("Disable the plugin before removing its data."),
+        );
+        return Redirect::to(&back).into_response();
+    }
+    let action = removing.then_some(TEARDOWN);
+    if set_pending(&state.db, &form.plugin_id, action)
+        .await
+        .is_err()
+    {
+        return render_error();
+    }
+    crate::audit::record(
+        &state,
+        &user,
+        if removing {
+            "backend.plugin.remove_data"
+        } else {
+            "backend.plugin.keep_data"
+        },
+        Some("plugin"),
+        Some(form.plugin_id.as_str()),
+        None,
+        None,
+    )
+    .await;
+    let flash = if removing {
+        t!("The plugin's data is removed at the next restart.")
+    } else {
+        t!("The plugin's data is kept.")
+    };
+    session.push_flash(crate::session::FlashLevel::Success, flash);
+    Redirect::to(&back).into_response()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -639,6 +790,65 @@ mod tests {
         );
         set_enabled(&db, "acme.blog", true).await.unwrap();
         assert!(disabled_ids(&db).await.unwrap().is_empty());
+    }
+
+    #[tokio::test]
+    async fn a_queued_removal_is_listed_and_enabling_cancels_it() {
+        let (db, _guard) =
+            laterite_core::testing::connect_test(&[PluginsModule.migrations()]).await;
+        set_enabled(&db, "acme.blog", false).await.unwrap();
+        set_pending(&db, "acme.blog", Some(TEARDOWN)).await.unwrap();
+        assert_eq!(
+            pending(&db).await.unwrap(),
+            vec![("acme.blog".to_string(), TEARDOWN.to_string())]
+        );
+        set_enabled(&db, "acme.blog", true).await.unwrap();
+        assert!(pending(&db).await.unwrap().is_empty());
+    }
+
+    #[tokio::test]
+    async fn teardown_reverses_a_plugins_migrations_and_clears_the_queue() {
+        use laterite_core::migration::{applied, run, SqlMigration};
+        let (db, _guard) =
+            laterite_core::testing::connect_test(&[PluginsModule.migrations()]).await;
+        let set = || {
+            MigrationSet::new(
+                "acme.blog",
+                vec![
+                    Box::new(
+                        SqlMigration::new("0001_posts", "CREATE TABLE acme_posts (id INTEGER)")
+                            .reversible("DROP TABLE acme_posts"),
+                    ),
+                    Box::new(
+                        SqlMigration::new("0002_tags", "CREATE TABLE acme_tags (id INTEGER)")
+                            .reversible("DROP TABLE acme_tags"),
+                    ),
+                ],
+            )
+        };
+        run(&db.pool, db.backend, &[set()]).await.unwrap();
+        set_enabled(&db, "acme.blog", false).await.unwrap();
+        set_pending(&db, "acme.blog", Some(TEARDOWN)).await.unwrap();
+
+        teardown(&db, &set()).await.unwrap();
+        assert!(applied(&db.pool, db.backend, "acme.blog")
+            .await
+            .unwrap()
+            .is_empty());
+        assert!(pending(&db).await.unwrap().is_empty());
+        assert!(sqlx::query("SELECT id FROM acme_posts")
+            .fetch_all(&db.pool)
+            .await
+            .is_err());
+        // Enabled again, it migrates from nothing.
+        run(&db.pool, db.backend, &[set()]).await.unwrap();
+        assert_eq!(
+            applied(&db.pool, db.backend, "acme.blog")
+                .await
+                .unwrap()
+                .len(),
+            2
+        );
     }
 
     #[tokio::test]

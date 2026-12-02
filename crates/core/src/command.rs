@@ -75,7 +75,7 @@ impl CommandReg {
 
 /// The names the application binary answers itself, which no module may take.
 pub const RESERVED: &[&str] = &[
-    "serve", "admin", "routes", "seed", "build", "publish", "queue", "schedule", "help",
+    "serve", "admin", "routes", "seed", "build", "publish", "queue", "schedule", "plugin", "help",
 ];
 
 /// Whether `name` is a word a command may be registered as.

@@ -3474,7 +3474,8 @@ pub fn router(
             .route(
                 &format!("{admin_path}/plugins/toggle"),
                 post(plugins::toggle),
-            ),
+            )
+            .route(&format!("{admin_path}/plugins/data"), post(plugins::data)),
         plugins::MANAGE_PERMISSION,
     ));
     // The Jobs and Scheduled tasks screens, each behind its own permission.

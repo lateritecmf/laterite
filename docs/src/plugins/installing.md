@@ -94,3 +94,37 @@ A credential is sent only to its own `--domain`, over `https://`.
 **Settings → Plugins** turns a compiled-in plugin off without a rebuild. The
 change applies at the next start: a disabled plugin's migrations do not run, it
 contributes nothing, and anything depending on it is skipped. Its tables stay.
+
+## Remove a plugin's data
+
+```console
+$ lat plugin uninstall acme.blog
+Uninstalled acme.blog: 3 migration(s) reversed and the plugin is off.
+```
+
+**Settings → Plugins → Remove data** does the same for a disabled plugin at the
+next start, and **Keep data** cancels it before then.
+
+Command | Does
+--- | ---
+`lat plugin uninstall <id>` | Turns the plugin off and reverses every migration it applied. A plugin that an enabled one requires is refused.
+`lat plugin enable <id>` | Brings it back at the next start, on empty tables.
+
+## Reverse a migration
+
+```console
+$ lat plugin rollback acme.blog
+Rolled back acme.blog 0003_add_summary
+$ lat plugin rollback acme.blog --step 2
+$ lat plugin refresh acme.blog
+Refreshed acme.blog: 3 migration(s) reversed, 3 applied.
+```
+
+Command | Does
+--- | ---
+`lat plugin rollback <id>` | Reverses the plugin's latest applied migration; it runs again at the next start.
+`--step N` | Reverses the latest `N`.
+`lat plugin refresh <id>` | Reverses every migration, then applies them all.
+
+A migration with no `down` stops each of these with its name. See
+[Migrations](../database/migrations.md).

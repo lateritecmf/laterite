@@ -146,6 +146,29 @@ Source | Read as
 No section | `BlogConfig::default()`.
 A value of the wrong type | An error naming `[plugins.acme.blog]`.
 
+## Read a YAML file
+
+```rust
+use laterite_core::yaml;
+
+#[derive(serde::Deserialize, serde::Serialize)]
+struct Plan {
+    name: String,
+    seats: u32,
+}
+
+let bundled: Vec<Plan> = yaml::from_str(include_str!("../plans.yaml"))?;
+let local: Vec<Plan> = yaml::from_file("storage/acme/plans.yaml")?;
+let text = yaml::to_string(&bundled)?;
+```
+
+Function | Returns
+--- | ---
+`yaml::from_str(text)` | A typed value read from YAML text.
+`yaml::from_file(path)` | A typed value read from a file; an error names the file.
+`yaml::value(text)` | A `serde_json::Value` for a file of unknown shape.
+`yaml::to_string(&value)` | The value as YAML text.
+
 ## Add a resource
 
 ```bash

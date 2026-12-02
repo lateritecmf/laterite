@@ -76,6 +76,24 @@ pub enum PluginCommand {
         /// The plugin's id (`acme.blog`).
         id: String,
     },
+    /// Reverse a plugin's latest migration; it runs again at the next start.
+    Rollback {
+        /// The plugin's id (`acme.blog`).
+        id: String,
+        /// How many migrations to reverse.
+        #[arg(long, default_value_t = 1)]
+        step: usize,
+    },
+    /// Reverse every migration of a plugin, then run them all again.
+    Refresh {
+        /// The plugin's id (`acme.blog`).
+        id: String,
+    },
+    /// Turn a plugin off and remove its tables.
+    Uninstall {
+        /// The plugin's id (`acme.blog`).
+        id: String,
+    },
 }
 
 pub fn run(command: PluginCommand) -> Result<()> {
@@ -98,6 +116,20 @@ pub fn run(command: PluginCommand) -> Result<()> {
         PluginCommand::Check => check(&project.root),
         PluginCommand::Enable { .. } | PluginCommand::Disable { .. } => {
             anyhow::bail!("this command reads the database")
+        }
+        // The migrations live in the application binary, so it runs these.
+        PluginCommand::Rollback { id, step } => crate::external::run(vec![
+            "plugin".into(),
+            "rollback".into(),
+            id,
+            "--step".into(),
+            step.to_string(),
+        ]),
+        PluginCommand::Refresh { id } => {
+            crate::external::run(vec!["plugin".into(), "refresh".into(), id])
+        }
+        PluginCommand::Uninstall { id } => {
+            crate::external::run(vec!["plugin".into(), "uninstall".into(), id])
         }
     }
 }

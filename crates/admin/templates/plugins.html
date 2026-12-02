@@ -4,9 +4,9 @@
 <div class="lat-toolbar">
   <h1>{{ shell.t("Plugins") }}</h1>
 </div>
-<p class="lat-help" style="margin:0 0 16px">{{ shell.t("Enabling or disabling a plugin takes effect on the next restart.") }}</p>
+<p class="lat-help" style="margin:0 0 16px">{{ shell.t("Enabling or disabling a plugin, and removing its data, take effect on the next restart.") }}</p>
 <div class="lat-tablewrap">
-  <table class="lat-table">
+  <table class="lat-table lat-plugins">
     <thead><tr>
       <th>{{ shell.t("Plugin") }}</th>
       <th>{{ shell.t("Version") }}</th>
@@ -30,14 +30,24 @@
           {% else %}
           <span class="lat-status lat-status--off">{{ shell.t("Disabled") }}</span>
           {% endif %}
+          {% if p.removing %}<p class="lat-help">{{ shell.t("Its data is removed at the next restart.") }}</p>{% endif %}
+          {% if !p.removal_failed.is_empty() %}<p class="lat-help">{{ p.removal_failed }}</p>{% endif %}
         </td>
-        <td class="lat-table__actions">
+        <td class="lat-table__actions lat-plugins__actions">
           <form method="post" action="{{ toggle_action }}">
             {% include "_csrf.html" %}
             <input type="hidden" name="plugin_id" value="{{ p.id }}">
             <input type="hidden" name="enable" value="{% if p.action_target %}1{% else %}0{% endif %}">
             <button class="lat-btn lat-btn--secondary lat-btn--sm" type="submit">{{ shell.t(p.action_label) }}</button>
           </form>
+          {% if !p.enabled %}
+          <form method="post" action="{{ data_action }}">
+            {% include "_csrf.html" %}
+            <input type="hidden" name="plugin_id" value="{{ p.id }}">
+            <input type="hidden" name="remove" value="{% if p.removing %}0{% else %}1{% endif %}">
+            {% if p.removing %}<button class="lat-btn lat-btn--secondary lat-btn--sm" type="submit">{{ shell.t("Keep data") }}</button>{% else %}<button class="lat-btn lat-btn--danger lat-btn--sm" type="submit" data-lat-confirm='{{ shell.t("Remove this plugin's tables and everything in them at the next restart?") }}'>{{ shell.t("Remove data") }}</button>{% endif %}
+          </form>
+          {% endif %}
         </td>
       </tr>
       {% endfor %}

@@ -41,6 +41,7 @@ pub mod strata;
 pub mod testing;
 pub mod theme;
 pub mod validation;
+pub mod yaml;
 
 pub use cache::Cache;
 pub use capabilities::CapabilitySet;

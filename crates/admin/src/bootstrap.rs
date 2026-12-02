@@ -269,9 +269,121 @@ impl Bootstrap {
             Some("schedule") if args.get(1).map(String::as_str) == Some("run") => {
                 self.prepare().await?.tick(&args[2..]).await
             }
+            Some("plugin") => self.plugin_command(&args[1..]).await,
             Some("help") | Some("--help") | Some("-h") => self.prepare().await?.help(),
             Some(other) => self.prepare().await?.command(other, &args[1..]).await,
         }
+    }
+
+    /// `plugin rollback <id> [--step N]`, `plugin refresh <id>` and `plugin
+    /// uninstall <id>`: a plugin's migrations reversed, run again from
+    /// nothing, or reversed with the plugin turned off.
+    async fn plugin_command(self, args: &[String]) -> anyhow::Result<()> {
+        const USAGE: &str = "usage: plugin rollback <id> [--step N] | plugin refresh <id> | \
+                             plugin uninstall <id>";
+        let (Some(action), Some(id)) = (args.first(), args.get(1)) else {
+            anyhow::bail!(USAGE);
+        };
+        let env_prefix = resolve_env_prefix(
+            self.env_prefix.clone(),
+            config::declared_env_prefix(&self.config_dir)?,
+        );
+        let config: AppConfig = config::load(&self.config_dir, &env_prefix)?;
+        laterite_core::config::set_source(&self.config_dir, &env_prefix);
+        if config.database.is_unset() {
+            anyhow::bail!("no [database] in {}", self.config_dir.display());
+        }
+        let db = laterite_core::db::connect(&config.database).await?;
+        laterite_core::migration::run(
+            &db.pool,
+            db.backend,
+            &[crate::plugins::PluginsModule.migrations()],
+        )
+        .await?;
+        let Some(module) = self.plugin_modules.iter().find(|m| m.id().as_str() == id) else {
+            let known: Vec<String> = self
+                .plugin_modules
+                .iter()
+                .map(|m| m.id().to_string())
+                .collect();
+            anyhow::bail!(
+                "no plugin `{id}` is compiled in; the application has {}",
+                known.join(", ")
+            );
+        };
+        let set = module.migrations();
+        let applied = |db: &laterite_core::Db| {
+            let pool = db.pool.clone();
+            let backend = db.backend;
+            let id = id.clone();
+            async move { laterite_core::migration::applied(&pool, backend, &id).await }
+        };
+        let before = applied(&db).await?;
+        match action.as_str() {
+            "rollback" => {
+                let steps = match args.iter().position(|a| a == "--step") {
+                    Some(at) => args
+                        .get(at + 1)
+                        .and_then(|n| n.parse::<usize>().ok())
+                        .ok_or_else(|| anyhow::anyhow!("--step takes a number"))?,
+                    None => 1,
+                };
+                laterite_core::migration::rollback(&db.pool, db.backend, &set, steps).await?;
+                let after = applied(&db).await?;
+                let reversed: Vec<&String> =
+                    before.iter().filter(|n| !after.contains(n)).rev().collect();
+                if reversed.is_empty() {
+                    println!("Nothing to roll back for {id}.");
+                }
+                for name in &reversed {
+                    println!("Rolled back {id} {name}");
+                }
+                if !reversed.is_empty() {
+                    println!("They run again at the next start.");
+                }
+            }
+            "refresh" => {
+                laterite_core::migration::reset(&db.pool, db.backend, &set).await?;
+                laterite_core::migration::run(&db.pool, db.backend, &[set]).await?;
+                let after = applied(&db).await?;
+                println!(
+                    "Refreshed {id}: {} migration(s) reversed, {} applied.",
+                    before.len(),
+                    after.len()
+                );
+            }
+            "uninstall" => {
+                let off: HashSet<String> = config
+                    .plugins
+                    .disabled
+                    .iter()
+                    .cloned()
+                    .chain(crate::plugins::disabled_ids(&db).await?)
+                    .collect();
+                let needing: Vec<String> = self
+                    .plugin_modules
+                    .iter()
+                    .filter(|m| m.requires().iter().any(|r| r.as_str() == id))
+                    .map(|m| m.id().to_string())
+                    .filter(|m| !off.contains(m))
+                    .collect();
+                if !needing.is_empty() {
+                    anyhow::bail!(
+                        "{} requires {id}: uninstall or disable it first",
+                        needing.join(", ")
+                    );
+                }
+                crate::plugins::set_enabled(&db, id, false).await?;
+                crate::plugins::teardown(&db, &set).await?;
+                println!(
+                    "Uninstalled {id}: {} migration(s) reversed and the plugin is off. \
+                     `plugin enable` brings it back with empty tables.",
+                    before.len()
+                );
+            }
+            _ => anyhow::bail!(USAGE),
+        }
+        Ok(())
     }
 
     /// Whether the configuration names no database.
@@ -463,6 +575,26 @@ impl Bootstrap {
         }
         let skipped = skip_plan(&ordered, &seed);
         report_plugins(&ordered, &skipped);
+        // A removal queued from the Plugins screen: reverse the plugin's
+        // migrations while it is off. One that is back on keeps its data.
+        for (id, action) in crate::plugins::pending(&db).await? {
+            if action != crate::plugins::TEARDOWN {
+                continue;
+            }
+            let module = ordered.iter().find(|m| m.id().as_str() == id);
+            let Some(module) = module.filter(|_| skipped.contains_key(id.as_str())) else {
+                crate::plugins::set_pending(&db, &id, None).await?;
+                continue;
+            };
+            match crate::plugins::teardown(&db, &module.migrations()).await {
+                Ok(()) => println!("Plugin '{id}': its data was removed."),
+                Err(e) => {
+                    let reason = format!("Its data could not be removed: {e}");
+                    eprintln!("Plugin '{id}': {reason}");
+                    crate::plugins::set_pending(&db, &id, Some(&reason)).await?;
+                }
+            }
+        }
         let active: Vec<&dyn Module> = ordered
             .iter()
             .copied()

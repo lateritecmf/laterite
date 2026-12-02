@@ -25,10 +25,12 @@ const SESSION_COOKIE: &str = "laterite_session";
 /// re-recorded 2026-11-26 for the tag list, record preview, form tabs and field dependencies,
 /// and 2026-11-27 for menu counters, list bulk actions and the media selection, which also
 /// raised the script's ceiling and each screen's page weight. Re-recorded 2026-11-28 for the
-/// media list view and the wizard dialog, which raised the stylesheet's ceiling.
+/// media list view and the wizard dialog, which raised the stylesheet's ceiling, and
+/// 2026-12-02 for the one-box command palette and the plugins table, which raised both and each
+/// screen's page weight.
 const ASSETS: &[(&str, usize, usize)] = &[
-    ("laterite.css", 103_274, 106_000),
-    ("laterite.js", 138_688, 140_000),
+    ("laterite.css", 105_315, 107_000),
+    ("laterite.js", 142_560, 144_000),
     ("theme-boot.js", 1_973, 4_000),
     ("vendor/htmx.min.js", 51_238, 56_000),
 ];
@@ -41,21 +43,21 @@ const SCREENS: &[Screen] = &[
         name: "list",
         path: "/admin/products",
         html: (25_096, 30_000),
-        weight: (325_554, 335_000),
+        weight: (338_830, 345_000),
         queries: (10, 12),
     },
     Screen {
         name: "form (new)",
         path: "/admin/products/new",
         html: (9_436, 12_000),
-        weight: (309_894, 320_000),
+        weight: (323_170, 330_000),
         queries: (7, 9),
     },
     Screen {
         name: "form (edit)",
         path: "/admin/products/1/edit",
         html: (9_441, 12_000),
-        weight: (309_899, 320_000),
+        weight: (323_175, 330_000),
         queries: (8, 10),
     },
 ];

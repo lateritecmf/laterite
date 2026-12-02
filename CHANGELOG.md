@@ -21,6 +21,8 @@ versions follow [Semantic Versioning](https://semver.org/) as Cargo reads it: be
 
 ### Added
 
+- `lat plugin rollback`, `refresh` and `uninstall` reverse a plugin's migrations, and the Plugins screen removes a disabled plugin's data at the next start. The application binary takes the word `plugin`.
+- `laterite_core::yaml` reads and writes YAML for a plugin's own files: `from_str`, `from_file`, `value` and `to_string`.
 - A `WizardStatus` (`add_wizard_status`) says a wizard has been run: its settings screen shows what is set up and offers to run it again.
 - The copy button (`data-lat-widget="copy"`) copies a textarea as well as an input.
 - Wizard steps group into phases shown as tabs (`WizardStep::group`), show values to copy (`copy`), and fill `{site}`, `{admin}` and `{module}` in copy values and field defaults.
