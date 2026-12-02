@@ -142,6 +142,8 @@ async fn main() -> anyhow::Result<()> {
 lat queue work                       # cargo run -- queue work
 lat queue work --once
 lat queue work --stop-when-empty --queue high,default
+lat queue work --max-jobs 500 --max-time 3600
+lat queue restart                    # each worker finishes its job and exits
 acme queue work                      # the built binary
 ```
 
@@ -156,6 +158,9 @@ lat queue retry 42
 lat queue retry all
 lat queue forget 42
 lat queue flush --queue mail
+lat queue prune-failed --hours 48
+lat queue pause mail
+lat queue resume mail
 ```
 
 ```rust

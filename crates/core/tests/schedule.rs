@@ -307,3 +307,62 @@ async fn a_condition_gates_a_run_and_hooks_run_around_it() {
     assert_eq!(ScheduleEntry::weekly("a.b::c").expression(), "0 0 * * 0");
     assert_eq!(ScheduleEntry::monthly("a.b::c").expression(), "0 0 1 * *");
 }
+
+#[tokio::test]
+async fn limits_keep_an_entry_to_its_days_hours_and_environment() {
+    let (db, _guard) = test_db().await;
+    let every = |name: &str| ScheduleEntry::new(name, "* * * * *").run(|_cx| async { Ok(()) });
+    let schedule = Schedule::new(
+        vec![
+            every("acme.test::weekday").weekdays(),
+            every("acme.test::office")
+                .between("09:00", "17:00")
+                .timezone("Asia/Kolkata"),
+            every("acme.test::night").unless_between("22:00", "06:00"),
+            every("acme.test::live").environments(&["production"]),
+        ],
+        services(&db, Cache::local()),
+    )
+    .unwrap();
+
+    // Saturday, 15:30 in Kolkata.
+    let tick = schedule.tick(at("2026-12-05T10:00:00Z")).await.unwrap();
+    assert_eq!(tick.ran, ["acme.test::office", "acme.test::night"]);
+    // Monday, 05:00 in Kolkata and 23:30 UTC.
+    let tick = schedule.tick(at("2026-12-07T23:30:00Z")).await.unwrap();
+    assert_eq!(tick.ran, ["acme.test::weekday"]);
+    settle().await;
+
+    // The next run shown is one the limits let through.
+    let states = schedule.list().await.unwrap();
+    let live = states.iter().find(|s| s.name == "acme.test::live").unwrap();
+    assert_eq!(live.next_run_at, None);
+    let weekly = ScheduleEntry::weekly_on("acme.test::w", 2, "07:30").exec("true", &[]);
+    assert_eq!(weekly.expression(), "30 7 * * 2");
+    assert_eq!(
+        ScheduleEntry::monthly_on("acme.test::m", 15, "6:05").expression(),
+        "5 6 15 * *"
+    );
+}
+
+#[tokio::test]
+async fn a_program_runs_and_its_error_exit_fails_the_run() {
+    let (db, _guard) = test_db().await;
+    let schedule = Schedule::new(
+        vec![
+            ScheduleEntry::yearly("acme.test::fine").exec("true", &[]),
+            ScheduleEntry::yearly("acme.test::broken")
+                .exec("sh", &["-c", "echo it broke >&2; exit 3"]),
+        ],
+        services(&db, Cache::local()),
+    )
+    .unwrap();
+    assert!(schedule.run_now("acme.test::fine").await.unwrap());
+    assert!(schedule.run_now("acme.test::broken").await.unwrap());
+    let states = schedule.list().await.unwrap();
+    let state = |name: &str| states.iter().find(|s| s.name == name).unwrap();
+    assert_eq!(state("acme.test::fine").last_status, RunStatus::Ok);
+    assert_eq!(state("acme.test::broken").last_status, RunStatus::Failed);
+    let error = state("acme.test::broken").last_error.clone().unwrap();
+    assert!(error.contains("it broke"), "{error}");
+}

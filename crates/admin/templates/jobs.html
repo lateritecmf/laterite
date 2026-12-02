@@ -6,21 +6,30 @@
 </div>
 <p class="lat-help" style="margin:0 0 16px">{{ shell.t("Queue") }}: {{ driver }} · {{ shell.t("mode") }}: {{ mode }}</p>
 <div class="lat-tablewrap" style="margin-bottom:24px">
-  <table class="lat-table">
+  <table class="lat-table lat-queues">
     <thead><tr>
       <th>{{ shell.t("Queue") }}</th>
       <th>{{ shell.t("Waiting") }}</th>
       <th>{{ shell.t("Running") }}</th>
+      <th></th>
     </tr></thead>
     <tbody>
-      {% if counts.is_empty() %}
+      {% if queues.is_empty() %}
       <tr><td class="lat-table__empty" colspan="99">{{ shell.t("No job is waiting.") }}</td></tr>
       {% else %}
-      {% for c in counts %}
+      {% for q in queues %}
       <tr>
-        <td>{{ c.queue }}</td>
-        <td>{{ c.pending }}</td>
-        <td>{{ c.reserved }}</td>
+        <td>{{ q.name }}{% if q.paused %} <span class="lat-status lat-status--off">{{ shell.t("Paused") }}</span>{% endif %}</td>
+        <td>{{ q.pending }}</td>
+        <td>{{ q.reserved }}</td>
+        <td class="lat-table__actions">
+          <form method="post" action="{{ base }}/pause">
+            {% include "_csrf.html" %}
+            <input type="hidden" name="queue" value="{{ q.name }}">
+            <input type="hidden" name="pause" value="{% if q.paused %}0{% else %}1{% endif %}">
+            <button class="lat-btn lat-btn--secondary lat-btn--sm" type="submit">{% if q.paused %}{{ shell.t("Resume") }}{% else %}{{ shell.t("Pause") }}{% endif %}</button>
+          </form>
+        </td>
       </tr>
       {% endfor %}
       {% endif %}

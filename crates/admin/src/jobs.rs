@@ -1,18 +1,27 @@
-//! The Jobs screen: how many jobs wait on each queue, the failed list with
-//! each job's payload and error, and Retry and Forget for one or all.
+//! The Jobs screen: how many jobs wait on each queue, Pause and Resume for a
+//! queue, the failed list with each job's payload and error, and Retry and
+//! Forget for one or all.
 
 use askama::Template;
 use axum::extract::{Path, State};
 use axum::response::{IntoResponse, Redirect, Response};
 use axum::Extension;
 use laterite_auth::AuthenticatedUser;
-use laterite_core::queue::{FailedJob, QueueCount};
+use laterite_core::queue::FailedJob;
 
 use crate::session::{FlashLevel, SessionHandle};
 use crate::{render, render_error, AdminState, Shell};
 
 /// The permission the screen and its actions require.
 pub const PERMISSION: &str = "backend.manage_jobs";
+
+/// One queue as the screen shows it.
+struct QueueView {
+    name: String,
+    pending: u64,
+    reserved: u64,
+    paused: bool,
+}
 
 struct FailedView {
     id: i64,
@@ -30,7 +39,7 @@ struct JobsTemplate {
     base: String,
     driver: &'static str,
     mode: String,
-    counts: Vec<QueueCount>,
+    queues: Vec<QueueView>,
     failed: Vec<FailedView>,
 }
 
@@ -56,11 +65,34 @@ pub(crate) async fn index(
             return render_error();
         }
     };
+    let paused = state.queue.paused().await.unwrap_or_default();
+    let mut queues: Vec<QueueView> = counts
+        .into_iter()
+        .map(|c| QueueView {
+            paused: paused.contains(&c.queue),
+            name: c.queue,
+            pending: c.pending,
+            reserved: c.reserved,
+        })
+        .collect();
+    // A configured or paused queue shows while it is empty, so it can be
+    // paused or resumed.
+    let configured = state.queue.queues().iter().map(|q| (q.clone(), false));
+    for (name, is_paused) in paused.iter().map(|q| (q.clone(), true)).chain(configured) {
+        if !queues.iter().any(|q| q.name == name) {
+            queues.push(QueueView {
+                name,
+                pending: 0,
+                reserved: 0,
+                paused: is_paused,
+            });
+        }
+    }
     render(JobsTemplate {
         base: format!("{}/jobs", state.admin_path),
         driver: state.queue.driver_name(),
         mode: format!("{:?}", state.queue.mode()).to_lowercase(),
-        counts,
+        queues,
         failed: failed.into_iter().map(|job| view(&shell, job)).collect(),
         shell,
     })
@@ -155,4 +187,59 @@ pub(crate) async fn forget_all(
     Extension(user): Extension<AuthenticatedUser>,
 ) -> Response {
     act(&state, &session, &user, None, false).await
+}
+
+/// The pause form: which queue, and whether to pause (`1`) or resume (`0`).
+#[derive(serde::Deserialize)]
+pub(crate) struct PauseForm {
+    queue: String,
+    pause: i32,
+}
+
+/// Pauses or resumes one queue and returns to the screen.
+pub(crate) async fn pause(
+    State(state): State<AdminState>,
+    Extension(session): Extension<SessionHandle>,
+    Extension(user): Extension<AuthenticatedUser>,
+    axum::Form(form): axum::Form<PauseForm>,
+) -> Response {
+    let back = format!("{}/jobs", state.admin_path);
+    let pausing = form.pause != 0;
+    let outcome = if pausing {
+        state.queue.pause(&form.queue).await
+    } else {
+        state.queue.resume(&form.queue).await
+    };
+    match outcome {
+        Ok(_) => {
+            crate::audit::record(
+                &state,
+                &user,
+                if pausing {
+                    "backend.queue.pause"
+                } else {
+                    "backend.queue.resume"
+                },
+                Some("queue"),
+                Some(form.queue.as_str()),
+                None,
+                None,
+            )
+            .await;
+            let message = if pausing {
+                laterite_core::t!("The queue is paused: its jobs wait until it is resumed.")
+            } else {
+                laterite_core::t!("The queue is resumed.")
+            };
+            session.push_flash(FlashLevel::Success, message);
+        }
+        Err(e) => {
+            tracing::error!(error = %e, "queue could not be paused or resumed");
+            session.push_flash(
+                FlashLevel::Error,
+                laterite_core::t!("The queue could not be changed."),
+            );
+        }
+    }
+    Redirect::to(&back).into_response()
 }

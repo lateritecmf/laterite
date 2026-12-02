@@ -4,7 +4,10 @@ use std::time::Duration;
 
 use chrono::Utc;
 
-use super::{JobError, JobFailed, Queue, Queued};
+use super::batch::{self, BatchItem, Settled, BATCH};
+use super::chain::{ChainStep, CHAIN};
+use super::rules::{self, Gate};
+use super::{control, JobError, JobFailed, Queue, Queued};
 use crate::error::CoreResult;
 
 /// How one [`Worker`] runs.
@@ -19,6 +22,13 @@ pub struct WorkOptions {
     pub stop_when_empty: bool,
     /// The worker's name, recorded on the jobs it claims.
     pub name: String,
+    /// Return after this many jobs.
+    pub max_jobs: Option<usize>,
+    /// Return once this long has passed, between jobs.
+    pub max_time: Option<Duration>,
+    /// Return, between jobs, when [`control::restart`](super::control::restart)
+    /// was called after the worker started.
+    pub heed_restart: bool,
 }
 
 impl Default for WorkOptions {
@@ -28,6 +38,9 @@ impl Default for WorkOptions {
             once: false,
             stop_when_empty: false,
             name: format!("{}-{:x}", hostname(), rand::random::<u32>()),
+            max_jobs: None,
+            max_time: None,
+            heed_restart: false,
         }
     }
 }
@@ -51,6 +64,21 @@ impl WorkOptions {
     /// Sets the worker's name, recorded on the jobs it claims.
     pub fn name(mut self, name: impl Into<String>) -> Self {
         self.name = name.into();
+        self
+    }
+    /// Sets how many jobs the worker processes before it returns.
+    pub fn max_jobs(mut self, jobs: usize) -> Self {
+        self.max_jobs = Some(jobs);
+        self
+    }
+    /// Sets how long the worker runs before it returns, between jobs.
+    pub fn max_time(mut self, time: Duration) -> Self {
+        self.max_time = Some(time);
+        self
+    }
+    /// Sets whether the worker returns when a restart is asked for.
+    pub fn heed_restart(mut self, heed: bool) -> Self {
+        self.heed_restart = heed;
         self
     }
 }
@@ -91,20 +119,46 @@ impl Worker {
             self.options.queues.clone()
         };
         let mut processed = 0usize;
+        let started = Utc::now();
+        let began = std::time::Instant::now();
+        let db = self.queue.services().db.clone();
         loop {
             if *stop.borrow() {
                 return Ok(processed);
             }
-            let claimed = self
-                .queue
-                .driver()
-                .claim(&queues, self.queue.retry_after(), &self.options.name)
-                .await;
+            if self
+                .options
+                .max_time
+                .is_some_and(|max| began.elapsed() >= max)
+            {
+                return Ok(processed);
+            }
+            if self.options.heed_restart
+                && control::restart_asked(&db, started).await.unwrap_or(false)
+            {
+                tracing::info!(worker = %self.options.name, "restart asked; worker leaving");
+                return Ok(processed);
+            }
+            let paused = control::paused(&db).await.unwrap_or_default();
+            let open: Vec<String> = queues
+                .iter()
+                .filter(|q| !paused.contains(q))
+                .cloned()
+                .collect();
+            let claimed = match open.is_empty() {
+                true => Ok(None),
+                false => {
+                    self.queue
+                        .driver()
+                        .claim(&open, self.queue.retry_after(), &self.options.name)
+                        .await
+                }
+            };
             match claimed {
                 Ok(Some(job)) => {
                     self.process(job).await;
                     processed += 1;
-                    if self.options.once {
+                    if self.options.once || self.options.max_jobs.is_some_and(|m| processed >= m) {
                         return Ok(processed);
                     }
                 }
@@ -131,12 +185,30 @@ impl Worker {
 
     /// Runs one claimed job to its outcome and records it.
     pub async fn process(&self, job: Queued) -> Outcome {
-        let Some(reg) = self.queue.job(&job.name) else {
+        // A chain's step and a batch's job carry the job to run inside them.
+        let wrapped = match Wrapped::peel(&job) {
+            Ok(wrapped) => wrapped,
+            Err(e) => return self.fail(&job, &e).await,
+        };
+        if let Wrapped::Batch(item) = &wrapped {
+            let db = &self.queue.services().db;
+            if batch::is_cancelled(db, item.batch).await.unwrap_or(false) {
+                self.remove(&job).await;
+                self.settle(item.batch, Settled::Skipped).await;
+                return Outcome::Done;
+            }
+        }
+        let (name, stored) = wrapped.inner(&job);
+        let Some(reg) = self.queue.job(name) else {
             return self
-                .fail(&job, &format!("job `{}` is not registered", job.name))
+                .fail(&job, &format!("job `{name}` is not registered"))
                 .await;
         };
-        let meta = match (reg.meta)(&job.payload) {
+        let payload = match self.queue.open(name, stored) {
+            Ok(payload) => payload,
+            Err(e) => return self.fail(&job, &e).await,
+        };
+        let meta = match (reg.meta)(&payload) {
             Ok(meta) => meta,
             Err(e) => return self.fail(&job, &e).await,
         };
@@ -152,8 +224,35 @@ impl Worker {
                 )
                 .await;
         }
+        let held = match rules::enter(&self.queue, &meta.middleware).await {
+            Ok(Gate::Run(held)) => held,
+            Ok(Gate::Postpone { after, reason }) => {
+                let due =
+                    Utc::now() + chrono::Duration::from_std(after).unwrap_or(chrono::Duration::MAX);
+                if let Err(e) = self.queue.driver().postpone(job.id, due).await {
+                    tracing::error!(job = job.id, error = %e, "job could not be put back");
+                }
+                tracing::debug!(job = job.id, name, wait = after.as_secs(), reason = %reason, "job held back");
+                return Outcome::Released {
+                    attempt: job.attempts.saturating_sub(1),
+                    retry_in: after,
+                };
+            }
+            Ok(Gate::Drop { reason }) => {
+                tracing::info!(job = job.id, name, reason = %reason, "job dropped");
+                self.remove(&job).await;
+                if let Wrapped::Batch(item) = &wrapped {
+                    self.settle(item.batch, Settled::Skipped).await;
+                }
+                return Outcome::Done;
+            }
+            Err(e) => {
+                tracing::error!(job = job.id, error = %e, "a job's rules could not be read");
+                Vec::new()
+            }
+        };
         let cx = self.queue.context(Some(job.id), job.attempts, &job.queue);
-        let run = (reg.run)(job.payload.clone(), cx);
+        let run = (reg.run)(payload.clone(), cx);
         let result = match meta.timeout {
             Some(limit) => match tokio::time::timeout(limit, run).await {
                 Ok(result) => result,
@@ -164,12 +263,25 @@ impl Worker {
             },
             None => run.await,
         };
+        let broke = matches!(result, Err(JobError::Retry(_) | JobError::Fail(_)));
+        rules::leave(&self.queue, &meta.middleware, held, broke).await;
         match result {
             Ok(()) => {
-                if let Err(e) = self.queue.driver().delete(job.id).await {
-                    tracing::error!(job = job.id, error = %e, "finished job could not be removed");
+                self.remove(&job).await;
+                tracing::debug!(job = job.id, name, attempt = job.attempts, "job done");
+                match wrapped {
+                    Wrapped::Plain => {}
+                    Wrapped::Chain(mut step) => {
+                        step.links.remove(0);
+                        if let Some(next) = step.links.first() {
+                            let queue = next.queue.clone();
+                            if let Err(e) = self.queue.push_step(&queue, &step).await {
+                                tracing::error!(job = job.id, error = %e, "a chain's next job could not be pushed");
+                            }
+                        }
+                    }
+                    Wrapped::Batch(item) => self.settle(item.batch, Settled::Done).await,
                 }
-                tracing::debug!(job = job.id, name = %job.name, attempt = job.attempts, "job done");
                 Outcome::Done
             }
             Err(JobError::Fail(message)) => self.fail(&job, &message).await,
@@ -199,7 +311,7 @@ impl Worker {
                 if window_passed || last_try {
                     return self.fail(&job, &message).await;
                 }
-                let retry_in = (reg.backoff)(&job.payload, job.attempts);
+                let retry_in = (reg.backoff)(&payload, job.attempts);
                 let due =
                     now + chrono::Duration::from_std(retry_in).unwrap_or(chrono::Duration::MAX);
                 if let Err(e) = self.queue.driver().release(job.id, due).await {
@@ -221,7 +333,30 @@ impl Worker {
         }
     }
 
+    async fn remove(&self, job: &Queued) {
+        if let Err(e) = self.queue.driver().delete(job.id).await {
+            tracing::error!(job = job.id, error = %e, "finished job could not be removed");
+        }
+    }
+
+    async fn settle(&self, batch: i64, how: Settled) {
+        if let Err(e) = batch::settle(&self.queue, batch, how).await {
+            tracing::error!(batch, error = %e, "a batch could not be counted");
+        }
+    }
+
     async fn fail(&self, job: &Queued, error: &str) -> Outcome {
+        match Wrapped::peel(job) {
+            Ok(Wrapped::Chain(step)) => {
+                if let Some(catch) = &step.catch {
+                    if let Err(e) = self.queue.push_link(catch).await {
+                        tracing::error!(job = job.id, error = %e, "a chain's catch job could not be pushed");
+                    }
+                }
+            }
+            Ok(Wrapped::Batch(item)) => self.settle(item.batch, Settled::Failed).await,
+            _ => {}
+        }
         match self.queue.driver().fail(job, error).await {
             Ok(failed_id) => {
                 tracing::error!(
@@ -251,6 +386,39 @@ impl Worker {
         Outcome::Failed {
             attempt: job.attempts,
             error: error.to_string(),
+        }
+    }
+}
+
+/// A claimed job as the worker reads it: itself, or the job a chain's step
+/// or a batch carries.
+enum Wrapped {
+    Plain,
+    Chain(ChainStep),
+    Batch(BatchItem),
+}
+
+impl Wrapped {
+    fn peel(job: &Queued) -> Result<Self, String> {
+        match job.name.as_str() {
+            CHAIN => serde_json::from_value::<ChainStep>(job.payload.clone())
+                .ok()
+                .filter(|step| !step.links.is_empty())
+                .map(Self::Chain)
+                .ok_or_else(|| "the chain does not decode".to_string()),
+            BATCH => serde_json::from_value(job.payload.clone())
+                .map(Self::Batch)
+                .map_err(|e| format!("the batch job does not decode: {e}")),
+            _ => Ok(Self::Plain),
+        }
+    }
+
+    /// The name and stored payload of the job to run.
+    fn inner<'a>(&'a self, job: &'a Queued) -> (&'a str, &'a serde_json::Value) {
+        match self {
+            Self::Plain => (&job.name, &job.payload),
+            Self::Chain(step) => (&step.links[0].name, &step.links[0].payload),
+            Self::Batch(item) => (&item.link.name, &item.link.payload),
         }
     }
 }

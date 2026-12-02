@@ -107,6 +107,7 @@
 - [Encryption and Signing](services/crypt.md)
 - [Cache](services/cache.md)
 - [Queue](services/queue.md)
+- [Chains, Batches and Job Rules](services/job-flows.md)
 - [Scheduler](services/schedule.md)
 - [Mail](services/mail.md)
 

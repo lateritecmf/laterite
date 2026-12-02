@@ -120,8 +120,44 @@ enum Action {
         queue: String,
         unique_key: Option<String>,
     },
+    /// The application's own binary, run with these words.
+    Command(Vec<String>),
+    /// A program, run with these arguments.
+    Exec {
+        program: String,
+        args: Vec<String>,
+    },
     /// Declared with neither `.run` nor `.job`; refused at boot.
     None,
+}
+
+/// A stretch of the day an entry keeps to, or keeps out of, in minutes
+/// since midnight.
+#[derive(Debug, Clone, Copy)]
+struct Window {
+    from: u32,
+    to: u32,
+    inside: bool,
+}
+
+impl Window {
+    fn holds(&self, minute_of_day: u32) -> bool {
+        // A window whose end is before its start runs over midnight.
+        let within = if self.from <= self.to {
+            (self.from..=self.to).contains(&minute_of_day)
+        } else {
+            minute_of_day >= self.from || minute_of_day <= self.to
+        };
+        within == self.inside
+    }
+}
+
+/// Reads `HH:MM` as minutes since midnight; a bad part counts as zero.
+fn minute_of_day(time: &str) -> u32 {
+    let (hour, minute) = time.split_once(':').unwrap_or((time, "0"));
+    let hour = hour.trim().parse::<u32>().unwrap_or(0).min(23);
+    let minute = minute.trim().parse::<u32>().unwrap_or(0).min(59);
+    hour * 60 + minute
 }
 
 /// One scheduled entry: a name, a cron expression, a timezone and what to do.
@@ -137,6 +173,11 @@ pub struct ScheduleEntry {
     when: Vec<Arc<WhenFn>>,
     before: Vec<Arc<RunFn>>,
     after: Vec<Arc<AfterFn>>,
+    /// Days of the week it keeps to, Sunday being `0`; every day when empty.
+    days: Vec<u32>,
+    windows: Vec<Window>,
+    /// Environments it runs in; every one when empty.
+    environments: Vec<String>,
 }
 
 impl std::fmt::Debug for ScheduleEntry {
@@ -166,7 +207,108 @@ impl ScheduleEntry {
             when: Vec::new(),
             before: Vec::new(),
             after: Vec::new(),
+            days: Vec::new(),
+            windows: Vec::new(),
+            environments: Vec::new(),
         }
+    }
+
+    /// Every hour, at `minute` past.
+    pub fn hourly_at(name: impl Into<String>, minute: u32) -> Self {
+        Self::new(name, format!("{} * * * *", minute.min(59)))
+    }
+
+    /// Every `n` hours, on the hour.
+    pub fn every_hours(name: impl Into<String>, n: u32) -> Self {
+        Self::new(name, format!("0 */{} * * *", n.clamp(1, 23)))
+    }
+
+    /// Every week on `day` (Sunday is `0`) at `HH:MM`.
+    pub fn weekly_on(name: impl Into<String>, day: u32, time: &str) -> Self {
+        let at = minute_of_day(time);
+        Self::new(name, format!("{} {} * * {}", at % 60, at / 60, day.min(6)))
+    }
+
+    /// Every month on `day` at `HH:MM`.
+    pub fn monthly_on(name: impl Into<String>, day: u32, time: &str) -> Self {
+        let at = minute_of_day(time);
+        Self::new(
+            name,
+            format!("{} {} {} * *", at % 60, at / 60, day.clamp(1, 31)),
+        )
+    }
+
+    /// Every quarter, at midnight on the first day of the quarter.
+    pub fn quarterly(name: impl Into<String>) -> Self {
+        Self::new(name, "0 0 1 1,4,7,10 *")
+    }
+
+    /// Every year, at midnight on the first of January.
+    pub fn yearly(name: impl Into<String>) -> Self {
+        Self::new(name, "0 0 1 1 *")
+    }
+
+    /// Keeps the entry to Monday through Friday.
+    pub fn weekdays(self) -> Self {
+        self.days(&[1, 2, 3, 4, 5])
+    }
+
+    /// Keeps the entry to Saturday and Sunday.
+    pub fn weekends(self) -> Self {
+        self.days(&[0, 6])
+    }
+
+    /// Keeps the entry to these days of the week, Sunday being `0`.
+    pub fn days(mut self, days: &[u32]) -> Self {
+        self.days = days.iter().map(|d| d % 7).collect();
+        self
+    }
+
+    /// Keeps the entry between two times of day (`HH:MM`), read in its
+    /// timezone. An end before the start runs over midnight.
+    pub fn between(mut self, from: &str, to: &str) -> Self {
+        self.windows.push(Window {
+            from: minute_of_day(from),
+            to: minute_of_day(to),
+            inside: true,
+        });
+        self
+    }
+
+    /// Keeps the entry out of the stretch between two times of day
+    /// (`HH:MM`), read in its timezone.
+    pub fn unless_between(mut self, from: &str, to: &str) -> Self {
+        self.windows.push(Window {
+            from: minute_of_day(from),
+            to: minute_of_day(to),
+            inside: false,
+        });
+        self
+    }
+
+    /// Keeps the entry to these environments (`production`), as
+    /// [`config::environment`](crate::config::environment) names them.
+    pub fn environments(mut self, environments: &[&str]) -> Self {
+        self.environments = environments.iter().map(|e| e.to_string()).collect();
+        self
+    }
+
+    /// Runs one of the application's commands when due, as `lat <line>`
+    /// does: `command("pdf check")`. A command that exits with an error
+    /// fails the run, with what it printed.
+    pub fn command(mut self, line: &str) -> Self {
+        self.action = Action::Command(line.split_whitespace().map(str::to_string).collect());
+        self
+    }
+
+    /// Runs a program when due. One that exits with an error fails the run,
+    /// with what it printed.
+    pub fn exec(mut self, program: impl Into<String>, args: &[&str]) -> Self {
+        self.action = Action::Exec {
+            program: program.into(),
+            args: args.iter().map(|a| a.to_string()).collect(),
+        };
+        self
     }
 
     /// Every day at midnight.
@@ -339,7 +481,7 @@ impl Prepared {
         })?;
         if matches!(entry.action, Action::None) {
             return Err(CoreError::Config(format!(
-                "schedule entry `{}` has nothing to do: give it `.run(..)` or `.job(..)`",
+                "schedule entry `{}` has nothing to do: give it `.run(..)`, `.job(..)`, `.command(..)` or `.exec(..)`",
                 entry.name
             )));
         }
@@ -348,15 +490,34 @@ impl Prepared {
 
     fn is_due(&self, minute: DateTime<Utc>) -> bool {
         let local = minute.with_timezone(&self.tz);
-        self.cron.is_time_matching(&local).unwrap_or(false)
+        self.cron.is_time_matching(&local).unwrap_or(false) && self.keeps(minute)
+    }
+
+    /// Whether the entry's days, windows and environments let it run at
+    /// `minute`.
+    fn keeps(&self, minute: DateTime<Utc>) -> bool {
+        use chrono::Datelike;
+        let entry = &self.entry;
+        let local = minute.with_timezone(&self.tz);
+        let day = local.weekday().num_days_from_sunday();
+        let of_day = local.hour() * 60 + local.minute();
+        (entry.days.is_empty() || entry.days.contains(&day))
+            && entry.windows.iter().all(|w| w.holds(of_day))
+            && (entry.environments.is_empty()
+                || entry.environments.contains(&crate::config::environment()))
     }
 
     fn next_after(&self, now: DateTime<Utc>) -> Option<DateTime<Utc>> {
-        let local = now.with_timezone(&self.tz);
-        self.cron
-            .find_next_occurrence(&local, false)
-            .ok()
-            .map(|t| t.with_timezone(&Utc))
+        let mut from = now.with_timezone(&self.tz);
+        // The expression's next time the entry's own limits let through.
+        for _ in 0..1000 {
+            let next = self.cron.find_next_occurrence(&from, false).ok()?;
+            if self.keeps(next.with_timezone(&Utc)) {
+                return Some(next.with_timezone(&Utc));
+            }
+            from = next;
+        }
+        None
     }
 }
 
@@ -395,6 +556,36 @@ pub struct Services {
     pub parameters: Parameters,
     /// Queue an entry pushes its job onto.
     pub queue: Queue,
+}
+
+/// Runs a program to its end; an error exit is an error carrying the last
+/// of what it printed.
+async fn run_program(program: &str, args: &[String]) -> CoreResult<()> {
+    let output = tokio::process::Command::new(program)
+        .args(args)
+        .stdin(std::process::Stdio::null())
+        .output()
+        .await
+        .map_err(|e| CoreError::Internal(format!("`{program}` could not be started: {e}")))?;
+    if output.status.success() {
+        return Ok(());
+    }
+    let mut said = String::from_utf8_lossy(&output.stderr).trim().to_string();
+    if said.is_empty() {
+        said = String::from_utf8_lossy(&output.stdout).trim().to_string();
+    }
+    let tail: String = said
+        .chars()
+        .rev()
+        .take(500)
+        .collect::<Vec<_>>()
+        .into_iter()
+        .rev()
+        .collect();
+    Err(CoreError::Internal(format!(
+        "`{program}` exited with {}: {tail}",
+        output.status
+    )))
 }
 
 /// How long the one-server lock on a minute is kept.
@@ -618,6 +809,13 @@ impl Schedule {
                 .push_named(name, payload, queue, unique_key.as_deref())
                 .await
                 .map(|_| ()),
+            Action::Command(words) => {
+                let program = std::env::current_exe().map_err(|e| {
+                    CoreError::Internal(format!("the application's binary cannot be found: {e}"))
+                })?;
+                run_program(&program.to_string_lossy(), words).await
+            }
+            Action::Exec { program, args } => run_program(program, args).await,
             Action::None => Ok(()),
         }
     }

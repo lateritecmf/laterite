@@ -19,6 +19,8 @@ fn register(&self, registry: &mut Registry) {
 }
 ```
 
+## Pick the expression
+
 Constructor | Expression
 --- | ---
 `ScheduleEntry::new(name, expression)` | Five fields (`0 7 * * *`), six with seconds, or `@hourly`, `@daily`, `@weekly`, `@monthly`, `@yearly`.
@@ -29,11 +31,26 @@ Constructor | Expression
 `ScheduleEntry::twice_daily(name, 1, 13)` | `0 1,13 * * *`
 `ScheduleEntry::weekly(name)` | `0 0 * * 0`
 `ScheduleEntry::monthly(name)` | `0 0 1 * *`
+`ScheduleEntry::hourly_at(name, 15)` | `15 * * * *`
+`ScheduleEntry::every_hours(name, 6)` | `0 */6 * * *`
+`ScheduleEntry::weekly_on(name, 1, "08:00")` | `0 8 * * 1` (Sunday is `0`)
+`ScheduleEntry::monthly_on(name, 15, "06:05")` | `5 6 15 * *`
+`ScheduleEntry::quarterly(name)` | `0 0 1 1,4,7,10 *`
+`ScheduleEntry::yearly(name)` | `0 0 1 1 *`
+
+## Set what an entry does
 
 Method | Default | Meaning
 --- | --- | ---
 `.run(\|cx\| async { .. })` | | Runs the closure when due; `cx` gives `db()`, `events()`, `cache()`, `parameters()`, `queue()`.
 `.job(job)` | | Pushes the job when due.
+`.command("pdf check")` | | Runs one of the application's commands, as `lat pdf check` does; an error exit fails the run with what it printed.
+`.exec("pg_dump", &["acme"])` | | Runs a program; an error exit fails the run with what it printed.
+`.weekdays()`, `.weekends()` | Every day | Keeps the entry to Monday through Friday, or to Saturday and Sunday.
+`.days(&[1, 3, 5])` | Every day | Keeps the entry to these days of the week; Sunday is `0`.
+`.between("09:00", "17:00")` | | Keeps the entry inside a stretch of the day, read in its timezone; an end before the start runs over midnight.
+`.unless_between("22:00", "06:00")` | | Keeps the entry out of a stretch of the day.
+`.environments(&["production"])` | Every one | Keeps the entry to these values of `APP_ENV`.
 `.when(\|cx\| async { .. })` | | A test answering `bool`; on `false` the due minute is let go and the status is `skipped`. Several must all pass.
 `.before(\|cx\| async { .. })` | | Runs right before the entry; its error fails the run.
 `.after(\|cx, outcome\| async { .. })` | | Runs once the entry finished, with `Ok(())` or the error's text: mail a failure, call a monitor.

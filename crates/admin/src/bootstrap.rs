@@ -240,7 +240,7 @@ impl Bootstrap {
     /// Reads the process's own arguments and does what they ask: `serve`
     /// (the default, as [`Bootstrap::serve`]), `admin` (serve, and open the
     /// admin in the browser), `queue work [--once] [--stop-when-empty]
-    /// [--queue a,b]` (a worker alone) or `schedule run [--once]` (the ticker
+    /// [--queue a,b] [--max-jobs N] [--max-time S]` (a worker alone) or `schedule run [--once]` (the ticker
     /// alone). `help` lists the commands, and any other word runs the module
     /// command registered under it ([`laterite_core::CommandReg`]). The
     /// scaffolded `main` calls this, so `lat queue work`, `lat schedule run`
@@ -1551,7 +1551,9 @@ impl Prepared {
 
     /// A worker alone, until Ctrl-C or the arguments end it.
     async fn work(self, args: &[String]) -> anyhow::Result<()> {
-        let mut options = laterite_core::queue::WorkOptions::default();
+        // A worker of its own leaves when `queue restart` asks, for a
+        // supervisor to start it again on the new code.
+        let mut options = laterite_core::queue::WorkOptions::default().heed_restart(true);
         let mut rest = args.iter();
         while let Some(arg) = rest.next() {
             match arg.as_str() {
@@ -1563,6 +1565,20 @@ impl Prepared {
                     })?;
                     options =
                         options.queues(list.split(',').map(|q| q.trim().to_string()).collect());
+                }
+                "--max-jobs" => {
+                    let jobs = rest
+                        .next()
+                        .and_then(|n| n.parse::<usize>().ok())
+                        .ok_or_else(|| anyhow::anyhow!("--max-jobs takes a number"))?;
+                    options = options.max_jobs(jobs);
+                }
+                "--max-time" => {
+                    let seconds = rest
+                        .next()
+                        .and_then(|n| n.parse::<u64>().ok())
+                        .ok_or_else(|| anyhow::anyhow!("--max-time takes seconds"))?;
+                    options = options.max_time(std::time::Duration::from_secs(seconds));
                 }
                 other => anyhow::bail!("unknown worker option `{other}`"),
             }

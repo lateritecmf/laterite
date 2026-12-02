@@ -13,6 +13,7 @@ versions follow [Semantic Versioning](https://semver.org/) as Cargo reads it: be
 - `laterite_media::library::Sort` is `#[non_exhaustive]`: match it with a `_` arm.
 - `settings::SettingsAction` is `#[non_exhaustive]` and carries `wizard`.
 - `Contributions`, `plugins::PluginRow`, `settings::BrandSetting` and `settings::brand::Brand` gained fields: a struct literal needs `..Default::default()` or the new fields.
+- `queue::WorkOptions` and `queue::JobMeta` gained fields: build `WorkOptions` from `WorkOptions::default()` and its setters.
 
 ### Changed
 
@@ -21,6 +22,11 @@ versions follow [Semantic Versioning](https://semver.org/) as Cargo reads it: be
 
 ### Added
 
+- Job chains (`Queue::chain`) and batches (`Queue::batch`, `find_batch`, `cancel_batch`) with `then`, `catch` and `finally` jobs. Run migrations.
+- `Job::middleware` takes `Middleware::without_overlapping`, `rate_limited` and `throttles_exceptions`; `Job::encrypted` stores a payload encrypted.
+- `queue::listener` answers an event by pushing a job (`EventCx::queue`), and `Queue::push_many` pushes several.
+- A queue pauses and resumes (`Queue::pause`, `lat queue pause`, the Jobs screen); `lat queue restart` and `prune-failed`; a worker takes `--max-jobs` and `--max-time`.
+- A scheduled entry takes `.weekdays`, `.weekends`, `.days`, `.between`, `.unless_between`, `.environments`, `.command` and `.exec`, and `ScheduleEntry` gains `hourly_at`, `every_hours`, `weekly_on`, `monthly_on`, `quarterly` and `yearly`.
 - `lat plugin rollback`, `refresh` and `uninstall` reverse a plugin's migrations, and the Plugins screen removes a disabled plugin's data at the next start. The application binary takes the word `plugin`.
 - `laterite_core::yaml` reads and writes YAML for a plugin's own files: `from_str`, `from_file`, `value` and `to_string`.
 - A `WizardStatus` (`add_wizard_status`) says a wizard has been run: its settings screen shows what is set up and offers to run it again.

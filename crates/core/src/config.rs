@@ -604,9 +604,15 @@ pub fn declared_env_prefix(dir: &Path) -> CoreResult<Option<String>> {
 }
 
 /// The file layers of a config directory, in override order: `default.toml`
+/// The environment the process runs in: `APP_ENV`, or `development` when
+/// unset. It names the config file layered over `default.toml`.
+pub fn environment() -> String {
+    std::env::var("APP_ENV").unwrap_or_else(|_| "development".into())
+}
+
 /// (required), `<APP_ENV>.toml`, then `local.toml`.
 fn file_layers(dir: &Path) -> config::ConfigBuilder<config::builder::DefaultState> {
-    let app_env = std::env::var("APP_ENV").unwrap_or_else(|_| "development".into());
+    let app_env = environment();
     Config::builder()
         .add_source(File::from(dir.join("default.toml")).required(true))
         .add_source(File::from(dir.join(format!("{app_env}.toml"))).required(false))

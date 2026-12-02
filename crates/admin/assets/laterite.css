@@ -1133,3 +1133,9 @@ tr.is-drop-after td{box-shadow:inset 0 -2px 0 var(--accent)}
   .lat-plugins__actions{text-align:left;white-space:normal;margin-top:8px}
   .lat-plugins__actions form{margin:0 6px 0 0}
 }
+/* The queues table keeps its four columns on a phone. */
+@media (max-width:768px){
+  .lat-queues th,.lat-queues td{padding:10px 8px}
+  .lat-queues th:first-child,.lat-queues td:first-child{padding-left:14px}
+  .lat-queues .lat-table__actions{padding-right:12px}
+}

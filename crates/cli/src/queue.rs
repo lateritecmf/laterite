@@ -4,7 +4,7 @@ use std::process::Command;
 
 use anyhow::{bail, Context, Result};
 use clap::{Args, Subcommand};
-use laterite_core::queue::{DatabaseQueue, QueueDriver};
+use laterite_core::queue::{control, DatabaseQueue, QueueDriver};
 
 use crate::project::Project;
 
@@ -25,6 +25,17 @@ pub enum QueueCommand {
         #[arg(long)]
         queue: Option<String>,
     },
+    /// Stop workers taking from a queue; jobs still land on it.
+    Pause { queue: String },
+    /// Let workers take from a paused queue again.
+    Resume { queue: String },
+    /// Ask every `queue work` worker to finish its job and exit.
+    Restart,
+    /// Drop failed jobs older than so many hours.
+    PruneFailed {
+        #[arg(long, default_value_t = 24)]
+        hours: u64,
+    },
 }
 
 #[derive(Args)]
@@ -38,6 +49,12 @@ pub struct WorkArgs {
     /// The queues to take from, in priority order (`high,default`).
     #[arg(long)]
     queue: Option<String>,
+    /// Exit after this many jobs.
+    #[arg(long)]
+    max_jobs: Option<usize>,
+    /// Exit, between jobs, once this many seconds have passed.
+    #[arg(long)]
+    max_time: Option<u64>,
     /// Build and run in release mode.
     #[arg(long)]
     release: bool,
@@ -48,7 +65,7 @@ pub async fn run(command: QueueCommand, database_url: Option<String>) -> Result<
         return work(args);
     }
     let db = crate::connect(database_url).await?;
-    let driver = DatabaseQueue::new(db);
+    let driver = DatabaseQueue::new(db.clone());
     match command {
         QueueCommand::Work(_) => unreachable!("handled above"),
         QueueCommand::List => {
@@ -83,6 +100,31 @@ pub async fn run(command: QueueCommand, database_url: Option<String>) -> Result<
         QueueCommand::Flush { queue } => {
             let gone = driver.clear(queue.as_deref()).await.context("flushing")?;
             println!("Dropped {gone} waiting job(s).");
+        }
+        QueueCommand::Pause { queue } => {
+            match control::pause(&db, &queue).await.context("pausing")? {
+                true => println!("Paused {queue}."),
+                false => println!("{queue} was paused already."),
+            }
+        }
+        QueueCommand::Resume { queue } => {
+            match control::resume(&db, &queue).await.context("resuming")? {
+                true => println!("Resumed {queue}."),
+                false => println!("{queue} was not paused."),
+            }
+        }
+        QueueCommand::Restart => {
+            control::restart(&db)
+                .await
+                .context("asking for a restart")?;
+            println!("Asked every `queue work` worker to finish its job and exit.");
+        }
+        QueueCommand::PruneFailed { hours } => {
+            let age = std::time::Duration::from_secs(hours * 3600);
+            let gone = laterite_core::queue::prune_failed(&driver, age)
+                .await
+                .context("pruning the failed list")?;
+            println!("Dropped {gone} failed job(s) older than {hours} hour(s).");
         }
     }
     Ok(())
@@ -122,6 +164,12 @@ fn work(args: WorkArgs) -> Result<()> {
     }
     if let Some(queue) = &args.queue {
         cmd.arg("--queue").arg(queue);
+    }
+    if let Some(jobs) = args.max_jobs {
+        cmd.arg("--max-jobs").arg(jobs.to_string());
+    }
+    if let Some(seconds) = args.max_time {
+        cmd.arg("--max-time").arg(seconds.to_string());
     }
     let status = cmd.status().context("could not start cargo run")?;
     if !status.success() {

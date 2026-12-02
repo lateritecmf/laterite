@@ -74,6 +74,7 @@ pub trait Listener<E: Event>: Send + Sync + 'static {
 pub struct EventCx<'a> {
     db: &'a Db,
     events: &'a Events,
+    queue: Option<&'a crate::Queue>,
 }
 
 impl EventCx<'_> {
@@ -90,6 +91,12 @@ impl EventCx<'_> {
     /// The bus, for a listener that announces a fact of its own.
     pub fn events(&self) -> &Events {
         self.events
+    }
+
+    /// The application's queue, for a listener that leaves its work to a
+    /// job; `None` on a bus no queue was built over.
+    pub fn queue(&self) -> Option<&crate::Queue> {
+        self.queue
     }
 }
 
@@ -174,6 +181,8 @@ struct Bound {
 struct Inner {
     db: Db,
     by_event: HashMap<TypeId, Vec<Bound>>,
+    /// The queue built over this bus, once there is one.
+    queue: std::sync::OnceLock<crate::Queue>,
 }
 
 /// The event bus. Cheap to clone: every clone is the same bus.
@@ -189,6 +198,7 @@ impl Events {
             inner: Arc::new(Inner {
                 db,
                 by_event: HashMap::new(),
+                queue: std::sync::OnceLock::new(),
             }),
         }
     }
@@ -200,6 +210,12 @@ impl Events {
             db,
             listeners: Vec::new(),
         }
+    }
+
+    /// Hands listeners the queue built over this bus ([`EventCx::queue`]).
+    /// The first call wins; [`Queue::new`](crate::Queue::new) makes it.
+    pub fn attach_queue(&self, queue: crate::Queue) {
+        let _ = self.inner.queue.set(queue);
     }
 
     /// Announces `event` to its listeners, in the order they were registered,
@@ -221,6 +237,7 @@ impl Events {
         let cx = EventCx {
             db: &self.inner.db,
             events: self,
+            queue: self.inner.queue.get(),
         };
         for bound in listeners {
             if let Err(error) = bound.listener.handle(&cx, event).await {
@@ -285,6 +302,7 @@ impl EventsBuilder {
             inner: Arc::new(Inner {
                 db: self.db,
                 by_event,
+                queue: std::sync::OnceLock::new(),
             }),
         })
     }

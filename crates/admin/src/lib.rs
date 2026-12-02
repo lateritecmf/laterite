@@ -3482,6 +3482,7 @@ pub fn router(
     protected = protected.merge(guard_with_permission(
         Router::new()
             .route(&format!("{admin_path}/jobs"), get(jobs::index))
+            .route(&format!("{admin_path}/jobs/pause"), post(jobs::pause))
             .route(
                 &format!("{admin_path}/jobs/retry-all"),
                 post(jobs::retry_all),

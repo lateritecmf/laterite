@@ -52,13 +52,21 @@ use crate::parameters::Parameters;
 use crate::registry::Registry;
 use crate::{Db, Module, ModuleId};
 
+mod batch;
+mod chain;
+pub mod control;
 mod database;
 pub mod migrations;
 #[cfg(feature = "redis")]
 pub mod redis;
 mod worker;
 
+mod rules;
+
+pub use batch::{Batch, BatchStatus};
+pub use chain::Chain;
 pub use database::DatabaseQueue;
+pub use rules::Middleware;
 pub use worker::{WorkOptions, Worker};
 
 /// The module that owns the `jobs` and `failed_jobs` tables, listed among
@@ -241,6 +249,18 @@ pub trait Job: Serialize + DeserializeOwned + Send + Sync + 'static {
     fn unique_key(&self) -> Option<String> {
         None
     }
+
+    /// The rules the job runs under: one at a time for a key, so many in a
+    /// period, a pause after repeated failures. None by default.
+    fn middleware(&self) -> Vec<Middleware> {
+        Vec::new()
+    }
+
+    /// Whether the job is stored encrypted, for a payload that carries a
+    /// secret. `false` by default.
+    fn encrypted(&self) -> bool {
+        false
+    }
 }
 
 /// What the worker reads from a payload before running it.
@@ -252,6 +272,8 @@ pub struct JobMeta {
     pub timeout: Option<Duration>,
     /// Moment until which the job keeps retrying, whatever `tries` says.
     pub retry_until: Option<DateTime<Utc>>,
+    /// The rules the job runs under.
+    pub middleware: Vec<Middleware>,
 }
 
 type RunFn = dyn Fn(serde_json::Value, JobCx) -> Pin<Box<dyn Future<Output = Result<(), JobError>> + Send>>
@@ -295,6 +317,7 @@ impl JobReg {
                     tries: job.tries(),
                     timeout: job.timeout(),
                     retry_until: job.retry_until(),
+                    middleware: job.middleware(),
                 })
             }),
             backoff: Arc::new(|payload, attempt| {
@@ -582,7 +605,7 @@ impl Queue {
         options: Options,
     ) -> Self {
         let jobs = jobs.into_iter().map(|j| (j.name, j)).collect();
-        Self {
+        let queue = Self {
             inner: Arc::new(Inner {
                 driver: Box::new(driver),
                 jobs: RwLock::new(jobs),
@@ -595,7 +618,10 @@ impl Queue {
                 wake: tokio::sync::Notify::new(),
                 crypt: std::sync::OnceLock::new(),
             }),
-        }
+        };
+        // A listener reaches the queue through the bus it was built over.
+        queue.inner.services.events.attach_queue(queue.clone());
+        queue
     }
 
     /// A queue that runs every job as it is pushed, over no storage: for
@@ -657,7 +683,8 @@ impl Queue {
         self.inner.driver.as_ref()
     }
 
-    pub(crate) fn queues(&self) -> &[String] {
+    /// The queues a worker takes from, in priority order, as configured.
+    pub fn queues(&self) -> &[String] {
         &self.inner.queues
     }
 
@@ -715,6 +742,10 @@ impl Queue {
             };
         }
         let unique = job.unique_key();
+        let payload = match job.encrypted() {
+            true => self.seal(T::NAME, &payload)?,
+            false => payload,
+        };
         let stored = self
             .inner
             .driver
@@ -728,6 +759,145 @@ impl Queue {
             }
             None => Ok(Pushed::Duplicate),
         }
+    }
+
+    /// Pushes every job in `jobs`, due now; one result each, in order.
+    pub async fn push_many<T: Job>(&self, jobs: &[T]) -> CoreResult<Vec<Pushed>> {
+        let mut pushed = Vec::with_capacity(jobs.len());
+        for job in jobs {
+            pushed.push(self.push(job).await?);
+        }
+        Ok(pushed)
+    }
+
+    /// A payload as it is stored when its job asks to be encrypted.
+    fn seal(&self, name: &str, payload: &serde_json::Value) -> CoreResult<serde_json::Value> {
+        let crypt = self.inner.crypt.get().ok_or_else(|| {
+            CoreError::Config(format!(
+                "job `{name}` is encrypted and the queue has no key: set `[app] key`"
+            ))
+        })?;
+        let sealed = crypt
+            .encrypt(
+                SEAL_PURPOSE,
+                name.as_bytes(),
+                payload.to_string().as_bytes(),
+            )
+            .map_err(|e| CoreError::Internal(format!("job `{name}` cannot be encrypted: {e}")))?;
+        Ok(serde_json::json!({ SEALED: sealed }))
+    }
+
+    /// The payload a job runs with: a stored one, decrypted when it was
+    /// stored encrypted.
+    pub(crate) fn open(
+        &self,
+        name: &str,
+        payload: &serde_json::Value,
+    ) -> Result<serde_json::Value, String> {
+        let sealed = payload
+            .as_object()
+            .filter(|o| o.len() == 1)
+            .and_then(|o| o.get(SEALED))
+            .and_then(|v| v.as_str());
+        let Some(sealed) = sealed else {
+            return Ok(payload.clone());
+        };
+        let crypt = self
+            .inner
+            .crypt
+            .get()
+            .ok_or_else(|| "the payload is encrypted and the queue has no key".to_string())?;
+        let plain = crypt
+            .decrypt(SEAL_PURPOSE, name.as_bytes(), sealed)
+            .map_err(|e| format!("the payload does not decrypt: {e}"))?;
+        serde_json::from_slice(&plain).map_err(|e| format!("the payload does not decode: {e}"))
+    }
+
+    /// A job as a chain or a batch holds it.
+    pub(crate) fn link<T: Job>(&self, job: &T) -> CoreResult<chain::Link> {
+        self.check::<T>()?;
+        let payload = serde_json::to_value(job)
+            .map_err(|e| CoreError::Internal(format!("job `{}` cannot serialize: {e}", T::NAME)))?;
+        let payload = match job.encrypted() && self.inner.mode != Mode::Inline {
+            true => self.seal(T::NAME, &payload)?,
+            false => payload,
+        };
+        Ok(chain::Link {
+            name: T::NAME.to_string(),
+            payload,
+            queue: job.queue(),
+        })
+    }
+
+    /// Stores a payload under `name` with no check that a job has the name.
+    pub(crate) async fn push_raw(
+        &self,
+        queue: &str,
+        name: &str,
+        payload: &serde_json::Value,
+        when: DateTime<Utc>,
+        unique_key: Option<&str>,
+    ) -> CoreResult<Pushed> {
+        let stored = self
+            .inner
+            .driver
+            .push(queue, name, payload, when, unique_key)
+            .await?;
+        match stored {
+            Some(id) => {
+                self.inner.wake.notify_waiters();
+                Ok(Pushed::Queued(id))
+            }
+            None => Ok(Pushed::Duplicate),
+        }
+    }
+
+    /// Runs a held job here, as inline mode does.
+    pub(crate) async fn run_link(&self, link: &chain::Link) -> Result<(), JobError> {
+        let reg = self
+            .job(&link.name)
+            .ok_or_else(|| JobError::fail(format!("job `{}` is not registered", link.name)))?;
+        let payload = self
+            .open(&link.name, &link.payload)
+            .map_err(JobError::Fail)?;
+        (reg.run)(payload, self.context(None, 1, &link.queue)).await
+    }
+
+    /// Pushes a held job on its own queue, or runs it inline.
+    pub(crate) async fn push_link(&self, link: &chain::Link) -> CoreResult<Pushed> {
+        if self.inner.mode == Mode::Inline {
+            return match self.run_link(link).await {
+                Ok(()) => Ok(Pushed::Ran),
+                Err(e) => Err(CoreError::Internal(format!(
+                    "job `{}` failed: {e}",
+                    link.name
+                ))),
+            };
+        }
+        self.push_raw(&link.queue, &link.name, &link.payload, Utc::now(), None)
+            .await
+    }
+
+    /// Stops workers taking from `queue`; jobs still land on it.
+    pub async fn pause(&self, queue: &str) -> CoreResult<bool> {
+        control::pause(&self.inner.services.db, queue).await
+    }
+
+    /// Lets workers take from `queue` again.
+    pub async fn resume(&self, queue: &str) -> CoreResult<bool> {
+        let resumed = control::resume(&self.inner.services.db, queue).await?;
+        self.inner.wake.notify_waiters();
+        Ok(resumed)
+    }
+
+    /// The queues no worker takes from.
+    pub async fn paused(&self) -> CoreResult<Vec<String>> {
+        control::paused(&self.inner.services.db).await
+    }
+
+    /// Drops failed jobs older than `age`; returns how many went.
+    pub async fn prune_failed(&self, age: Duration) -> CoreResult<usize> {
+        prune_failed(self.inner.driver.as_ref(), age).await
     }
 
     /// Hands every job the application's crypt (`JobCx::crypt`). The first
@@ -858,6 +1028,74 @@ impl Queue {
             })
             .collect()
     }
+}
+
+/// A listener that answers an event by pushing the job `make` builds from
+/// it, so the work runs on a worker and the code that announced the event
+/// does not wait for it.
+///
+/// ```ignore
+/// registry.listen::<OrderPaid>(queue::listener(|paid: &OrderPaid| SendReceipt {
+///     order: paid.id,
+/// }));
+/// ```
+pub fn listener<E, J, F>(make: F) -> impl crate::events::Listener<E>
+where
+    E: Event,
+    J: Job,
+    F: Fn(&E) -> J + Send + Sync + 'static,
+{
+    Enqueue {
+        make,
+        _job: std::marker::PhantomData::<fn() -> J>,
+    }
+}
+
+struct Enqueue<F, J> {
+    make: F,
+    _job: std::marker::PhantomData<fn() -> J>,
+}
+
+#[async_trait]
+impl<E, J, F> crate::events::Listener<E> for Enqueue<F, J>
+where
+    E: Event,
+    J: Job,
+    F: Fn(&E) -> J + Send + Sync + 'static,
+{
+    async fn handle(
+        &self,
+        cx: &crate::events::EventCx<'_>,
+        event: &E,
+    ) -> Result<(), crate::events::EventError> {
+        let job = (self.make)(event);
+        let queue = cx.queue().ok_or_else(|| {
+            crate::events::EventError::from(format!("no queue to push `{}` on", J::NAME))
+        })?;
+        queue
+            .push(&job)
+            .await
+            .map_err(|e| crate::events::EventError::from(e.to_string()))?;
+        Ok(())
+    }
+}
+
+/// The key a stored payload sits under when its job is encrypted.
+const SEALED: &str = "$sealed";
+const SEAL_PURPOSE: &str = "laterite.queue.job";
+
+/// Drops the failed jobs of `driver` older than `age`; returns how many went.
+pub async fn prune_failed(driver: &dyn QueueDriver, age: Duration) -> CoreResult<usize> {
+    let before = Utc::now() - chrono::Duration::from_std(age).unwrap_or(chrono::Duration::MAX);
+    let mut gone = 0;
+    for failed in driver.failed().await? {
+        let old = DateTime::parse_from_rfc3339(&failed.failed_at)
+            .is_ok_and(|at| at.with_timezone(&Utc) < before);
+        if old {
+            gone += driver.forget(Some(failed.id)).await?;
+        }
+    }
+    Ok(gone)
 }
 
 /// A driver holding nothing, behind [`Queue::inline`].
