@@ -400,21 +400,221 @@ document.addEventListener('htmx:sendError', latRequestFailed);
     }
     return bar;
   }
-  document.addEventListener('htmx:beforeRequest', function () {
+  function start() {
     inflight++;
     clearTimeout(timer);
     var b = element();
     b.classList.remove('is-done');
     b.classList.add('is-active');
     document.body.setAttribute('aria-busy', 'true');
-  });
-  document.addEventListener('htmx:afterRequest', function () {
+  }
+  function stop() {
     inflight = Math.max(0, inflight - 1);
     if (inflight > 0) return;
     var b = element();
     b.classList.add('is-done');
     document.body.removeAttribute('aria-busy');
     timer = setTimeout(function () { b.classList.remove('is-active', 'is-done'); }, 220);
+  }
+  document.addEventListener('htmx:beforeRequest', start);
+  document.addEventListener('htmx:afterRequest', stop);
+  // A request made outside htmx shows the same bar: start(), then stop().
+  window.lat.progress = { start: start, stop: stop };
+})();
+
+// Actions in place. A click that changes something never loads a new
+// document when it lands back on the page it came from:
+//   - a plain <form method="post"> inside the page's content posts in the
+//     background, and the content is redrawn from the page the server
+//     redirects to, with its messages;
+//   - an htmx request answered with HX-Redirect to the page it came from
+//     redraws the content the same way.
+// The pressed button is disabled and marked busy until the answer arrives, for
+// these and for every htmx request that is not a read. An answer that leads to
+// another page goes there, carrying its messages; a file comes down as a file.
+// `data-lat-reload` on a form, or on an element around it, keeps the browser's
+// own submit (an action that changes the shell around the content).
+(function () {
+  var KEPT = 'lat-flash-carry';
+  function content() { return document.getElementById('lat-content'); }
+  function here(url) {
+    var to = new URL(url, location.href);
+    return to.origin === location.origin && to.pathname === location.pathname;
+  }
+  function busy(el, on) {
+    if (!el || !el.classList) return;
+    if (on) {
+      if (el.disabled) return;
+      el.setAttribute('data-lat-was-enabled', '1');
+      el.classList.add('is-busy');
+      el.setAttribute('aria-busy', 'true');
+      // After this turn, so the button's own name and value still post.
+      setTimeout(function () { if (el.classList.contains('is-busy')) el.disabled = true; }, 0);
+    } else if (el.hasAttribute('data-lat-was-enabled')) {
+      el.removeAttribute('data-lat-was-enabled');
+      el.classList.remove('is-busy');
+      el.removeAttribute('aria-busy');
+      el.disabled = false;
+    }
+  }
+  function flashes(doc) {
+    return Array.prototype.map.call(doc.querySelectorAll('.lat-flashes .lat-flash'), function (f) {
+      var level = (f.className.match(/\bis-([a-z]+)/) || [])[1] || 'success';
+      var text = f.querySelector('.lat-flash__text');
+      return { text: text ? text.textContent : '', level: level, sticky: f.hasAttribute('data-lat-persist') };
+    });
+  }
+  function say(list) {
+    list.forEach(function (f) { if (f.text) window.lat.flash(f.text, f.level, { sticky: f.sticky }); });
+  }
+  // Messages carried over a move to another page.
+  try {
+    var carried = JSON.parse(sessionStorage.getItem(KEPT) || '[]');
+    sessionStorage.removeItem(KEPT);
+    if (carried.length) document.addEventListener('DOMContentLoaded', function () { say(carried); });
+  } catch (e) { /* no storage: the messages are lost, the move still happens */ }
+
+  // Whether the page around the content is still the one on screen: the
+  // brand, the browser icon, the stylesheet the brand writes and the menu.
+  // An action that changed any of them (branding, a plugin switched on, a
+  // language) needs the whole page.
+  function sameShell(doc) {
+    function text(root, selector) {
+      var el = root.querySelector(selector);
+      return el ? el.innerHTML.replace(/\s+/g, ' ').trim() : '';
+    }
+    function menu(root) {
+      return Array.prototype.map.call(
+        root.querySelectorAll('.lat-topnav__nav a, .lat-sidebar a'),
+        function (a) { return a.getAttribute('href'); }
+      ).sort().join('\n');
+    }
+    function icon(root) {
+      var el = root.querySelector('link[rel="icon"]');
+      return el ? el.getAttribute('href') : '';
+    }
+    var live = Array.prototype.map.call(document.head.querySelectorAll('style'), function (st) { return st.textContent; });
+    var styles = Array.prototype.every.call(doc.head.querySelectorAll('style'), function (st) {
+      return live.indexOf(st.textContent) >= 0;
+    });
+    return styles && icon(doc) === icon(document) && menu(doc) === menu(document) &&
+      text(doc, '.lat-topnav__brand') === text(document, '.lat-topnav__brand') &&
+      doc.documentElement.getAttribute('lang') === document.documentElement.getAttribute('lang');
+  }
+
+  // Redraws the content from a whole page of this admin. False when the text
+  // is not one (a sign-in page, an error page from elsewhere) or the page
+  // around the content changed too.
+  function redraw(html) {
+    var doc = new DOMParser().parseFromString(html, 'text/html');
+    var fresh = doc.getElementById('lat-content');
+    var mine = content();
+    if (!fresh || !mine || !sameShell(doc)) return false;
+    var x = window.scrollX, y = window.scrollY;
+    mine.innerHTML = fresh.innerHTML;
+    // A script set through innerHTML does not run: put each back as its own.
+    mine.querySelectorAll('script').forEach(function (old) {
+      var s = document.createElement('script');
+      Array.prototype.forEach.call(old.attributes, function (a) { s.setAttribute(a.name, a.value); });
+      s.textContent = old.textContent;
+      old.parentNode.replaceChild(s, old);
+    });
+    if (doc.title) document.title = doc.title;
+    if (window.htmx) {
+      window.htmx.process(mine);
+      window.htmx.trigger(mine, 'htmx:load', {});
+    }
+    window.scrollTo(x, y);
+    say(flashes(doc));
+    window.lat.emit(mine, 'content:redrawn', {});
+    return true;
+  }
+  function land(response, html) {
+    if (here(response.url) && redraw(html)) return;
+    try {
+      var doc = new DOMParser().parseFromString(html, 'text/html');
+      sessionStorage.setItem(KEPT, JSON.stringify(flashes(doc)));
+    } catch (e) { /* see above */ }
+    location.assign(response.url);
+  }
+  function download(response) {
+    var name = (/filename\*?=(?:UTF-8'')?"?([^";]+)"?/i.exec(response.headers.get('content-disposition') || '') || [])[1];
+    return response.blob().then(function (blob) {
+      var a = document.createElement('a');
+      a.href = URL.createObjectURL(blob);
+      a.download = name ? decodeURIComponent(name) : '';
+      document.body.appendChild(a);
+      a.click();
+      a.remove();
+      setTimeout(function () { URL.revokeObjectURL(a.href); }, 1000);
+    });
+  }
+  function answer(response) {
+    var type = response.headers.get('content-type') || '';
+    if (type.indexOf('text/html') < 0) return download(response);
+    return response.text().then(function (html) { land(response, html); });
+  }
+
+  document.addEventListener('submit', function (e) {
+    var form = e.target;
+    var by = e.submitter || null;
+    if (e.defaultPrevented || !form || form.tagName !== 'FORM') return;
+    if ((form.getAttribute('method') || '').toLowerCase() !== 'post') return;
+    var mine = content();
+    if (!mine || !mine.contains(form) || form.closest('[data-lat-reload]')) return;
+    if (form.target && form.target !== '_self') return;
+    var own = ['hx-post', 'hx-put', 'hx-patch', 'hx-delete'];
+    if (own.some(function (a) { return form.hasAttribute(a) || (by && by.hasAttribute(a)); })) return;
+    if (form.closest('[hx-boost="true"]') || !window.fetch || !window.FormData) return;
+    e.preventDefault();
+    if (form.hasAttribute('data-lat-sending')) return;
+    var button = by || form.querySelector('button[type="submit"], button:not([type])');
+    var data = new FormData(form);
+    if (by && by.name) data.append(by.name, by.value);
+    var files = (form.getAttribute('enctype') || '').toLowerCase() === 'multipart/form-data';
+    var body = files ? data : new URLSearchParams(data);
+    var action = (by && by.getAttribute('formaction')) || form.getAttribute('action') || location.href;
+    form.setAttribute('data-lat-sending', '1');
+    busy(button, true);
+    window.lat.progress.start();
+    fetch(action, { method: 'POST', body: body, credentials: 'same-origin', headers: { 'X-Requested-With': 'fetch' } })
+      .then(answer)
+      .catch(function () { latRequestFailed(); })
+      .then(function () {
+        form.removeAttribute('data-lat-sending');
+        busy(button, false);
+        window.lat.progress.stop();
+      });
+  });
+
+  // An htmx action answered with "go to the page you are on" redraws it.
+  document.addEventListener('htmx:beforeOnLoad', function (e) {
+    var xhr = e.detail.xhr;
+    var to = xhr && xhr.getResponseHeader('HX-Redirect');
+    if (!to || !here(to) || !content() || !window.fetch) return;
+    e.preventDefault();
+    window.lat.progress.start();
+    fetch(to, { credentials: 'same-origin', headers: { 'X-Requested-With': 'fetch' } })
+      .then(answer)
+      .catch(function () { location.assign(to); })
+      .then(function () { window.lat.progress.stop(); });
+  });
+
+  // Every htmx request that is not a read holds its button until it is answered.
+  function pressed(detail) {
+    var config = detail.requestConfig || {};
+    if ((config.verb || 'get') === 'get') return null;
+    var event = config.triggeringEvent;
+    var el = (event && event.submitter) || detail.elt;
+    if (el && el.tagName === 'FORM') el = el.querySelector('button[type="submit"], button:not([type])');
+    return el && el.tagName === 'BUTTON' ? el : null;
+  }
+  document.addEventListener('htmx:beforeRequest', function (e) {
+    var el = pressed(e.detail);
+    if (el) { e.detail.latPressed = el; busy(el, true); }
+  });
+  document.addEventListener('htmx:afterRequest', function (e) {
+    busy(pressed(e.detail), false);
   });
 })();
 

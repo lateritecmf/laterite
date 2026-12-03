@@ -3,7 +3,7 @@
 {% block content %}
 <div class="lat-toolbar"><h1>{{ shell.t("Preferences") }}</h1></div>
 <div class="lat-card lat-card--form">
-  <form method="post" action="{{ shell.base }}/preferences" data-lat-widget="form">
+  <form method="post" data-lat-reload action="{{ shell.base }}/preferences" data-lat-widget="form">
     {% include "_csrf.html" %}
     <div class="lat-field">
       <label class="lat-field__label" for="timezone">{{ shell.t("Display timezone") }}</label>
@@ -31,13 +31,13 @@
 <div class="lat-card lat-card--form">
   <div class="lat-picture">
     <span class="lat-avatar lat-avatar--lg">{% if let Some(url) = own_avatar %}<img src="{{ url }}" alt="">{% else %}{{ shell.initial }}{% endif %}</span>
-    <form method="post" action="{{ shell.base }}/media-files/avatar" enctype="multipart/form-data" class="lat-picture__form">
+    <form method="post" data-lat-reload action="{{ shell.base }}/media-files/avatar" enctype="multipart/form-data" class="lat-picture__form">
       {% include "_csrf.html" %}
       <input class="lat-input" type="file" name="file" accept="image/png,image/jpeg,image/webp,image/gif" required aria-label='{{ shell.t("Picture") }}'>
       <button class="lat-btn lat-btn--secondary lat-btn--sm" type="submit">{{ shell.t("Upload") }}</button>
     </form>
     {% if own_avatar.is_some() %}
-    <form method="post" action="{{ shell.base }}/media-files/avatar/remove">
+    <form method="post" data-lat-reload action="{{ shell.base }}/media-files/avatar/remove">
       {% include "_csrf.html" %}
       <button class="lat-btn lat-btn--ghost lat-btn--sm" type="submit">{{ shell.t("Remove") }}</button>
     </form>
@@ -47,7 +47,7 @@
 </div>
 <div class="lat-toolbar lat-toolbar--section" id="details"><h2>{{ shell.t("Your details") }}</h2></div>
 <div class="lat-card lat-card--form">
-  <form method="post" action="{{ shell.base }}/preferences/details" data-lat-widget="form">
+  <form method="post" data-lat-reload action="{{ shell.base }}/preferences/details" data-lat-widget="form">
     {% include "_csrf.html" %}
     <div class="lat-fields">
       <div class="lat-field lat-field--6">
@@ -82,7 +82,7 @@
   <dl class="lat-facts">
     <div><dt>{{ shell.t("Last changed") }}</dt><dd>{% if let Some(at) = password_changed %}{{ at }}{% else %}{{ shell.t("Not recorded") }}{% endif %}</dd></div>
   </dl>
-  <form method="post" action="{{ shell.base }}/preferences/password" data-lat-widget="form">
+  <form method="post" data-lat-reload action="{{ shell.base }}/preferences/password" data-lat-widget="form">
     {% include "_csrf.html" %}
     <div class="lat-field">
       <label class="lat-field__label" for="current_password">{{ shell.t("Current password") }}</label>
@@ -128,7 +128,7 @@
         <td>{{ item.expires }}</td>
         <td class="lat-table__actions">
           {% if !item.current %}
-          <form method="post" action="{{ shell.base }}/preferences/sessions/revoke">
+          <form method="post" data-lat-reload action="{{ shell.base }}/preferences/sessions/revoke">
             {% include "_csrf.html" %}
             <input type="hidden" name="id" value="{{ item.id }}">
             <button class="lat-btn lat-btn--danger" type="submit">{{ shell.t("Sign out") }}</button>
@@ -141,7 +141,7 @@
   </table>
 </div>
 {% if sessions.len() > 1 %}
-<form method="post" action="{{ shell.base }}/preferences/sessions/revoke-others">
+<form method="post" data-lat-reload action="{{ shell.base }}/preferences/sessions/revoke-others">
   {% include "_csrf.html" %}
   <div class="lat-actions">
     <button class="lat-btn lat-btn--danger" type="submit">{{ shell.t("Sign out every other device") }}</button>
@@ -161,7 +161,7 @@
   <div class="lat-listbar">
     <p class="lat-help" style="margin:0">{{ shell.t("Drag the tabs in the top bar and the entries in the settings list into your own order. Choose below where each entry is shown. Both follow you to every device.") }}</p>
   </div>
-  <form method="post" action="{{ shell.base }}/preferences/menu/moves" id="lat-menu-moves">
+  <form method="post" data-lat-reload action="{{ shell.base }}/preferences/menu/moves" id="lat-menu-moves">
     {% include "_csrf.html" %}
     <table class="lat-table">
       <thead><tr><th>{{ shell.t("Entry") }}</th><th>{{ shell.t("Belongs in") }}</th><th>{{ shell.t("Shown in") }}</th></tr></thead>
@@ -183,7 +183,7 @@
     </table>
   </form>
   <div class="lat-pane__foot">
-    <form method="post" action="{{ shell.base }}/preferences/menu" style="margin-right:auto">
+    <form method="post" data-lat-reload action="{{ shell.base }}/preferences/menu" style="margin-right:auto">
       {% include "_csrf.html" %}
       <input type="hidden" name="order" value="">
       <button class="lat-btn lat-btn--ghost" type="submit">{{ shell.t("Reset the menu") }}</button>

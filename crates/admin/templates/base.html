@@ -103,7 +103,7 @@
     {% endif %}
     <main class="lat-main" id="lat-content" tabindex="-1">
       {% if let Some(role) = shell.viewing_as %}
-      <form class="lat-viewas" method="post" action="{{ shell.base }}/view-as/stop">
+      <form class="lat-viewas" method="post" action="{{ shell.base }}/view-as/stop" data-lat-reload>
         {% include "_csrf.html" %}
         <span>{{ shell.tfs("You are viewing the panel as the role {role}.", [("role", role.as_str())]) }}</span>
         <button class="lat-btn lat-btn--secondary lat-btn--sm" type="submit">{{ shell.t("Stop") }}</button>

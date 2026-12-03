@@ -72,6 +72,34 @@ A success or info message | Leaves after five seconds. | `session.push_flash_sti
 A control with `data-lat-confirm` | Asks before it acts. | Omit the attribute.
 A menu | Closes on a click outside, a chosen link, or Escape. | `data-lat-keep-open`.
 
+## Actions
+
+```html
+<form method="post" action="/admin/acme/orders/7/ship">
+  <input type="hidden" name="_csrf" value="…">
+  <button class="lat-btn" type="submit">Ship</button>
+</form>
+
+<form method="post" action="/admin/acme/shop/rename" data-lat-reload>…</form>
+```
+
+```rust
+Button::post(t!("Ship"), ctx.url("orders/7/ship")).render(shell)
+```
+
+Where | Default | Change it
+--- | --- | ---
+A `method="post"` form in the page's content | Posts in the background. A redirect back to the same page redraws the content and shows its messages. | `data-lat-reload` on the form, or on an element around it.
+The answer leads to another page | The browser goes there, with the messages. |
+The answer is a file | It downloads. |
+An htmx request answered with `HX-Redirect` to the same page | Redraws the content. |
+The pressed button | Disabled and marked `is-busy` until the answer arrives; a progress bar shows at the top. |
+The brand, the browser icon or the menu changed | The whole page loads. |
+
+Event | On | When
+--- | --- | ---
+`lat:content:redrawn` | `#lat-content` | The content was redrawn in place.
+
 ## Tooltips
 
 ```html

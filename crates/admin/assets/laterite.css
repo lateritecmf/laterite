@@ -757,8 +757,12 @@ textarea.lat-input[rows]:not([data-lat-grow="off"]){min-height:calc(var(--rows) 
 @keyframes lat-progress-grow{0%{transform:scaleX(0)}40%{transform:scaleX(.6)}100%{transform:scaleX(.94)}}
 form.htmx-request .lat-btn--primary{background:var(--bone-200);color:var(--slate-300);border-color:transparent;cursor:progress}
 form.htmx-request .lat-btn--ghost{pointer-events:none;opacity:.5}
+.lat-btn.is-busy,button.is-busy{position:relative;cursor:progress;pointer-events:none;opacity:.7}
+.lat-btn.is-busy::after,button.is-busy::after{content:"";display:inline-block;width:.8em;height:.8em;margin-left:.5em;vertical-align:-.08em;border:2px solid currentColor;border-right-color:transparent;border-radius:50%;animation:lat-spin .7s linear infinite}
+@keyframes lat-spin{to{transform:rotate(360deg)}}
 @media (prefers-reduced-motion:reduce){
 .lat-progress.is-active{animation:none;transform:scaleX(1)}
+.lat-btn.is-busy::after,button.is-busy::after{animation-duration:2s}
 }
 @media (max-width:768px){
 .lat-login__hero{display:none}
