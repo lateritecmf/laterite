@@ -34,6 +34,7 @@ use crate::routes::{PublicRoute, PublicRouteReg, RouteCtx, Screen, ScreenReg};
 
 pub(crate) mod avatar;
 pub mod field;
+pub(crate) mod owner;
 use crate::session::{FlashLevel, SessionHandle};
 use crate::upload::VerifiedUpload;
 use crate::{http_cache, AdminError, PageHead, Permission, Shell, ROLE_ADMIN, ROLE_EDITOR};
@@ -376,6 +377,8 @@ pub(crate) fn private_files(ctx: &RouteCtx) -> Router {
                 usize::try_from(upload_limit()).unwrap_or(usize::MAX) + 1024 * 1024,
             )),
         )
+        // An upload taken back before its form was saved.
+        .route("/release", post(release))
         // An account's picture: its owner's, or an administrator's, to set.
         .route("/avatar", post(avatar::upload_own))
         .route("/avatar/remove", post(avatar::remove_own))
@@ -1590,8 +1593,13 @@ async fn attach(
                         folder_id: None,
                         width: prepared.width.map(i64::from),
                         height: prepared.height.map(i64::from),
-                        meta: (prepared.orientation != 1)
-                            .then(|| serde_json::json!({ "orientation": prepared.orientation })),
+                        // Held by whoever uploaded it until a record takes it.
+                        meta: Some(match prepared.orientation {
+                            1 => serde_json::json!({ owner::HOLD: true }),
+                            turned => {
+                                serde_json::json!({ owner::HOLD: true, "orientation": turned })
+                            }
+                        }),
                     },
                 )
                 .await
@@ -1627,6 +1635,33 @@ async fn attach(
         }
     }
     axum::Json(serde_json::json!({ "stored": stored, "refused": refused })).into_response()
+}
+
+/// Takes back uploads their form never saved: the ids in `ids`, each
+/// removed at once when the asker uploaded it and no record holds it. The
+/// widget asks when a file is removed or replaced, and as its page is left.
+async fn release(
+    State(app): App,
+    Extension(user): Extension<AuthenticatedUser>,
+    mut asked: VerifiedUpload,
+) -> Response {
+    let mut ids: Vec<i64> = Vec::new();
+    while let Ok(Some(part)) = asked.next_field().await {
+        if part.name() == Some("ids") {
+            if let Ok(text) = part.text().await {
+                ids.extend(text.split(',').filter_map(|p| p.trim().parse::<i64>().ok()));
+            }
+        }
+    }
+    ids.truncate(64);
+    let db = app.ctx.db();
+    let mine = owner::held_by(db, user.user.id, None)
+        .await
+        .unwrap_or_default();
+    ids.retain(|id| mine.contains(id));
+    let drivers = owner::drivers(app.ctx.plugin_defined(), app.ctx.storage_dir());
+    let gone = owner::release(db, &drivers, &ids).await;
+    axum::Json(serde_json::json!({ "released": gone })).into_response()
 }
 
 async fn upload(

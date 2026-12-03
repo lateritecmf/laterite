@@ -2463,6 +2463,13 @@ pub fn router(
         0,
         laterite_core::ModelListenerReg::for_entity("backend_roles", Arc::new(SystemRoleGuard)),
     );
+    // A file uploaded onto a record goes when the record lets go of it.
+    app_listeners.push(laterite_core::ModelListenerReg::all(Arc::new(
+        medialib::owner::Owned::new(medialib::owner::drivers(
+            &plugin_defined,
+            config.storage_dir.trim_end_matches('/'),
+        )),
+    )));
     app_listeners.insert(
         1,
         laterite_core::ModelListenerReg::for_entity(
@@ -6122,6 +6129,12 @@ async fn login_submit(
         Ok(session) => {
             let wants_remember = form.remember.is_some();
             let user_id = session.user_id;
+            // Uploads from a session that ended without a sign-out (a closed
+            // browser) and were never saved: gone at the next sign-in, once a
+            // day old, so a form still open in another tab keeps its files.
+            let drivers = medialib::owner::drivers(&state.plugin_defined, &state.storage_dir);
+            let stale = chrono::Utc::now() - chrono::Duration::hours(24);
+            medialib::owner::drop_holds(&state.db, &drivers, user_id, Some(stale)).await;
             let mut jar = jar.add(session_cookie(
                 session.token,
                 &state.cookie_path,
@@ -6471,6 +6484,11 @@ async fn logout(
     jar: CookieJar,
 ) -> Response {
     if let Some(cookie) = jar.get(SESSION_COOKIE) {
+        // Uploads the person never saved go with the session.
+        if let Ok(user) = state.auth.verify_session(cookie.value()).await {
+            let drivers = medialib::owner::drivers(&state.plugin_defined, &state.storage_dir);
+            medialib::owner::drop_holds(&state.db, &drivers, user.user.id, None).await;
+        }
         let _ = state.auth.logout_with(cookie.value(), &ctx).await;
     }
     // Without this the next request would present the credential and sign

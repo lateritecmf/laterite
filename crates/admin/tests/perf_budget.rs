@@ -31,7 +31,7 @@ const SESSION_COOKIE: &str = "laterite_session";
 /// both again and each screen's page weight.
 const ASSETS: &[(&str, usize, usize)] = &[
     ("laterite.css", 108_420, 110_000),
-    ("laterite.js", 150_197, 152_000),
+    ("laterite.js", 151_813, 152_000),
     ("theme-boot.js", 1_973, 4_000),
     ("vendor/htmx.min.js", 51_238, 56_000),
 ];

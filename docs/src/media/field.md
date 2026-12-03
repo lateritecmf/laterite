@@ -23,6 +23,13 @@ Option | Default | Meaning
 `max_size` | `backend.max_upload_mb` | With `library: false`: the largest upload, in megabytes.
 `disk` | `private`, or `public` for a public field | With `library: false`: the registered [disk](../services/storage-disks.md) uploads go to.
 
+A file uploaded with `library: false` has one owner, and goes when the owner lets go.
+
+Owner | The file is removed when
+--- | ---
+The person who uploaded it, until the form is saved | They remove or replace it, leave the page without saving, or sign out.
+The record, once saved | The file is taken off the field, or the record is deleted. A record in the trash keeps its files.
+
 A save links the picked files to the record under the field's name; a
 settings screen links them to its code. The file page lists the screens and
 fields that use a file, and deleting such a file needs `media.delete_linked`.

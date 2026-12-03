@@ -443,4 +443,101 @@ async fn an_upload_field_keeps_its_files_outside_the_library() {
         )
         .await;
     assert!(library.is_err(), "a library file");
+
+    // An upload taken back before its form is saved goes at once; one a
+    // record holds, or a library file, is left alone.
+    let (_, out) = attach(&app, &token, Some(&profile), "draft.png", &png).await;
+    let draft = out["stored"][0]["id"].as_i64().expect("stored");
+    let asked = format!("{draft},{id},{shelf}");
+    let (status, out) = release(&app, &token, &asked).await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(out["released"], 1);
+    assert!(record::find(&db, draft).await.unwrap().is_none());
+    assert!(record::find(&db, id).await.unwrap().is_some());
+    assert!(record::find(&db, shelf).await.unwrap().is_some());
+
+    // A file taken off its field goes when the save commits.
+    let (_, out) = attach(&app, &token, Some(&profile), "second.png", &png).await;
+    let second = out["stored"][0]["id"].as_i64().expect("stored");
+    let both = format!("{id},{second}");
+    posts
+        .update(first, data(&[("code", "deed"), ("papers", &both)]), &actor)
+        .await
+        .expect("two files");
+    let one = second.to_string();
+    posts
+        .update(first, data(&[("code", "deed"), ("papers", &one)]), &actor)
+        .await
+        .expect("one taken off");
+    assert!(
+        record::find(&db, id).await.unwrap().is_none(),
+        "the dropped file"
+    );
+    assert!(record::find(&db, second).await.unwrap().is_some());
+
+    // A deleted record's files go with it.
+    let status = send(&app, &token, "/admin/posts/delete", &format!("id={first}")).await;
+    assert!(status.is_redirection() || status.is_success(), "{status}");
+    assert!(
+        record::find(&db, second).await.unwrap().is_none(),
+        "the record's file"
+    );
+    assert!(linked(&db, first, "papers").await.is_empty());
+
+    // Signing out takes the uploads that were never saved.
+    let (_, out) = attach(&app, &token, Some(&profile), "left.png", &png).await;
+    let left = out["stored"][0]["id"].as_i64().expect("stored");
+    assert!(send(&app, &token, "/admin/logout", "")
+        .await
+        .is_redirection());
+    assert!(
+        record::find(&db, left).await.unwrap().is_none(),
+        "an unsaved upload"
+    );
+}
+
+/// Posts `body` as a form to `path` as the signed-in person.
+async fn send(app: &Router, token: &str, path: &str, body: &str) -> StatusCode {
+    app.clone()
+        .oneshot(
+            Request::builder()
+                .method("POST")
+                .uri(path)
+                .header("cookie", format!("laterite_session={token}"))
+                .header("sec-fetch-site", "same-origin")
+                .header("x-csrf-token", "tok-123")
+                .header("content-type", "application/x-www-form-urlencoded")
+                .body(Body::from(body.to_string()))
+                .unwrap(),
+        )
+        .await
+        .unwrap()
+        .status()
+}
+
+/// Asks for unsaved uploads to be taken back.
+async fn release(app: &Router, token: &str, ids: &str) -> (StatusCode, serde_json::Value) {
+    let body = format!(
+        "--lat\r\nContent-Disposition: form-data; name=\"ids\"\r\n\r\n{ids}\r\n--lat--\r\n"
+    );
+    let response = app
+        .clone()
+        .oneshot(
+            Request::builder()
+                .method("POST")
+                .uri("/admin/media-files/release")
+                .header("cookie", format!("laterite_session={token}"))
+                .header("sec-fetch-site", "same-origin")
+                .header("x-csrf-token", "tok-123")
+                .header("content-type", "multipart/form-data; boundary=lat")
+                .body(Body::from(body))
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    let status = response.status();
+    let bytes = axum::body::to_bytes(response.into_body(), usize::MAX)
+        .await
+        .unwrap();
+    (status, serde_json::from_slice(&bytes).unwrap_or_default())
 }

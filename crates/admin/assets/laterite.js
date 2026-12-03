@@ -1089,7 +1089,6 @@ window.lat.widget('media-field', function (root) {
     } else {
       var kind = document.createElement('span');
       kind.className = 'lat-media-card__kind';
-      // A field that uploads lists files in rows: the extension fits there.
       var ext = /\.([A-Za-z0-9]{1,4})$/.exec(item.name || '');
       kind.textContent = root.getAttribute('data-upload') && ext ? ext[1].toUpperCase() : item.kind;
       thumb.appendChild(kind);
@@ -1105,6 +1104,7 @@ window.lat.widget('media-field', function (root) {
     el.querySelector('.lat-mediafield__remove').addEventListener('click', function () {
       el.remove();
       write(ids().filter(function (id) { return id !== String(item.id); }));
+      if (root.getAttribute('data-upload')) root.dispatchEvent(new CustomEvent('lat-mediafield-dropped', { detail: [String(item.id)] }));
     });
     return el;
   }
@@ -1175,13 +1175,29 @@ window.lat.widget('media-field', function (root) {
   var fileInput = root.querySelector('[data-mediafield-file]');
   var drop = root.querySelector('[data-mediafield-drop]');
   var limit = parseInt(root.getAttribute('data-max-size') || '0', 10) * 1024 * 1024;
+  // What this page uploaded and its form has not saved: taken back when a
+  // file is removed or replaced, and when the page is left unsaved.
+  var unsaved = [];
+  function release(list, leaving) {
+    list = list.filter(function (id) { return unsaved.indexOf(String(id)) !== -1; });
+    if (!list.length) return;
+    unsaved = unsaved.filter(function (id) { return list.indexOf(id) === -1; });
+    var body = new FormData();
+    var form = root.closest('form');
+    var token = form && form.querySelector('input[name="_csrf"]');
+    var page = '';
+    try { page = JSON.parse(document.body.getAttribute('hx-headers') || '{}')['X-CSRF-Token'] || ''; } catch (e) { page = ''; }
+    body.append('_csrf', token ? token.value : page);
+    body.append('ids', list.join(','));
+    var url = uploadUrl.replace(/attach$/, 'release');
+    if (leaving && navigator.sendBeacon) { navigator.sendBeacon(url, body); return; }
+    fetch(url, { method: 'POST', body: body, credentials: 'same-origin', keepalive: true, headers: { 'X-Requested-With': 'fetch', 'X-CSRF-Token': page } }).catch(function () {});
+  }
   function room() {
     if (!multiple) return 1;
     var waiting = tiles.querySelectorAll('.lat-mediafield__tile--busy').length;
     return max > 1 ? max - ids().length - waiting : Infinity;
   }
-  // A tile for a file on its way: its name, then a bar, then the tile of
-  // the stored file or the reason it was refused.
   function pending(file) {
     var el = document.createElement('div');
     el.className = 'lat-mediafield__tile lat-mediafield__tile--busy';
@@ -1212,13 +1228,16 @@ window.lat.widget('media-field', function (root) {
       .then(function (items) {
         if (!items.length) { fail(el, root.getAttribute('data-lat-failed') || ''); return; }
         var made = tile(items[0]);
+        unsaved.push(String(items[0].id));
         if (multiple) {
           tiles.replaceChild(made, el);
           write(order());
         } else {
+          var replaced = ids();
           tiles.innerHTML = '';
           tiles.appendChild(made);
           write([String(items[0].id)]);
+          release(replaced);
         }
       });
   }
@@ -1252,7 +1271,6 @@ window.lat.widget('media-field', function (root) {
       xhr.addEventListener('error', function () { fail(el, failed); done(); });
       xhr.open('POST', uploadUrl);
       xhr.setRequestHeader('X-Requested-With', 'fetch');
-      // A field outside a form's own token still sends the page's.
       try {
         var page = JSON.parse(document.body.getAttribute('hx-headers') || '{}')['X-CSRF-Token'];
         if (page) xhr.setRequestHeader('X-CSRF-Token', page);
@@ -1293,6 +1311,11 @@ window.lat.widget('media-field', function (root) {
       var files = e.clipboardData && e.clipboardData.files;
       if (files && files.length) { e.preventDefault(); uploadAll(files); }
     });
+    // Saving keeps the files; leaving without saving takes them back.
+    var saving = false;
+    var owner = root.closest('form');
+    if (owner) owner.addEventListener('submit', function () { saving = true; setTimeout(function () { saving = false; }, 4000); });
+    window.addEventListener('pagehide', function () { if (!saving) release(unsaved.slice(), true); });
     if (drop) {
       drop.addEventListener('keydown', function (e) {
         if (e.target === drop && (e.key === 'Enter' || e.key === ' ')) { e.preventDefault(); fileInput.click(); }
@@ -1309,8 +1332,13 @@ window.lat.widget('media-field', function (root) {
     picker.open(root.getAttribute('data-pick') + (ask.length ? '?' + ask.join('&') : ''));
   });
   if (clearBtn) {
-    clearBtn.addEventListener('click', function () { draw([]); write([]); });
+    clearBtn.addEventListener('click', function () {
+      var held = ids();
+      draw([]); write([]);
+      if (uploadUrl) release(held);
+    });
   }
+  root.addEventListener('lat-mediafield-dropped', function (e) { if (uploadUrl) release(e.detail || []); });
   load();
   return { ids: ids, set: write };
 });

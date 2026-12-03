@@ -3,6 +3,7 @@ path: /posts
 title: Posts
 permission: acme.manage_posts
 list:
+  deletable: true
   columns:
     code: {}
 form:
