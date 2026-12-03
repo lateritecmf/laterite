@@ -539,6 +539,9 @@ pub struct BrandConfig {
     pub login_tagline: String,
     /// A flat colour for that panel, as `#rrggbb`.
     pub login_background_color: String,
+    /// The browser icon's address, shown while the Admin Branding screen has
+    /// none: a path (`/img/icon.png`) or an `https` address.
+    pub favicon: String,
 }
 
 static SOURCE: std::sync::OnceLock<(std::path::PathBuf, String)> = std::sync::OnceLock::new();

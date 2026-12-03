@@ -43,7 +43,7 @@ Key | Description
 `max_upload_mb` | The largest file the admin takes in one upload, in megabytes. A field's `max_size` can only be smaller. A proxy in front of the application needs a body limit at least as large.
 `default_avatar` | What an account with no picture shows: `initial` (the first letter of its name), a path (`/img/user.png`) or an `https` address. Default `initial`. Any other value aborts the start.
 `origin_check_except` | Paths a POST from another site may reach: an exact path, or a prefix ending in `*`. Only for endpoints that authenticate each request themselves. See [Public Routes](../screens/public-routes.md).
-`brand` | The brand's baseline under the Admin Branding screen: `palette`, `accent`, `mode`, `show_mode_switch`, `login_prompt`, `login_tagline`, `login_background_color`. See [Branding](../admin/branding.md).
+`brand` | The brand's baseline under the Admin Branding screen: `palette`, `accent`, `mode`, `show_mode_switch`, `login_prompt`, `login_tagline`, `login_background_color`, `favicon`. See [Branding](../admin/branding.md).
 `skin` | The admin skin by code: `standard` (default), `compact`, or one a module registered. See [Skins](../admin/skins.md).
 `storage` | The directory files the admin keeps go under, relative to the working directory unless absolute. Uploaded import files go to `private` beneath it.
 

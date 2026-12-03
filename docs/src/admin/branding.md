@@ -36,6 +36,7 @@ show_mode_switch = false
 login_prompt = "Sign in to Acme"
 login_tagline = "Orders, stock and customers."
 login_background_color = "#102030"
+favicon = "/img/icon.png"
 ```
 
 Value | Comes from
@@ -44,5 +45,6 @@ Set on the screen | The screen.
 Blank on the screen | `[backend.brand]`.
 In neither | The framework's default.
 
-The images and the custom stylesheet are set on the screen alone. **Reset to
+`favicon` is a path on the site or an `https` address; the screen's **Browser icon** replaces it.
+The logos, the sign-in picture and the custom stylesheet are set on the screen alone. **Reset to
 defaults** on the screen clears what it saved; the file's values show again.

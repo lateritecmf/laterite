@@ -97,6 +97,14 @@ impl SettingsModel for BrandSetting {
     const CODE: &'static str = "laterite.brand";
 }
 
+/// An image's address from the configuration: a path on this site or an
+/// `https` address. Anything else is dropped.
+fn address(raw: &str) -> Option<String> {
+    let raw = raw.trim();
+    let local = raw.starts_with('/') && !raw.starts_with("//");
+    (local || raw.starts_with("https://")).then(|| raw.to_string())
+}
+
 /// The settings item that surfaces [`BrandSetting`] in the admin, under a
 /// "System" category.
 pub(crate) fn settings_item() -> SettingsItem {
@@ -264,7 +272,10 @@ impl Brand {
         Self {
             name,
             logo_url: media_url(db, &setting.logo).await,
-            favicon_url: media_url(db, &setting.favicon).await,
+            favicon_url: match media_url(db, &setting.favicon).await {
+                Some(url) => Some(url),
+                None => address(&baseline.favicon),
+            },
             mode,
             login_prompt: some(&or_file(&setting.login_prompt, &baseline.login_prompt)),
             login_tagline: some(&or_file(&setting.login_tagline, &baseline.login_tagline)),
@@ -505,6 +516,7 @@ mod tests {
             "show_mode_switch": false,
             "login_tagline": "From the file",
             "login_background_color": "#102030",
+            "favicon": "/img/icon.png",
         }))
         .unwrap();
 
@@ -515,10 +527,16 @@ mod tests {
         assert!(!brand.mode_switch);
         assert_eq!(brand.login_tagline.as_deref(), Some("From the file"));
         assert_eq!(brand.login_background_color.as_deref(), Some("#102030"));
+        assert_eq!(brand.favicon_url.as_deref(), Some("/img/icon.png"));
+        assert_eq!(
+            address("https://cdn.acme.com/i.png").as_deref(),
+            Some("https://cdn.acme.com/i.png")
+        );
+        assert!(address("//acme.com/i.png").is_none() && address("javascript:1").is_none());
         // No file either: the defaults.
         let plain = Brand::resolve(&db, "Acme").await;
         assert!(plain.mode_switch && plain.css.is_empty() && plain.mode == "auto");
-        assert!(plain.login_background_color.is_none());
+        assert!(plain.login_background_color.is_none() && plain.favicon_url.is_none());
 
         // The screen's values win; its accent wins over its own palette.
         let saved = BrandSetting {
