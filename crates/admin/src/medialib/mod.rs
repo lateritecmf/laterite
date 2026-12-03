@@ -354,6 +354,9 @@ pub(crate) fn private_files(ctx: &RouteCtx) -> Router {
     Router::new()
         // The tiles of a `media` field, for anyone who can see the form.
         .route("/resolve", get(resolve))
+        // A file uploaded onto a record by a `media` field with
+        // `library: false`.
+        .route("/attach", post(attach))
         // An account's picture: its owner's, or an administrator's, to set.
         .route("/avatar", post(avatar::upload_own))
         .route("/avatar/remove", post(avatar::remove_own))
@@ -572,6 +575,10 @@ fn admin_url_for(app: &AppState, record: &MediaRecord, preset: Option<&str>) -> 
 /// for a superuser alone.
 async fn may_open(app: &AppState, user: &AuthenticatedUser, record: &MediaRecord) -> bool {
     if user.permissions.is_superuser() || (record.in_library && user.permissions.allows(BROWSE)) {
+        return true;
+    }
+    // A file just uploaded onto a record, before the record is saved.
+    if !record.in_library && record.created_by == Some(user.user.id) {
         return true;
     }
     match link::users_of(app.ctx.db(), record.id).await {
@@ -1432,6 +1439,164 @@ struct StoredFile {
 struct RefusedFile {
     name: String,
     reason: String,
+}
+
+/// Takes one file for a `media` field that uploads (`library: false`): the
+/// field's profile says what it may be, the file is stored outside the
+/// library, private unless the field is public, and the answer names it for
+/// the widget. A file no record comes to hold is collected as garbage.
+async fn attach(
+    State(app): App,
+    Extension(shell): Extension<Shell>,
+    Extension(user): Extension<AuthenticatedUser>,
+    mut upload: VerifiedUpload,
+) -> Response {
+    let ctx = &app.ctx;
+    let mut profile: Option<field::UploadProfile> = None;
+    let mut stored: Vec<StoredFile> = Vec::new();
+    let mut refused: Vec<RefusedFile> = Vec::new();
+    let refuse = |name: String, reason: Text| RefusedFile {
+        name,
+        reason: shell.tt(&reason),
+    };
+    while let Ok(Some(mut part)) = upload.next_field().await {
+        match part.name().unwrap_or_default() {
+            "profile" => {
+                profile = part
+                    .text()
+                    .await
+                    .ok()
+                    .and_then(|key| field::profile(key.trim()));
+            }
+            "file" => {
+                let name = part
+                    .file_name()
+                    .map(|n| n.to_string())
+                    .filter(|n| !n.is_empty())
+                    .unwrap_or_else(|| "upload".to_string());
+                // The profile is sent first: a file with none is not taken.
+                let Some(takes) = profile.clone() else {
+                    return forbidden();
+                };
+                let limit = match takes.max_size {
+                    0 => UPLOAD_LIMIT,
+                    megabytes => (u64::from(megabytes) * 1024 * 1024).min(UPLOAD_LIMIT),
+                };
+                let mut bytes: Vec<u8> = Vec::new();
+                let mut problem: Option<Text> = None;
+                loop {
+                    match part.chunk().await {
+                        Ok(Some(chunk)) => {
+                            if bytes.len() as u64 + chunk.len() as u64 > limit {
+                                problem = Some(match takes.max_size {
+                                    0 => t!("Larger than the upload limit."),
+                                    megabytes => {
+                                        t!("Larger than {n} MB.", n = i64::from(megabytes))
+                                    }
+                                });
+                                break;
+                            }
+                            bytes.extend_from_slice(&chunk);
+                        }
+                        Ok(None) => break,
+                        Err(e) => {
+                            tracing::warn!(error = %e, name = %name, "an upload was cut short");
+                            problem = Some(t!("The upload did not arrive in full."));
+                            break;
+                        }
+                    }
+                }
+                if let Some(problem) = problem {
+                    refused.push(refuse(name, problem));
+                    continue;
+                }
+                if bytes.is_empty() {
+                    continue;
+                }
+                if !sanitize::extension_allowed(&name, ctx.upload_extensions()) {
+                    refused.push(refuse(name, t!("This file type is not allowed.")));
+                    continue;
+                }
+                let Some(bytes) = admit(bytes) else {
+                    refused.push(refuse(name, t!("The image could not be read.")));
+                    continue;
+                };
+                let prepared = laterite_media::image::prepare(bytes::Bytes::from(bytes));
+                let (disk_name, driver) = match takes.public {
+                    true => (DISK, app.disks.library.as_ref()),
+                    false => (PRIVATE_DISK, app.disks.protected.as_ref()),
+                };
+                let ingested =
+                    match ingest(driver, stream_of(prepared.bytes.clone()), UPLOAD_LIMIT).await {
+                        Ok(i) => i,
+                        Err(e) => {
+                            tracing::error!(error = %e, "an attached upload could not be stored");
+                            refused.push(refuse(name, t!("Could not be stored.")));
+                            continue;
+                        }
+                    };
+                // Judged on the bytes' own type, after they are read. A blob
+                // that is refused is left for the collector, since another
+                // record may share it.
+                if !takes.takes(&name, &ingested.content_type) {
+                    refused.push(refuse(
+                        name,
+                        t!("This field does not take this kind of file."),
+                    ));
+                    continue;
+                }
+                let id = match record::create_with(
+                    ctx.db(),
+                    NewMedia {
+                        disk: disk_name.to_string(),
+                        hash: ingested.hash.clone(),
+                        size: ingested.size as i64,
+                        content_type: ingested.content_type,
+                        original_name: name.clone(),
+                        in_library: false,
+                        created_by: Some(user.user.id),
+                    },
+                    NewMediaExtra {
+                        folder_id: None,
+                        width: prepared.width.map(i64::from),
+                        height: prepared.height.map(i64::from),
+                        meta: (prepared.orientation != 1)
+                            .then(|| serde_json::json!({ "orientation": prepared.orientation })),
+                    },
+                )
+                .await
+                {
+                    Ok(id) => id,
+                    Err(e) => {
+                        tracing::error!(error = %e, "an attached upload could not be recorded");
+                        refused.push(refuse(name, t!("Could not be recorded.")));
+                        continue;
+                    }
+                };
+                ctx.audit(
+                    &user,
+                    "media.attach",
+                    Some("media"),
+                    Some(&id.to_string()),
+                    Some(&name),
+                    None,
+                )
+                .await;
+                let url = match record::find(ctx.db(), id).await {
+                    Ok(Some(r)) => admin_url(&app, &r),
+                    _ => String::new(),
+                };
+                stored.push(StoredFile {
+                    id,
+                    name,
+                    href: String::new(),
+                    url,
+                });
+            }
+            _ => {}
+        }
+    }
+    axum::Json(serde_json::json!({ "stored": stored, "refused": refused })).into_response()
 }
 
 async fn upload(

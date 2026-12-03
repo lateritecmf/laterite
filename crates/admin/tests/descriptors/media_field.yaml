@@ -11,3 +11,4 @@ form:
     code: { rules: [required] }
     cover_id: { type: media, label: Cover, mode: image }
     gallery: { type: media, label: Gallery, max: 4 }
+    papers: { type: media, label: Papers, library: false, max: 3, accept: [pdf, 'image/*'], max_size: 1 }

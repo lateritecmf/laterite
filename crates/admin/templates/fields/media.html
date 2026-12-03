@@ -1,4 +1,4 @@
-<div class="lat-mediafield{% if multiple %} lat-mediafield--multi{% endif %}" data-lat-widget="media-field" data-pick="{{ pick_url }}" data-resolve="{{ resolve_url }}" data-mode="{{ mode }}" data-max="{{ max }}"{% if public %} data-public="1"{% endif %} data-lat-select="{{ words.select }}" data-lat-replace="{{ words.replace }}" data-lat-use="{{ words.use_selected }}" data-lat-title="{{ words.title }}">
+{% if upload_url.is_empty() %}<div class="lat-mediafield{% if multiple %} lat-mediafield--multi{% endif %}" data-lat-widget="media-field" data-pick="{{ pick_url }}" data-resolve="{{ resolve_url }}" data-mode="{{ mode }}" data-max="{{ max }}"{% if public %} data-public="1"{% endif %} data-lat-select="{{ words.select }}" data-lat-replace="{{ words.replace }}" data-lat-use="{{ words.use_selected }}" data-lat-title="{{ words.title }}">
   <input type="hidden" name="{{ name }}" id="{{ id }}" value="{{ value }}" data-mediafield-value>
   <div class="lat-mediafield__tiles" data-mediafield-tiles></div>
   <div class="lat-mediafield__actions">
@@ -6,3 +6,15 @@
     <button type="button" class="lat-btn lat-btn--ghost lat-btn--sm" data-mediafield-clear{% if value.is_empty() %} hidden{% endif %}>{{ words.clear }}</button>
   </div>
 </div>
+{% else %}<div class="lat-mediafield lat-mediafield--upload{% if multiple %} lat-mediafield--multi{% endif %}" data-lat-widget="media-field" data-resolve="{{ resolve_url }}" data-mode="{{ mode }}" data-max="{{ max }}" data-upload="{{ upload_url }}" data-profile="{{ profile }}" data-max-size="{{ max_size }}" data-lat-select="{{ words.upload }}" data-lat-replace="{{ words.replace }}" data-lat-too-large="{{ words.too_large }}" data-lat-failed="{{ words.failed }}" data-lat-remove="{{ words.remove }}">
+  <input type="hidden" name="{{ name }}" value="{{ value }}" data-mediafield-value>
+  <div class="lat-mediafield__tiles" data-mediafield-tiles></div>
+  <div class="lat-mediafield__drop" data-mediafield-drop tabindex="0">
+    <input type="file" hidden id="{{ id }}" data-mediafield-file{% if multiple %} multiple{% endif %}{% if !accept.is_empty() %} accept="{{ accept }}"{% endif %}>
+    <span class="lat-mediafield__prompt">{{ words.drop }}</span>
+    <button type="button" class="lat-btn lat-btn--secondary lat-btn--sm" data-mediafield-pick>{% if value.is_empty() || multiple %}{{ words.upload }}{% else %}{{ words.replace }}{% endif %}</button>
+    <button type="button" class="lat-btn lat-btn--ghost lat-btn--sm" data-mediafield-clear{% if value.is_empty() %} hidden{% endif %}>{{ words.clear }}</button>
+    {% if !hint.is_empty() %}<span class="lat-mediafield__hint">{{ hint }}</span>{% endif %}
+  </div>
+</div>
+{% endif %}

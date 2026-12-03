@@ -1005,6 +1005,32 @@ tr.is-drop-after td{box-shadow:inset 0 -2px 0 var(--accent)}
 .lat-mediafield__remove{align-self:flex-end;border:0;background:transparent;color:var(--text-muted);cursor:pointer;font-size:var(--fs-12);padding:0}
 .lat-mediafield__remove:hover{color:var(--danger)}
 .lat-mediafield__actions{display:flex;gap:8px}
+.lat-mediafield--multi .lat-mediafield__tile[draggable]{cursor:grab}
+.lat-mediafield__drop{display:flex;flex-wrap:wrap;align-items:center;gap:8px 10px;padding:14px 16px;border:1px dashed var(--border-strong,var(--border-subtle));border-radius:var(--radius-md);background:var(--surface-sunken,transparent);color:var(--text-muted);font-size:var(--fs-13,13px)}
+.lat-mediafield__drop:focus-visible{outline:none;box-shadow:var(--ring-focus)}
+.lat-mediafield__tiles+.lat-mediafield__drop{margin-top:8px}
+.lat-mediafield__tiles:empty+.lat-mediafield__drop{margin-top:0}
+.lat-mediafield--over .lat-mediafield__drop{border-color:var(--accent);border-style:solid;background:var(--accent-subtle);color:var(--text-body,inherit)}
+.lat-mediafield__hint{flex-basis:100%;font-size:var(--fs-12);color:var(--text-muted)}
+.lat-mediafield__size{color:var(--text-muted);font-size:var(--fs-12)}
+.lat-mediafield--upload .lat-mediafield__remove{font-size:var(--fs-16);line-height:1;padding:2px 6px;border-radius:var(--radius-sm)}
+.lat-mediafield--upload .lat-mediafield__remove:focus-visible{outline:none;box-shadow:var(--ring-focus)}
+.lat-mediafield--upload:not([data-mode="image"]) .lat-mediafield__tiles{flex-direction:column;gap:6px}
+.lat-mediafield--upload:not([data-mode="image"]) .lat-mediafield__tile{flex-direction:row;align-items:center;gap:10px;width:auto;max-width:560px;padding:6px 8px;min-height:0}
+.lat-mediafield--upload:not([data-mode="image"]) .lat-mediafield__open{flex-direction:row;align-items:center;gap:10px;flex:1}
+.lat-mediafield--upload:not([data-mode="image"]) .lat-media-card__thumb{flex:0 0 40px;width:40px;border-radius:var(--radius-sm)}
+.lat-mediafield--upload:not([data-mode="image"]) .lat-media-card__kind{font-size:var(--fs-10);letter-spacing:0}
+.lat-mediafield--upload:not([data-mode="image"]) .lat-media-card__name{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-size:var(--fs-13)}
+.lat-mediafield--upload:not([data-mode="image"]) .lat-mediafield__size{flex:none}
+.lat-mediafield--upload:not([data-mode="image"]) .lat-mediafield__remove{align-self:center}
+.lat-mediafield--upload:not([data-mode="image"]) .lat-mediafield__bar{flex:0 0 120px}
+.lat-mediafield--upload:not([data-mode="image"]) .lat-mediafield__why{flex:2}
+.lat-mediafield__tile--busy,.lat-mediafield__tile--failed{justify-content:center;min-height:64px}
+.lat-mediafield__bar{display:block;height:4px;border-radius:2px;background:var(--border-subtle);overflow:hidden}
+.lat-mediafield__bar span{display:block;height:100%;width:0;background:var(--accent);transition:width .15s linear}
+.lat-mediafield__tile--failed{border-color:var(--danger)}
+.lat-mediafield__why{color:var(--danger);font-size:var(--fs-12);overflow-wrap:anywhere}
+@media (max-width:640px){.lat-mediafield__drop{padding:12px}.lat-mediafield__prompt{flex-basis:100%}}
 .lat-pick{min-height:320px}
 .lat-pick .lat-media-grid{max-height:56vh;overflow:auto}
 .lat-pick__file{appearance:none;font:inherit;text-align:left;cursor:pointer}

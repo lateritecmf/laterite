@@ -2469,6 +2469,17 @@ async fn prepare(
         {
             bag.add(&field.name, crate::medialib::field::private_refusal(&name));
         }
+        // A field that uploads holds only what was uploaded to it.
+        let owner = laterite_media::Owner {
+            owner_type: &form.config.entity,
+            owner_id: id.unwrap_or_default(),
+            field: &field.name,
+        };
+        if let Some(name) =
+            crate::medialib::field::foreign_pick(db, &prepared.opts, owner, submitted).await
+        {
+            bag.add(&field.name, crate::medialib::field::foreign_refusal(&name));
+        }
     }
     if !bag.is_empty() {
         return Err(SaveError::Invalid(bag));

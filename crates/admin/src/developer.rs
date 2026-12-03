@@ -142,7 +142,31 @@ pub(crate) async fn routes(
     render(RoutesTemplate { shell, rows })
 }
 
-/// Every registered field type, rendered once with its defaults.
+/// More samples of a type than its defaults show: a label and the options.
+fn variants(name: &str) -> Vec<(&'static str, serde_json::Value)> {
+    use serde_json::json;
+    match name {
+        "media" => vec![
+            ("media, library: false", json!({ "library": false })),
+            (
+                "media, library: false, mode: image",
+                json!({ "library": false, "mode": "image", "max_size": 5 }),
+            ),
+            (
+                "media, library: false, max: 6, accept: [pdf, image/*], max_size: 5",
+                json!({ "library": false, "max": 6, "accept": ["pdf", "image/*"], "max_size": 5 }),
+            ),
+            (
+                "media, library: false, mode: image, max: 0, public: true",
+                json!({ "library": false, "mode": "image", "max": 0, "public": true }),
+            ),
+        ],
+        _ => Vec::new(),
+    }
+}
+
+/// Every registered field type, rendered once with its defaults, and again
+/// for each of its [`variants`].
 pub(crate) async fn field_types(
     State(state): State<AdminState>,
     Extension(shell): Extension<Shell>,
@@ -151,25 +175,33 @@ pub(crate) async fn field_types(
     names.sort();
     let value = FieldValue::Null;
     let mut fields = Vec::with_capacity(names.len());
+    let mut samples: Vec<(String, &String, serde_json::Value)> = Vec::new();
     for name in names {
-        let Some(ft) = state.field_types.get(name) else {
+        samples.push((name.clone(), name, serde_json::json!({})));
+        for (label, options) in variants(name) {
+            samples.push((label.to_string(), name, options));
+        }
+    }
+    for (at, (label, name, options)) in samples.iter().enumerate() {
+        let Some(ft) = state.field_types.get(*name) else {
             continue;
         };
-        let opts = match ft.resolve_options(&serde_json::json!({}), &state.field_types) {
+        let opts = match ft.resolve_options(options, &state.field_types) {
             Ok(opts) => opts,
             Err(e) => {
                 fields.push(FieldSample {
-                    name: name.clone(),
+                    name: label.clone(),
                     markup: format!("<p class=\"lat-help\">{}</p>", escape(&e.to_string())),
                 });
                 continue;
             }
         };
-        let id = format!("developer-{}", name.replace('.', "-"));
+        let id = format!("developer-{}-{at}", name.replace('.', "-"));
+        let field_name = format!("{name}-{at}");
         let cx = FieldCx {
-            name,
+            name: &field_name,
             id: &id,
-            label: name,
+            label,
             value: &value,
             required: false,
             max_length: None,
@@ -186,7 +218,7 @@ pub(crate) async fn field_types(
         };
         let markup = crate::field::render_field(ft.as_ref(), &NoOverrides, &scope, &cx);
         fields.push(FieldSample {
-            name: name.clone(),
+            name: label.clone(),
             markup: markup.into_string(),
         });
     }

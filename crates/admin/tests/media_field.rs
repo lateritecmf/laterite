@@ -40,6 +40,7 @@ impl Migration for CreatePosts {
                 .col(ColumnDef::new(Alias::new("code")).text().not_null())
                 .col(ColumnDef::new(Alias::new("cover_id")).big_integer().null())
                 .col(ColumnDef::new(Alias::new("gallery")).text().null())
+                .col(ColumnDef::new(Alias::new("papers")).text().null())
                 .to_owned(),
         )
         .await
@@ -65,6 +66,10 @@ fn boot(db: &Db) -> (Router, FormHandle) {
     let kept = Arc::new(OnceLock::new());
     let mut config = AdminConfig::default();
     config.origin = "https://acme.test".to_string();
+    config.storage_dir = std::env::temp_dir()
+        .join(format!("lat-media-field-{}", std::process::id()))
+        .display()
+        .to_string();
     let app = router(
         AuthService::new(db.clone(), AuthConfig::default()),
         db.clone(),
@@ -282,4 +287,143 @@ async fn the_font_picker_offers_fonts_alone() {
         fragment.contains("Acme-Regular.ttf") && !fragment.contains("a.png"),
         "{fragment}"
     );
+}
+
+/// Posts one file to the upload field's endpoint, naming `profile`.
+async fn attach(
+    app: &Router,
+    token: &str,
+    profile: Option<&str>,
+    name: &str,
+    bytes: &[u8],
+) -> (StatusCode, serde_json::Value) {
+    let mut body = Vec::new();
+    if let Some(profile) = profile {
+        body.extend_from_slice(
+            format!(
+                "--lat\r\nContent-Disposition: form-data; name=\"profile\"\r\n\r\n{profile}\r\n"
+            )
+            .as_bytes(),
+        );
+    }
+    body.extend_from_slice(
+        format!("--lat\r\nContent-Disposition: form-data; name=\"file\"; filename=\"{name}\"\r\nContent-Type: application/octet-stream\r\n\r\n")
+            .as_bytes(),
+    );
+    body.extend_from_slice(bytes);
+    body.extend_from_slice(b"\r\n--lat--\r\n");
+    let response = app
+        .clone()
+        .oneshot(
+            Request::builder()
+                .method("POST")
+                .uri("/admin/media-files/attach")
+                .header("cookie", format!("laterite_session={token}"))
+                .header("sec-fetch-site", "same-origin")
+                .header("x-csrf-token", "tok-123")
+                .header("content-type", "multipart/form-data; boundary=lat")
+                .body(Body::from(body))
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    let status = response.status();
+    let bytes = axum::body::to_bytes(response.into_body(), usize::MAX)
+        .await
+        .unwrap();
+    (status, serde_json::from_slice(&bytes).unwrap_or_default())
+}
+
+/// A field with `library: false` takes files from the device: stored
+/// outside the library on the private disk, checked against what the field
+/// lists, shown to whoever uploaded them, and held by the one record.
+#[tokio::test]
+async fn an_upload_field_keeps_its_files_outside_the_library() {
+    let (db, _guard) = test_db().await;
+    let (app, posts) = boot(&db);
+    let token = session(&db).await;
+    AuthService::new(db.clone(), AuthConfig::default())
+        .set_session_data(&token, r#"{"v":1,"csrf":"tok-123"}"#)
+        .await
+        .unwrap();
+
+    let (status, html) = get(&app, "/admin/posts/new", &token).await;
+    assert_eq!(status, StatusCode::OK);
+    assert!(
+        html.contains(r#"data-upload="/admin/media-files/attach""#),
+        "{html}"
+    );
+    assert!(html.contains(r#"accept=".pdf,image/*""#));
+    assert!(html.contains("PDF, images \u{b7} up to 1 MB \u{b7} 3 files at most"));
+    let profile = html
+        .split("data-profile=\"")
+        .nth(1)
+        .and_then(|rest| rest.split('"').next())
+        .expect("the field names its profile")
+        .to_string();
+
+    let mut png = vec![0x89, b'P', b'N', b'G', 0x0D, 0x0A, 0x1A, 0x0A];
+    png.extend(std::iter::repeat_n(7, 64));
+    let (status, out) = attach(&app, &token, Some(&profile), "scan.png", &png).await;
+    assert_eq!(status, StatusCode::OK, "{out}");
+    let id = out["stored"][0]["id"].as_i64().expect("stored");
+    let kept = record::find(&db, id).await.unwrap().unwrap();
+    assert!(!kept.in_library);
+    assert_eq!(kept.disk, "private");
+
+    // What the field does not list is refused, as is a file past its size,
+    // and an upload naming no declared field.
+    let (_, out) = attach(&app, &token, Some(&profile), "notes.txt", b"plain words").await;
+    assert_eq!(out["refused"][0]["name"], "notes.txt");
+    let big = [png.clone(), vec![0; 1024 * 1024]].concat();
+    let (_, out) = attach(&app, &token, Some(&profile), "big.png", &big).await;
+    assert_eq!(out["refused"][0]["reason"], "Larger than 1 MB.");
+    let (status, _) = attach(&app, &token, None, "scan.png", &png).await;
+    assert_eq!(status, StatusCode::FORBIDDEN);
+    let (status, _) = attach(&app, &token, Some("nope"), "scan.png", &png).await;
+    assert_eq!(status, StatusCode::FORBIDDEN);
+
+    // Whoever uploaded it sees its tile before the record is saved.
+    let (_, tiles) = get(
+        &app,
+        &format!("/admin/media-files/resolve?ids={id}"),
+        &token,
+    )
+    .await;
+    assert!(tiles.contains("scan.png"), "{tiles}");
+
+    let actor = Actor::system("acme.test");
+    let first = posts
+        .create(
+            data(&[("code", "deed"), ("papers", &id.to_string())]),
+            &actor,
+        )
+        .await
+        .expect("saved");
+    assert_eq!(linked(&db, first, "papers").await, [id]);
+    posts
+        .update(
+            first,
+            data(&[("code", "deed"), ("papers", &id.to_string())]),
+            &actor,
+        )
+        .await
+        .expect("saved again with its own file");
+
+    // Another record cannot take the file, and the field takes no library file.
+    let other = posts
+        .create(
+            data(&[("code", "copy"), ("papers", &id.to_string())]),
+            &actor,
+        )
+        .await;
+    assert!(other.is_err(), "a file another record holds");
+    let shelf = file(&db, "shelf.png").await;
+    let library = posts
+        .create(
+            data(&[("code", "shelf"), ("papers", &shelf.to_string())]),
+            &actor,
+        )
+        .await;
+    assert!(library.is_err(), "a library file");
 }

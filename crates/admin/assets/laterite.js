@@ -1073,6 +1073,7 @@ window.lat.widget('media-field', function (root) {
     var el = document.createElement('div');
     el.className = 'lat-mediafield__tile';
     el.setAttribute('data-id', item.id);
+    if (multiple) el.draggable = true;
     el.innerHTML =
       '<a class="lat-mediafield__open" target="_blank" rel="noopener">' +
       '<span class="lat-media-card__thumb"></span>' +
@@ -1088,11 +1089,19 @@ window.lat.widget('media-field', function (root) {
     } else {
       var kind = document.createElement('span');
       kind.className = 'lat-media-card__kind';
-      kind.textContent = item.kind;
+      // A field that uploads lists files in rows: the extension fits there.
+      var ext = /\.([A-Za-z0-9]{1,4})$/.exec(item.name || '');
+      kind.textContent = root.getAttribute('data-upload') && ext ? ext[1].toUpperCase() : item.kind;
       thumb.appendChild(kind);
     }
     el.querySelector('.lat-media-card__name').textContent = item.name;
     el.querySelector('.lat-media-card__name').title = item.name;
+    if (item.size && root.getAttribute('data-upload')) {
+      var size = document.createElement('span');
+      size.className = 'lat-mediafield__size';
+      size.textContent = item.size;
+      el.querySelector('.lat-mediafield__open').appendChild(size);
+    }
     el.querySelector('.lat-mediafield__remove').addEventListener('click', function () {
       el.remove();
       write(ids().filter(function (id) { return id !== String(item.id); }));
@@ -1102,6 +1111,30 @@ window.lat.widget('media-field', function (root) {
   function draw(items) {
     tiles.innerHTML = '';
     items.forEach(function (item) { tiles.appendChild(tile(item)); });
+  }
+  function order() {
+    return Array.prototype.map.call(tiles.querySelectorAll('[data-id]'), function (t) { return t.getAttribute('data-id'); });
+  }
+  // Several files are put in order by dragging a tile onto another.
+  var dragged = null;
+  if (multiple) {
+    tiles.addEventListener('dragstart', function (e) {
+      dragged = e.target.closest && e.target.closest('.lat-mediafield__tile[data-id]');
+      if (dragged && e.dataTransfer) { e.dataTransfer.effectAllowed = 'move'; e.dataTransfer.setData('text/plain', dragged.getAttribute('data-id')); }
+    });
+    tiles.addEventListener('dragover', function (e) {
+      if (!dragged) return;
+      e.preventDefault();
+      var over = e.target.closest && e.target.closest('.lat-mediafield__tile[data-id]');
+      if (!over || over === dragged) return;
+      var box = over.getBoundingClientRect();
+      var listed = getComputedStyle(tiles).flexDirection === 'column';
+      var after = listed ? (e.clientY - box.top) > box.height / 2 : (e.clientX - box.left) > box.width / 2;
+      tiles.insertBefore(dragged, after ? over.nextSibling : over);
+    });
+    tiles.addEventListener('dragend', function () {
+      if (dragged) { dragged = null; write(order()); }
+    });
   }
   function load() {
     var list = ids();
@@ -1136,7 +1169,139 @@ window.lat.widget('media-field', function (root) {
     onDone: finish
   });
 
+  // A field that uploads: files go from the device onto the record, one
+  // request each, and never through the library.
+  var uploadUrl = root.getAttribute('data-upload');
+  var fileInput = root.querySelector('[data-mediafield-file]');
+  var drop = root.querySelector('[data-mediafield-drop]');
+  var limit = parseInt(root.getAttribute('data-max-size') || '0', 10) * 1024 * 1024;
+  function room() {
+    if (!multiple) return 1;
+    var waiting = tiles.querySelectorAll('.lat-mediafield__tile--busy').length;
+    return max > 1 ? max - ids().length - waiting : Infinity;
+  }
+  // A tile for a file on its way: its name, then a bar, then the tile of
+  // the stored file or the reason it was refused.
+  function pending(file) {
+    var el = document.createElement('div');
+    el.className = 'lat-mediafield__tile lat-mediafield__tile--busy';
+    el.innerHTML =
+      '<span class="lat-media-card__name"></span>' +
+      '<span class="lat-mediafield__bar"><span></span></span>' +
+      '<span class="lat-mediafield__why" role="alert" hidden></span>' +
+      '<button type="button" class="lat-mediafield__remove" hidden>&times;</button>';
+    el.querySelector('.lat-media-card__name').textContent = file.name;
+    var remove = el.querySelector('.lat-mediafield__remove');
+    remove.setAttribute('aria-label', root.getAttribute('data-lat-remove') || 'Remove');
+    remove.addEventListener('click', function () { el.remove(); });
+    if (!multiple) tiles.querySelectorAll('.lat-mediafield__tile--failed').forEach(function (t) { t.remove(); });
+    tiles.appendChild(el);
+    return el;
+  }
+  function fail(el, why) {
+    el.className = 'lat-mediafield__tile lat-mediafield__tile--failed';
+    el.querySelector('.lat-mediafield__bar').hidden = true;
+    var say = el.querySelector('.lat-mediafield__why');
+    say.textContent = why;
+    say.hidden = false;
+    el.querySelector('.lat-mediafield__remove').hidden = false;
+  }
+  function stored(el, id) {
+    return fetch(root.getAttribute('data-resolve') + '?ids=' + id, { credentials: 'same-origin', headers: { 'X-Requested-With': 'fetch' } })
+      .then(function (r) { return r.ok ? r.json() : []; })
+      .then(function (items) {
+        if (!items.length) { fail(el, root.getAttribute('data-lat-failed') || ''); return; }
+        var made = tile(items[0]);
+        if (multiple) {
+          tiles.replaceChild(made, el);
+          write(order());
+        } else {
+          tiles.innerHTML = '';
+          tiles.appendChild(made);
+          write([String(items[0].id)]);
+        }
+      });
+  }
+  function send(file) {
+    var el = pending(file);
+    var failed = root.getAttribute('data-lat-failed') || 'Could not be uploaded.';
+    if (limit && file.size > limit) {
+      fail(el, root.getAttribute('data-lat-too-large') || failed);
+      return Promise.resolve();
+    }
+    var body = new FormData();
+    var form = root.closest('form');
+    var token = form && form.querySelector('input[name="_csrf"]');
+    if (token) body.append('_csrf', token.value);
+    body.append('profile', root.getAttribute('data-profile') || '');
+    body.append('file', file, file.name);
+    return new Promise(function (done) {
+      var xhr = new XMLHttpRequest();
+      var bar = el.querySelector('.lat-mediafield__bar span');
+      xhr.upload.addEventListener('progress', function (e) {
+        if (e.lengthComputable) bar.style.width = Math.round((e.loaded / e.total) * 100) + '%';
+      });
+      xhr.addEventListener('load', function () {
+        var out = null;
+        try { out = JSON.parse(xhr.responseText); } catch (e) { out = null; }
+        var kept = out && out.stored && out.stored[0];
+        var refused = out && out.refused && out.refused[0];
+        if (xhr.status === 200 && kept) stored(el, kept.id).then(done);
+        else { fail(el, (refused && refused.reason) || failed); done(); }
+      });
+      xhr.addEventListener('error', function () { fail(el, failed); done(); });
+      xhr.open('POST', uploadUrl);
+      xhr.setRequestHeader('X-Requested-With', 'fetch');
+      // A field outside a form's own token still sends the page's.
+      try {
+        var page = JSON.parse(document.body.getAttribute('hx-headers') || '{}')['X-CSRF-Token'];
+        if (page) xhr.setRequestHeader('X-CSRF-Token', page);
+      } catch (e) { /* no page token */ }
+      xhr.send(body);
+    });
+  }
+  function uploadAll(files) {
+    var list = Array.prototype.slice.call(files || []);
+    list = list.slice(0, Math.max(Math.min(room(), list.length), 0));
+    list.reduce(function (chain, file) {
+      return chain.then(function () { return send(file); });
+    }, Promise.resolve());
+  }
+  function hasFiles(e) {
+    return e.dataTransfer && Array.prototype.indexOf.call(e.dataTransfer.types || [], 'Files') !== -1;
+  }
+  if (uploadUrl && fileInput) {
+    fileInput.addEventListener('change', function () {
+      uploadAll(fileInput.files);
+      fileInput.value = '';
+    });
+    root.addEventListener('dragover', function (e) {
+      if (!hasFiles(e)) return;
+      e.preventDefault();
+      root.classList.add('lat-mediafield--over');
+    });
+    root.addEventListener('dragleave', function (e) {
+      if (!root.contains(e.relatedTarget)) root.classList.remove('lat-mediafield--over');
+    });
+    root.addEventListener('drop', function (e) {
+      if (!hasFiles(e)) return;
+      e.preventDefault();
+      root.classList.remove('lat-mediafield--over');
+      uploadAll(e.dataTransfer.files);
+    });
+    root.addEventListener('paste', function (e) {
+      var files = e.clipboardData && e.clipboardData.files;
+      if (files && files.length) { e.preventDefault(); uploadAll(files); }
+    });
+    if (drop) {
+      drop.addEventListener('keydown', function (e) {
+        if (e.target === drop && (e.key === 'Enter' || e.key === ' ')) { e.preventDefault(); fileInput.click(); }
+      });
+    }
+  }
+
   pickBtn.addEventListener('click', function () {
+    if (uploadUrl && fileInput) { fileInput.click(); return; }
     var mode = root.getAttribute('data-mode');
     var ask = [];
     if (mode && mode !== 'file') ask.push('mode=' + mode);
