@@ -1543,6 +1543,11 @@ pub struct RelatedRecord {
     /// Stamps the related row's `created_at` and `updated_at` as it is
     /// written.
     pub timestamps: bool,
+    /// Whether a record already there shows its fields locked on the edit
+    /// form, with a button to unlock them and one to open the record. Unset,
+    /// a belongs-to record is locked (other records may share it) and a
+    /// has-one record is not.
+    pub lock: Option<bool>,
 }
 
 impl RelatedRecord {
@@ -1562,6 +1567,11 @@ impl RelatedRecord {
             belongs_to: Some(column.into()),
             ..Self::default()
         }
+    }
+
+    /// Whether the record's fields start locked on the edit form.
+    pub fn locks(&self) -> bool {
+        self.lock.unwrap_or(self.belongs_to.is_some())
     }
 
     /// Stamps the related row's `created_at` and `updated_at`.
@@ -3301,8 +3311,10 @@ pub(crate) async fn load_values(
     else {
         return Ok(None);
     };
-    // Each related record's stored values, by field name.
+    // Each related record's stored values, by field name, and the id of each
+    // belongs-to record that is there.
     let mut related_values: HashMap<String, Option<String>> = HashMap::new();
+    let mut related_ids: Vec<(String, String)> = Vec::new();
     for (name, related) in &form.config.related {
         let (key, value) = match (&related.foreign_key, &related.belongs_to) {
             (Some(fk), _) => (fk.clone(), Some(id.to_string())),
@@ -3321,6 +3333,9 @@ pub(crate) async fn load_values(
         let Some(value) = value.filter(|v| !v.is_empty()) else {
             continue;
         };
+        if related.belongs_to.is_some() {
+            related_ids.push((related_marker(name), value.clone()));
+        }
         let (sql, values) = {
             let cast = text_cast(db.backend);
             let mut select = Query::select();
@@ -3368,8 +3383,60 @@ pub(crate) async fn load_values(
                         .to_control_for(&f.name, stored.as_deref(), &prepared.opts);
                 (f.name.clone(), value)
             })
+            .chain(related_ids)
             .collect(),
     ))
+}
+
+/// The key a loaded record carries a belongs-to record's id under, beside
+/// its fields: what tells the edit form the record is there. No field can
+/// take the name, and a submitted form does not send it.
+fn related_marker(name: &str) -> String {
+    format!("__related.{name}")
+}
+
+/// A related record's field as the edit form first shows it: locked, with a
+/// button that unlocks every field of that record and, when the record has a
+/// screen the person may open, a link to it in a new tab.
+fn related_lock(
+    state: &AdminState,
+    shell: &crate::Shell,
+    name: &str,
+    related: &RelatedRecord,
+    id: &str,
+    control: String,
+) -> String {
+    let link = state.entity_links.get(&related.entity).filter(|link| {
+        link.permission
+            .as_deref()
+            .is_none_or(|permission| shell.allows(permission))
+    });
+    let what = match link {
+        Some(link) => shell.tt(&link.title),
+        None => related.entity.replace('_', " "),
+    };
+    let edit = shell.tt(&t!(
+        "Edit. This changes the {what} itself, wherever it is used.",
+        what = what.clone()
+    ));
+    let open = link
+        .map(|link| {
+            let label = shell.tt(&t!("Open the {what} in a new tab", what = what.clone()));
+            format!(
+                r#"<a class="lat-related__tool" href="{path}/{id}/edit" target="_blank" rel="noopener" aria-label="{label}" data-lat-tooltip="{label}">{icon}</a>"#,
+                path = escape_attr(&link.base_path),
+                id = escape_attr(id),
+                label = escape_attr(&label),
+                icon = shell.icon("external-link"),
+            )
+        })
+        .unwrap_or_default();
+    format!(
+        r#"<div class="lat-related" data-lat-widget="related-lock" data-related="{name}"><span class="lat-related__tools"><button type="button" class="lat-related__tool" data-related-edit aria-label="{edit}" data-lat-tooltip="{edit}">{pencil}</button>{open}</span><div class="lat-field__locked" inert aria-disabled="true" data-related-body>{control}</div></div>"#,
+        name = escape_attr(name),
+        edit = escape_attr(&edit),
+        pencil = shell.icon("pencil"),
+    )
 }
 
 /// Persists an edited record, then redirects to the list. Re-renders with
@@ -3669,6 +3736,21 @@ fn build(
                 format!(r#"<fieldset class="lat-fieldset lat-field__locked" disabled>{control}</fieldset>"#)
             } else {
                 format!(r#"<div class="lat-field__locked" inert aria-disabled="true">{control}</div>"#)
+            };
+            // A field of a related record that is already there starts
+            // locked: editing it changes that record. A field a save just
+            // refused stays open.
+            let control = match f.related.as_deref().and_then(|name| {
+                let related = form.config.related.get(name).filter(|r| r.locks())?;
+                let id = values.get(&related_marker(name)).filter(|id| !id.is_empty())?;
+                Some((name, related, id))
+            }) {
+                Some((name, related, id))
+                    if !f.hidden && !f.locked() && bag.messages(&f.name).is_empty() =>
+                {
+                    related_lock(state, shell, name, related, id, control)
+                }
+                _ => control,
             };
             FieldView {
                 id: f.name.clone(),

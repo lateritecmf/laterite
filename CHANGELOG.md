@@ -24,6 +24,7 @@ versions follow [Semantic Versioning](https://semver.org/) as Cargo reads it: be
 
 - A `media` field with `library: false` uploads files onto the record, outside the library, with `accept`, `max_size` and `disk`; `/admin/developer/field-types` shows it.
 - `backend.max_upload_mb` (default `256`) sets the largest upload the admin takes.
+- A belongs-to `related` record's fields start locked on the edit form, with an Edit button and a link to the record; `lock: false` on the related record keeps them open.
 - A file uploaded onto a record is removed when it is taken off the field, its record is deleted, the upload is taken back or its uploader signs out; no sweep is needed for them.
 - Job chains (`Queue::chain`) and batches (`Queue::batch`, `find_batch`, `cancel_batch`) with `then`, `catch` and `finally` jobs. Run migrations.
 - `Job::middleware` takes `Middleware::without_overlapping`, `rate_limited` and `throttles_exceptions`; `Job::encrypted` stores a payload encrypted.

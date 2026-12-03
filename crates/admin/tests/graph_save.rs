@@ -223,6 +223,16 @@ async fn a_save_writes_the_record_and_its_one_to_one_records_together() {
         edit.contains("Mathematician") && edit.contains("London"),
         "{edit}"
     );
+    // A belongs-to record that is there starts locked, with a button to
+    // open it for editing; a has-one record, which is this record's own,
+    // does not; and a new form has nothing to lock.
+    assert!(edit.contains(r#"data-related="address""#), "{edit}");
+    assert!(edit.contains("data-related-edit") && edit.contains("data-related-body"));
+    // The record's own screen opens in a new tab, when it has one.
+    assert!(!edit.contains("/admin/admin/"), "{edit}");
+    assert!(!edit.contains(r#"data-related="profile""#));
+    let (_, blank) = send(&app, "GET", "/admin/authors/new", &session, "").await;
+    assert!(!blank.contains("data-related-edit"), "{blank}");
 
     let (status, body) = send(
         &app,

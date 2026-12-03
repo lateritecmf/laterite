@@ -1043,6 +1043,25 @@ window.lat.mediaPicker = function (opts) {
   };
 };
 
+// A related record's field, locked until asked for: Edit opens every field
+// of that record on the form.
+window.lat.widget('related-lock', function (root) {
+  var edit = root.querySelector('[data-related-edit]');
+  if (!edit) return;
+  edit.addEventListener('click', function () {
+    var scope = root.closest('form') || document;
+    var first = null;
+    scope.querySelectorAll('[data-lat-widget="related-lock"][data-related="' + root.getAttribute('data-related') + '"]').forEach(function (one) {
+      var body = one.querySelector('[data-related-body]');
+      if (body) { body.removeAttribute('inert'); body.removeAttribute('aria-disabled'); body.classList.remove('lat-field__locked'); }
+      var button = one.querySelector('[data-related-edit]');
+      if (button) button.hidden = true;
+      if (one === root && body) first = body.querySelector('input:not([type=hidden]),select,textarea');
+    });
+    if (first) first.focus();
+  });
+});
+
 window.lat.widget('media-field', function (root) {
   var input = root.querySelector('[data-mediafield-value]');
   var tiles = root.querySelector('[data-mediafield-tiles]');
