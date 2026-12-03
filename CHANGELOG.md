@@ -22,7 +22,8 @@ versions follow [Semantic Versioning](https://semver.org/) as Cargo reads it: be
 
 ### Added
 
-- A `media` field with `library: false` uploads files onto the record, outside the library, with `accept` and `max_size`; `/admin/developer/field-types` shows it.
+- A `media` field with `library: false` uploads files onto the record, outside the library, with `accept`, `max_size` and `disk`; `/admin/developer/field-types` shows it.
+- `backend.max_upload_mb` (default `256`) sets the largest upload the admin takes.
 - Job chains (`Queue::chain`) and batches (`Queue::batch`, `find_batch`, `cancel_batch`) with `then`, `catch` and `finally` jobs. Run migrations.
 - `Job::middleware` takes `Middleware::without_overlapping`, `rate_limited` and `throttles_exceptions`; `Job::encrypted` stores a payload encrypted.
 - `queue::listener` answers an event by pushing a job (`EventCx::queue`), and `Queue::push_many` pushes several.

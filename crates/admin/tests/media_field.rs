@@ -41,6 +41,11 @@ impl Migration for CreatePosts {
                 .col(ColumnDef::new(Alias::new("cover_id")).big_integer().null())
                 .col(ColumnDef::new(Alias::new("gallery")).text().null())
                 .col(ColumnDef::new(Alias::new("papers")).text().null())
+                .col(
+                    ColumnDef::new(Alias::new("archive_id"))
+                        .big_integer()
+                        .null(),
+                )
                 .to_owned(),
         )
         .await
@@ -355,12 +360,13 @@ async fn an_upload_field_keeps_its_files_outside_the_library() {
     );
     assert!(html.contains(r#"accept=".pdf,image/*""#));
     assert!(html.contains("PDF, images \u{b7} up to 1 MB \u{b7} 3 files at most"));
-    let profile = html
+    // In the form's order: the archive field, then the papers field.
+    let profiles: Vec<&str> = html
         .split("data-profile=\"")
-        .nth(1)
-        .and_then(|rest| rest.split('"').next())
-        .expect("the field names its profile")
-        .to_string();
+        .skip(1)
+        .filter_map(|rest| rest.split('"').next())
+        .collect();
+    let (archive, profile) = (profiles[0].to_string(), profiles[1].to_string());
 
     let mut png = vec![0x89, b'P', b'N', b'G', 0x0D, 0x0A, 0x1A, 0x0A];
     png.extend(std::iter::repeat_n(7, 64));
@@ -382,6 +388,17 @@ async fn an_upload_field_keeps_its_files_outside_the_library() {
     assert_eq!(status, StatusCode::FORBIDDEN);
     let (status, _) = attach(&app, &token, Some("nope"), "scan.png", &png).await;
     assert_eq!(status, StatusCode::FORBIDDEN);
+
+    // A field with no size of its own takes a file past the web layer's two
+    // megabytes, onto the disk it names.
+    let large = [png.clone(), vec![0; 3 * 1024 * 1024]].concat();
+    let (status, out) = attach(&app, &token, Some(&archive), "large.png", &large).await;
+    assert_eq!(status, StatusCode::OK, "{out}");
+    let stored = out["stored"][0]["id"].as_i64().expect("the large file");
+    assert_eq!(
+        record::find(&db, stored).await.unwrap().unwrap().disk,
+        "private"
+    );
 
     // Whoever uploaded it sees its tile before the record is saved.
     let (_, tiles) = get(

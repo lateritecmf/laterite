@@ -20,7 +20,8 @@ Option | Default | Meaning
 `public` | `false` | The file is shown to people who are not signed in: the picker marks a private file and does not take it, a save refuses one, and a file the field holds cannot be made private.
 `library` | `true` | `false` uploads files from the device onto the record: they are kept outside the library, on the private disk unless `public` is set, and no other record can hold them.
 `accept` | any upload | With `library: false`: what an upload may be, as extensions (`pdf`) and content types (`image/*`, `application/pdf`).
-`max_size` | the upload limit | With `library: false`: the largest upload, in megabytes.
+`max_size` | `backend.max_upload_mb` | With `library: false`: the largest upload, in megabytes.
+`disk` | `private`, or `public` for a public field | With `library: false`: the registered [disk](../services/storage-disks.md) uploads go to.
 
 A save links the picked files to the record under the field's name; a
 settings screen links them to its code. The file page lists the screens and

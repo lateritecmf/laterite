@@ -51,6 +51,10 @@ struct MediaOptions {
     /// The largest upload, in megabytes; `0` is the upload limit.
     #[serde(default)]
     max_size: u32,
+    /// The registered disk uploads go to. Empty is `private`, or `public`
+    /// for a public field.
+    #[serde(default)]
+    disk: String,
 }
 
 impl Default for MediaOptions {
@@ -62,6 +66,7 @@ impl Default for MediaOptions {
             library: true,
             accept: Vec::new(),
             max_size: 0,
+            disk: String::new(),
         }
     }
 }
@@ -78,6 +83,8 @@ pub(crate) struct UploadProfile {
     pub(crate) accept: Vec<String>,
     /// Megabytes; `0` is the upload limit.
     pub(crate) max_size: u32,
+    /// A registered disk by name; empty leaves it to `public`.
+    pub(crate) disk: String,
 }
 
 impl UploadProfile {
@@ -85,11 +92,12 @@ impl UploadProfile {
     /// name.
     fn key(&self) -> String {
         let text = format!(
-            "{:?}|{}|{}|{}",
+            "{:?}|{}|{}|{}|{}",
             self.mode,
             self.public,
             self.accept.join(","),
-            self.max_size
+            self.max_size,
+            self.disk
         );
         // FNV-1a: a short, stable name, never a secret.
         let hash = text.bytes().fold(0xcbf2_9ce4_8422_2325_u64, |h, b| {
@@ -370,6 +378,7 @@ impl FieldType for MediaField {
             "library".to_string(),
             "accept".to_string(),
             "max_size".to_string(),
+            "disk".to_string(),
         ])
     }
 
@@ -383,9 +392,11 @@ impl FieldType for MediaField {
         } else {
             serde_json::from_value(raw.clone()).map_err(|e| OptionsError(e.to_string()))?
         };
-        if opts.library && (!opts.accept.is_empty() || opts.max_size != 0) {
+        if opts.library && (!opts.accept.is_empty() || opts.max_size != 0 || !opts.disk.is_empty())
+        {
             return Err(OptionsError(
-                "`accept` and `max_size` belong to a field with `library: false`".to_string(),
+                "`accept`, `max_size` and `disk` belong to a field with `library: false`"
+                    .to_string(),
             ));
         }
         let mut key = String::new();
@@ -395,6 +406,7 @@ impl FieldType for MediaField {
                 public: opts.public,
                 accept: opts.accept.clone(),
                 max_size: opts.max_size,
+                disk: opts.disk.trim().to_string(),
             };
             key = profile.key();
             if let Ok(mut known) = profiles().lock() {
@@ -553,6 +565,7 @@ mod tests {
             public: false,
             accept: vec!["pdf".to_string(), "image/*".to_string()],
             max_size: 5,
+            disk: String::new(),
         };
         assert!(papers.takes("Deed.PDF", "application/pdf"));
         assert!(papers.takes("scan.jpg", "image/jpeg"));

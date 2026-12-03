@@ -1047,6 +1047,7 @@ impl Bootstrap {
             storage_dir: config.backend.storage.clone(),
             skin: config.backend.skin.clone(),
             upload_extensions: config.backend.upload_extensions.clone(),
+            max_upload_mb: config.backend.max_upload_mb,
             default_avatar: config.backend.default_avatar.clone(),
             brand: config.backend.brand.clone(),
             origin_check_except: config.backend.origin_check_except.clone(),

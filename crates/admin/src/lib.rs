@@ -612,6 +612,9 @@ pub struct AdminConfig {
     /// The file extensions an upload may carry; empty means
     /// [`laterite_media::sanitize::DEFAULT_EXTENSIONS`]. Compared lowercased.
     pub upload_extensions: Vec<String>,
+    /// The largest file one upload may be, in megabytes
+    /// (`backend.max_upload_mb`, default `256`).
+    pub max_upload_mb: u32,
     /// What an account with no picture shows (`backend.default_avatar`):
     /// `initial`, or the address of an image.
     pub default_avatar: String,
@@ -665,6 +668,7 @@ impl Default for AdminConfig {
             storage_dir: "storage".to_string(),
             skin: "standard".to_string(),
             upload_extensions: Vec::new(),
+            max_upload_mb: 256,
             default_avatar: "initial".to_string(),
             brand: Default::default(),
             origin_check_except: Vec::new(),
@@ -2305,6 +2309,7 @@ pub fn router(
     config: AdminConfig,
     catalogs: Arc<CatalogStore>,
 ) -> Router {
+    medialib::set_upload_limit(config.max_upload_mb);
     let Contributions {
         resources: app_resources,
         route_map,

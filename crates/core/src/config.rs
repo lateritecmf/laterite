@@ -448,6 +448,9 @@ pub struct BackendConfig {
     /// Empty, the admin's default list applies: images, documents, audio,
     /// video, fonts and archives, with no scripts, markup or stylesheets.
     pub upload_extensions: Vec<String>,
+    /// The largest file the admin takes in one upload, in megabytes (default
+    /// `256`). A field's own `max_size` can only be smaller.
+    pub max_upload_mb: u32,
     /// What an account with no picture shows: `initial` (the default) for the
     /// first letter of its name, or the address of an image (`/img/user.png`,
     /// `https://cdn.acme.com/user.png`).
@@ -475,6 +478,7 @@ impl Default for BackendConfig {
             storage: "storage".to_string(),
             skin: "standard".to_string(),
             upload_extensions: Vec::new(),
+            max_upload_mb: 256,
             default_avatar: "initial".to_string(),
             brand: BrandConfig::default(),
             origin_check_except: Vec::new(),

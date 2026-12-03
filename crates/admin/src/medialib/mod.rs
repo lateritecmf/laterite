@@ -56,7 +56,21 @@ pub const DISK: &str = "public";
 /// may open them, or at a link an application signs.
 pub const PRIVATE_DISK: &str = crate::import::DISK;
 /// The most one upload may weigh.
-const UPLOAD_LIMIT: u64 = 256 * 1024 * 1024;
+/// The largest upload in megabytes, as `backend.max_upload_mb` set it.
+static UPLOAD_LIMIT_MB: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(256);
+
+/// Sets the largest upload the admin takes, in megabytes; `0` keeps the
+/// default.
+pub(crate) fn set_upload_limit(megabytes: u32) {
+    if megabytes > 0 {
+        UPLOAD_LIMIT_MB.store(megabytes, std::sync::atomic::Ordering::Relaxed);
+    }
+}
+
+/// The largest upload the admin takes, in bytes.
+fn upload_limit() -> u64 {
+    u64::from(UPLOAD_LIMIT_MB.load(std::sync::atomic::Ordering::Relaxed)) * 1024 * 1024
+}
 const PER_PAGE: u64 = 60;
 
 /// The library module: its tab, its permissions and its serve route.
@@ -356,7 +370,12 @@ pub(crate) fn private_files(ctx: &RouteCtx) -> Router {
         .route("/resolve", get(resolve))
         // A file uploaded onto a record by a `media` field with
         // `library: false`.
-        .route("/attach", post(attach))
+        .route(
+            "/attach",
+            post(attach).layer(axum::extract::DefaultBodyLimit::max(
+                usize::try_from(upload_limit()).unwrap_or(usize::MAX) + 1024 * 1024,
+            )),
+        )
         // An account's picture: its owner's, or an administrator's, to set.
         .route("/avatar", post(avatar::upload_own))
         .route("/avatar/remove", post(avatar::remove_own))
@@ -458,10 +477,10 @@ impl Screen for MediaScreen {
             .route("/{id}/delete", post(delete_file))
             // The framework's default request body limit is two megabytes,
             // which is under most photographs; uploads are bounded by
-            // `UPLOAD_LIMIT` instead, with room for the multipart framing. A
+            // the upload limit instead, with room for the multipart framing. A
             // layer wraps the routes added before it, so it sits last.
             .layer(axum::extract::DefaultBodyLimit::max(
-                usize::try_from(UPLOAD_LIMIT).unwrap_or(usize::MAX) + 1024 * 1024,
+                usize::try_from(upload_limit()).unwrap_or(usize::MAX) + 1024 * 1024,
             ))
             .with_state(state)
     }
@@ -1479,8 +1498,8 @@ async fn attach(
                     return forbidden();
                 };
                 let limit = match takes.max_size {
-                    0 => UPLOAD_LIMIT,
-                    megabytes => (u64::from(megabytes) * 1024 * 1024).min(UPLOAD_LIMIT),
+                    0 => upload_limit(),
+                    megabytes => (u64::from(megabytes) * 1024 * 1024).min(upload_limit()),
                 };
                 let mut bytes: Vec<u8> = Vec::new();
                 let mut problem: Option<Text> = None;
@@ -1522,12 +1541,23 @@ async fn attach(
                     continue;
                 };
                 let prepared = laterite_media::image::prepare(bytes::Bytes::from(bytes));
-                let (disk_name, driver) = match takes.public {
-                    true => (DISK, app.disks.library.as_ref()),
-                    false => (PRIVATE_DISK, app.disks.protected.as_ref()),
+                let (disk_name, driver) = match (takes.disk.as_str(), takes.public) {
+                    ("", true) => (DISK, app.disks.library.as_ref()),
+                    ("", false) => (PRIVATE_DISK, app.disks.protected.as_ref()),
+                    (named, _) => match app.disks.by_name.get(named) {
+                        Some((driver, _)) => (named, driver.as_ref()),
+                        None => {
+                            tracing::error!(
+                                disk = named,
+                                "a media field names a disk that is not registered"
+                            );
+                            refused.push(refuse(name, t!("Could not be stored.")));
+                            continue;
+                        }
+                    },
                 };
                 let ingested =
-                    match ingest(driver, stream_of(prepared.bytes.clone()), UPLOAD_LIMIT).await {
+                    match ingest(driver, stream_of(prepared.bytes.clone()), upload_limit()).await {
                         Ok(i) => i,
                         Err(e) => {
                             tracing::error!(error = %e, "an attached upload could not be stored");
@@ -1649,7 +1679,7 @@ async fn upload(
                 loop {
                     match field.chunk().await {
                         Ok(Some(chunk)) => {
-                            if bytes.len() as u64 + chunk.len() as u64 > UPLOAD_LIMIT {
+                            if bytes.len() as u64 + chunk.len() as u64 > upload_limit() {
                                 too_large = true;
                                 break;
                             }
@@ -1696,7 +1726,7 @@ async fn upload(
                     (DISK, app.disks.library.as_ref())
                 };
                 let ingested =
-                    match ingest(driver, stream_of(prepared.bytes.clone()), UPLOAD_LIMIT).await {
+                    match ingest(driver, stream_of(prepared.bytes.clone()), upload_limit()).await {
                         Ok(i) => i,
                         Err(e) => {
                             tracing::error!(error = %e, "a library upload could not be stored");
@@ -1843,7 +1873,7 @@ async fn direct_start(
         return forbidden();
     }
     let form = DirectStartForm::from_fields(&text_fields(&mut upload).await);
-    if form.size > UPLOAD_LIMIT {
+    if form.size > upload_limit() {
         return axum::Json(serde_json::json!({ "direct": false, "reason": "too large" }))
             .into_response();
     }
@@ -1944,7 +1974,7 @@ async fn direct_complete(
         Ok(Some(meta)) => meta.size,
         _ => return refused(t!("The upload could not be found.")),
     };
-    if size == 0 || size > UPLOAD_LIMIT {
+    if size == 0 || size > upload_limit() {
         let _ = disk.delete(path).await;
         return refused(t!("Larger than the upload limit."));
     }
@@ -1977,7 +2007,7 @@ async fn direct_complete(
     let ingested = match ingest(
         disk.as_ref(),
         stream_of(prepared.bytes.clone()),
-        UPLOAD_LIMIT,
+        upload_limit(),
     )
     .await
     {
@@ -2796,7 +2826,7 @@ async fn crop_file(
     let ingested = match ingest(
         driver.as_ref(),
         stream_of(rendered.bytes.clone()),
-        UPLOAD_LIMIT,
+        upload_limit(),
     )
     .await
     {
