@@ -36,6 +36,27 @@ Offers | Matches
 --- | ---
 One of the declared values | Rows equal to it. A value not declared is dropped.
 
+## group
+
+```yaml
+filters:
+  status:
+    type: group
+    options: [{ value: draft, label: Draft }, { value: live, label: Live }, { value: gone, label: Gone }]
+  country: { type: group, options: acme.countries, mode: exclude }
+```
+
+Key | Default | Description
+--- | --- | ---
+`options` | | The choices: a list of `{ value, label }`, or the name of an [option source](../forms/field-dependencies.md#options-from-a-source). Required.
+`mode` | `include` | `include` keeps rows holding a ticked value; `exclude` keeps the rest, rows with no value among them.
+
+Offers | Matches
+--- | ---
+Any number of the declared values, with a search box past seven choices | Rows holding one of them. A value not declared is dropped.
+
+The address carries the ticked values joined by commas: `?f_status=draft,live`.
+
 ## text
 
 ```yaml

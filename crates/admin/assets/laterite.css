@@ -648,6 +648,18 @@ textarea.lat-input[rows]:not([data-lat-grow="off"]){min-height:calc(var(--rows) 
 .lat-filterbar__label::after{content:":"}
 .lat-filterbar__filter .lat-input{width:auto;field-sizing:content;min-width:0;height:100%;padding:0 10px 0 4px;font-size:var(--fs-12);font-weight:var(--fw-medium);background-color:transparent;border:0;box-shadow:none}
 .lat-filterbar__filter .lat-select{padding-right:26px;background-position:right 6px center;background-size:14px 14px}
+.lat-groupfilter{position:relative;cursor:default}
+.lat-groupfilter__box{height:100%}
+.lat-groupfilter__box>summary{display:flex;align-items:center;list-style:none;cursor:pointer;white-space:nowrap}
+.lat-groupfilter__box>summary::-webkit-details-marker{display:none}
+.lat-groupfilter:has(input[data-group-option]:checked){border-color:var(--accent)}
+.lat-groupfilter__menu{position:absolute;top:calc(100% + 4px);left:-1px;z-index:30;min-width:220px;max-width:320px;padding:6px;background:var(--surface-card);border:1px solid var(--border-default);border-radius:var(--radius-control);box-shadow:0 8px 24px rgba(0,0,0,.14)}
+.lat-groupfilter__search{width:100%;height:var(--control-h-sm);margin-bottom:4px;padding:0 8px;font:inherit;font-size:var(--fs-12);color:var(--text-body);background:var(--surface-input);border:1px solid var(--border-input);border-radius:var(--radius-control)}
+.lat-groupfilter__search:focus{outline:0;border-color:var(--accent);box-shadow:var(--ring-focus)}
+.lat-groupfilter__list{max-height:260px;margin:0;padding:0;overflow:auto;list-style:none}
+.lat-groupfilter__option{display:flex;align-items:center;gap:8px;padding:6px 8px;font-size:var(--fs-12);border-radius:6px;cursor:pointer}
+.lat-groupfilter__option:hover,.lat-groupfilter__option:focus-within{background:var(--accent-subtle)}
+.lat-groupfilter__option input{flex:0 0 auto;margin:0}
 .lat-filterbar__clear{margin-left:auto;font-size:var(--fs-12);color:var(--text-muted);display:none}
 /* The bar never swaps, so the swapped region carries the state and this reads
    it. Same browser generation the stylesheet already assumes for @layer. */

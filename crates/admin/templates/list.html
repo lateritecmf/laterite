@@ -140,6 +140,23 @@
    region declares whether anything narrows the list and CSS reads it. #}
 <div class="lat-filterbar" id="lat-list-filters">
   {% for f in filters %}
+  {% if f.input_type == "group" %}
+  <div class="lat-filterbar__filter lat-groupfilter" data-lat-widget="group-filter" data-any="{{ shell.t("Any") }}" data-many="{{ shell.t("{n} chosen") }}">
+    <span class="lat-filterbar__label" id="lat-filter-{{ f.param }}-label">{{ f.label }}</span>
+    <details class="lat-groupfilter__box">
+      <summary class="lat-input lat-select" aria-labelledby="lat-filter-{{ f.param }}-label" data-group-summary>{{ f.summary }}</summary>
+      <div class="lat-groupfilter__menu">
+        {% if f.options.len() > 7 %}<input class="lat-groupfilter__search" type="search" placeholder="{{ shell.t("Search") }}" aria-label="{{ shell.t("Search") }}" autocomplete="off" data-group-search>{% endif %}
+        <ul class="lat-groupfilter__list" role="group" aria-labelledby="lat-filter-{{ f.param }}-label">
+          {% for o in f.options %}
+          <li><label class="lat-groupfilter__option"><input type="checkbox" value="{{ o.value }}" data-group-option{% if o.chosen %} checked{% endif %}><span>{{ o.label }}</span></label></li>
+          {% endfor %}
+        </ul>
+      </div>
+    </details>
+    <input type="hidden" name="{{ f.param }}" value="{{ f.value }}" form="lat-list-query" data-group-value>
+  </div>
+  {% else %}
   <label class="lat-filterbar__filter">
     <span class="lat-filterbar__label">{{ f.label }}</span>
     {% if f.input_type != "select" %}
@@ -150,6 +167,7 @@
     </select>
     {% endif %}
   </label>
+  {% endif %}
   {% endfor %}
   <a class="lat-filterbar__clear" href="{{ path }}?q=">{{ shell.t("Clear") }}</a>
 </div>

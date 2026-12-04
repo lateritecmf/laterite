@@ -1266,6 +1266,49 @@ window.lat.mediaPicker = function (opts) {
   };
 };
 
+// A list filter taking several values: ticks gathered into one value the
+// list's query carries, a search over the choices, and a button that says
+// what is chosen.
+window.lat.widget('group-filter', function (root) {
+  var box = root.querySelector('details');
+  var value = root.querySelector('[data-group-value]');
+  var summary = root.querySelector('[data-group-summary]');
+  var search = root.querySelector('[data-group-search]');
+  if (!box || !value || !summary) return;
+  function options() { return root.querySelectorAll('[data-group-option]'); }
+  function gather() {
+    var chosen = [];
+    options().forEach(function (o) { if (o.checked) chosen.push(o); });
+    value.value = chosen.map(function (o) { return o.value; }).join(',');
+    summary.textContent = !chosen.length ? root.getAttribute('data-any')
+      : chosen.length === 1 ? chosen[0].parentNode.textContent.trim()
+      : root.getAttribute('data-many').replace('{n}', chosen.length);
+  }
+  // Before the list's own listener on the tick, so the query it sends
+  // already holds the new value.
+  root.addEventListener('change', function (e) {
+    if (e.target === search) { e.stopPropagation(); return; }
+    if (e.target.hasAttribute('data-group-option')) gather();
+  }, true);
+  if (search) {
+    search.addEventListener('input', function () {
+      var term = search.value.trim().toLowerCase();
+      options().forEach(function (o) {
+        var row = o.closest('li');
+        row.hidden = !!term && row.textContent.toLowerCase().indexOf(term) < 0;
+      });
+    });
+    search.addEventListener('keydown', function (e) { if (e.key === 'Enter') e.preventDefault(); });
+    box.addEventListener('toggle', function () { if (box.open) search.focus(); });
+  }
+  root.addEventListener('keydown', function (e) {
+    if (e.key === 'Escape' && box.open) { box.open = false; summary.focus(); e.stopPropagation(); }
+  });
+  document.addEventListener('click', function (e) {
+    if (box.open && !root.contains(e.target)) box.open = false;
+  });
+});
+
 // A related record's field, locked until asked for: Edit opens every field
 // of that record on the form.
 window.lat.widget('related-lock', function (root) {

@@ -1597,6 +1597,23 @@ impl ListFilter {
         Self::of(field, label, "date")
     }
 
+    /// Rows holding any of the ticked values; [`excluding`](Self::excluding)
+    /// turns it to none of them. In a file: `type: group`.
+    pub fn group(field: &str, label: impl Into<Text>, options: Vec<FilterOption>) -> Self {
+        let mut filter = Self::of(field, label, "group");
+        filter.options = serde_json::json!({ "options": options });
+        filter
+    }
+
+    /// A [`group`](Self::group) filter keeps the rows holding none of the
+    /// ticked values. In a file: `mode: exclude`.
+    pub fn excluding(mut self) -> Self {
+        if let Some(options) = self.options.as_object_mut() {
+            options.insert("mode".into(), "exclude".into());
+        }
+        self
+    }
+
     /// A filter offering what a registered
     /// [option source](crate::options::OptionSource) returns. The source sees
     /// the other filters' values. In a file: `options: acme.states`.
@@ -2948,6 +2965,10 @@ pub(crate) enum FilterMatch {
     AtLeast(i64),
     /// This number or less.
     AtMost(i64),
+    /// Any of these values.
+    AnyOf(Vec<String>),
+    /// None of these values: rows holding another, or nothing.
+    NoneOf(Vec<String>),
 }
 
 /// How one filter matches for a submitted value, or `None` when the value is
@@ -2969,6 +2990,21 @@ fn filter_match(filter: &ListFilter, raw: &str) -> Option<FilterMatch> {
             .iter()
             .any(|o| o.value == raw)
             .then(|| FilterMatch::Equals(raw.into())),
+        // Several values, comma-separated; only declared ones are kept.
+        "group" => {
+            let choices = filter.choices();
+            let mut chosen: Vec<String> = Vec::new();
+            for value in raw.split(',').map(str::trim) {
+                if choices.iter().any(|o| o.value == value) && !chosen.iter().any(|c| c == value) {
+                    chosen.push(value.to_string());
+                }
+            }
+            match (chosen.is_empty(), filter.option("mode")) {
+                (true, _) => None,
+                (false, Some("exclude")) => Some(FilterMatch::NoneOf(chosen)),
+                (false, _) => Some(FilterMatch::AnyOf(chosen)),
+            }
+        }
         "text" => Some(FilterMatch::Contains(raw.to_string())),
         "number" => raw.parse::<i64>().ok().map(|n| match filter.matching() {
             "at_least" => FilterMatch::AtLeast(n),
@@ -3052,6 +3088,10 @@ fn filter_condition(
             FilterMatch::StartsWith(prefix) => col.like(format!("{prefix}%")).into_condition(),
             FilterMatch::AtLeast(n) => col.gte(*n).into_condition(),
             FilterMatch::AtMost(n) => col.lte(*n).into_condition(),
+            FilterMatch::AnyOf(values) => col.is_in(values.clone()).into_condition(),
+            FilterMatch::NoneOf(values) => sea_query::Condition::any()
+                .add(col.clone().is_not_in(values.clone()))
+                .add(col.is_null()),
         };
         // A filter naming a related record the list does not declare narrows
         // to nothing, so a misspelt name is seen at once.
@@ -5198,16 +5238,22 @@ pub struct FilterView {
     pub input_type: String,
     /// The choices of a `select` filter, empty for any other type.
     pub options: Vec<FilterOptionView>,
-    /// The selected value, empty when the filter is off.
+    /// The selected value, empty when the filter is off. A `group` filter's
+    /// values are joined with commas.
     pub value: String,
+    /// What a `group` filter's button reads: "Any", the one chosen label, or
+    /// how many are chosen.
+    pub summary: String,
 }
 
-/// One choice in a rendered `select` filter.
+/// One choice in a rendered `select` or `group` filter.
 pub struct FilterOptionView {
     /// The value the choice puts in the query.
     pub value: String,
     /// The choice's label, localized.
     pub label: String,
+    /// Whether a `group` filter has it ticked.
+    pub chosen: bool,
 }
 
 /// Builds the filter controls, marking whichever value the request selected.
@@ -5232,23 +5278,43 @@ fn filter_views(
                     FilterOptionView {
                         value: "1".to_string(),
                         label: shell.tt(&laterite_core::t!("Yes")),
+                        chosen: false,
                     },
                     FilterOptionView {
                         value: "0".to_string(),
                         label: shell.tt(&laterite_core::t!("No")),
+                        chosen: false,
                     },
                 ],
-                "select" => f
+                "select" | "group" => f
                     .choices()
                     .iter()
                     .map(|o| FilterOptionView {
+                        chosen: f.filter_type == "group"
+                            && value.split(',').any(|v| v.trim() == o.value),
                         value: o.value.clone(),
                         label: shell.tt(&o.label),
                     })
                     .collect(),
                 _ => Vec::new(),
             };
+            let chosen: Vec<&FilterOptionView> = options.iter().filter(|o| o.chosen).collect();
+            let summary = match chosen.as_slice() {
+                [] => shell.tt(&laterite_core::t!("Any")),
+                [one] => one.label.clone(),
+                many => shell.tt(&laterite_core::t!("{n} chosen", n = many.len() as i64)),
+            };
+            // Only what is ticked travels, in the options' own order.
+            let value = match f.filter_type.as_str() {
+                "group" => chosen
+                    .iter()
+                    .map(|o| o.value.as_str())
+                    .collect::<Vec<_>>()
+                    .join(","),
+                _ => value,
+            };
             let input_type = match f.filter_type.as_str() {
+                "group" => "group",
                 "select" | "boolean" => "select",
                 "number" => "number",
                 "date" => "date",
@@ -5260,6 +5326,7 @@ fn filter_views(
                 input_type: input_type.to_string(),
                 options,
                 value,
+                summary,
             }
         })
         .collect()
@@ -6153,6 +6220,37 @@ mod tests {
         assert!(registry["number"]
             .check(&serde_json::json!({ "decimals": "two" }))
             .is_err());
+    }
+
+    #[tokio::test]
+    async fn a_group_filter_takes_several_declared_values() {
+        let (db, _guard) = test_db().await;
+        seed_users(&db).await;
+        let names: Vec<FilterOption> = ["ada", "brendan", "clara"]
+            .iter()
+            .map(|u| FilterOption::new(u, *u))
+            .collect();
+        let mut c = config();
+        c.filters = vec![ListFilter::group("username", "User", names)];
+        let total = |c: &ListConfig, v: &'static str| {
+            let (db, c) = (db.clone(), c.clone());
+            async move { total_with(&db, &c, &filter_params(&[("f_username", v)])).await }
+        };
+        let everyone = total_with(&db, &c, &filter_params(&[])).await;
+        let two = total(&c, "ada,brendan").await;
+        let one = total(&c, "ada").await;
+        assert_eq!((one, two, everyone), (1, 2, 3));
+        assert_eq!(
+            total(&c, "ada, brendan, ada").await,
+            2,
+            "spaces and repeats change nothing"
+        );
+        // An undeclared value is dropped; with nothing left the filter is off.
+        assert_eq!(total(&c, "ada,' or 1=1").await, one);
+        assert_eq!(total(&c, "nobody").await, everyone);
+
+        c.filters[0] = c.filters[0].clone().excluding();
+        assert_eq!(total(&c, "ada,brendan").await, 1);
     }
 
     #[tokio::test]

@@ -48,6 +48,7 @@ Type | The value reaches the query as
 --- | ---
 `boolean` | `1` or `0`: rows where the column is true or false.
 `select` | A declared `value`, matched exactly; any other value is dropped.
+`group` | Several declared values, comma-separated: rows holding any of them, or none with `mode: exclude`.
 `text` | A substring match, folded the way the search box folds.
 `number` | A whole number, matched exactly.
 `date` | A `YYYY-MM-DD` day; a date column and a stored timestamp both answer.
