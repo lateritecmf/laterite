@@ -1456,6 +1456,36 @@ fn status_slug(value: &str) -> String {
         .collect()
 }
 
+impl ListConfig {
+    /// This list as a record finder shows it under `base`: the same columns,
+    /// search, filters, sorting and paging, with nothing that changes a
+    /// record, and each row naming its id at `{base}/pick/{id}` for the
+    /// finder to read.
+    pub(crate) fn for_picking(&self, base: &str) -> ListConfig {
+        let mut list = self.clone();
+        list.creatable = false;
+        list.deletable = false;
+        list.clearable = false;
+        list.exportable = false;
+        list.checkboxes = false;
+        list.bulk_actions = Vec::new();
+        list.toolbar = Vec::new();
+        list.editor = None;
+        list.reorder = None;
+        list.tree = None;
+        list.edit_base = None;
+        list.preview = false;
+        list.preview_only = false;
+        list.remember = false;
+        list.picking = true;
+        for column in &mut list.columns {
+            column.editable = false;
+        }
+        list.row_click = RowClick::Url(format!("/{}/pick/{{id}}", base.trim_matches('/')));
+        list
+    }
+}
+
 impl Default for ListColumn {
     /// A text column. The name comes from the key it is written under, and the
     /// label from the name when a file gives none.
@@ -2680,6 +2710,9 @@ pub struct ListConfig {
     /// router, never by a descriptor.
     #[serde(skip)]
     pub(crate) editor: Option<Editor>,
+    /// The list as a lookup dialog shows it: no trash view and no list setup.
+    #[serde(skip)]
+    pub(crate) picking: bool,
     /// Extra buttons in the toolbar, beside New and the export menu.
     pub toolbar: Vec<ToolbarButton>,
     /// Shows a checkbox on every row whether or not the list is `deletable`.
@@ -2979,6 +3012,7 @@ impl Default for ListConfig {
             reorder: None,
             tree: None,
             editor: None,
+            picking: false,
             toolbar: Vec::new(),
             checkboxes: false,
             bulk_actions: Vec::new(),
@@ -4335,7 +4369,8 @@ async fn build_page(
     let trash_capable = state
         .scopes_for(&config.entity)
         .iter()
-        .any(|h| h.name() == laterite_core::SoftDelete::NAME);
+        .any(|h| h.name() == laterite_core::SoftDelete::NAME)
+        && !config.picking;
     let trashed = trash_capable && raw.get("trashed").is_some_and(|v| v == "1");
     let req = ListQuery {
         offset,
@@ -4566,7 +4601,10 @@ async fn build_page(
                 no_records_message,
                 per_page,
                 per_page_options: config.per_page_options.clone(),
-                pickers,
+                pickers: match config.picking {
+                    true => Vec::new(),
+                    false => pickers,
+                },
                 toolbar,
                 export_query,
                 path: path.to_string(),
@@ -6695,6 +6733,29 @@ mod tests {
         assert!(
             serde_json::from_value::<ListColumn>(serde_json::json!({ "separator": "-" })).is_err()
         );
+    }
+
+    #[test]
+    fn a_list_shown_for_a_lookup_changes_nothing_and_names_each_row() {
+        let mut c = config();
+        c.creatable = true;
+        c.deletable = true;
+        c.exportable = true;
+        c.checkboxes = true;
+        c.edit_base = Some("/admin/acme/people".into());
+        c.columns[0].editable = true;
+        let pick = c.for_picking("/admin/acme/people/");
+        assert!(!pick.creatable && !pick.deletable && !pick.exportable && !pick.checkboxes);
+        assert!(pick.edit_base.is_none() && !pick.remember && pick.picking);
+        assert!(pick.columns.iter().all(|col| !col.editable));
+        assert_eq!(
+            pick.row_click,
+            RowClick::Url("/admin/acme/people/pick/{id}".into())
+        );
+        // What narrows and orders the list is kept.
+        assert_eq!(pick.filters.len(), c.filters.len());
+        assert_eq!(pick.columns.len(), c.columns.len());
+        assert_eq!(pick.only, c.only);
     }
 
     #[test]

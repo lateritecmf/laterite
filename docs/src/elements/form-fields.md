@@ -323,11 +323,13 @@ key is one.
 ```yaml
 fields:
   author_id: { type: reference, source: acme.authors }
+  shop_id: { type: reference, source: acme.shops, lookup: acme/shops }
 ```
 
 Key | Default | Description
 --- | --- | ---
 `source` | | A registered picker source. Required.
+`lookup` | none | A resource's path under the admin root. The field gains a Look up button that opens that resource's list in a dialog, with its columns, search, filters, sorting and pages; a click on a row, or Enter on it, chooses the record. It asks for the resource's permission.
 
 The column holds the chosen id as a number.
 

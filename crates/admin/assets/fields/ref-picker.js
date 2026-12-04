@@ -235,7 +235,8 @@
     if (!hidden) return;
     var searchUrl = root.getAttribute('data-search');
     var resolveUrl = root.getAttribute('data-resolve');
-    return typeahead(root, {
+    var button = root.querySelector('[data-refpicker-lookup]');
+    var picker = typeahead(root, {
       delay: 200,
       current: function () { return hidden.value; },
       search: function (q, done) {
@@ -253,7 +254,89 @@
         window.lat.emit(root, 'ref-picker:cleared', { previous: previous });
       }
     });
+    if (button && picker) {
+      button.addEventListener('click', function () {
+        lookup(button.getAttribute('data-refpicker-lookup'), button.getAttribute('data-title'), function (id, label) {
+          query(resolveUrl, { id: id }).then(function (data) {
+            picker.choose(data && data.item ? data.item : { id: id, label: label });
+            hidden.dispatchEvent(new Event('change', { bubbles: true }));
+          });
+        });
+      });
+    }
+    return picker;
   });
+
+  // Lookup: a resource's own list in a dialog, with its columns,
+  // search, filters, sorting and paging. A click on a row, or Enter on it,
+  // hands its id to `done`. The list is the page the address serves, so what
+  // the dialog shows is what the list screen shows.
+  var lookupDialog = null;
+  function lookup(url, title, done) {
+    if (!lookupDialog) {
+      lookupDialog = document.createElement('dialog');
+      lookupDialog.className = 'lat-dialog lat-dialog--pick lat-dialog--lookup';
+      var cancel = document.body.getAttribute('data-lat-cancel') || 'Cancel';
+      lookupDialog.innerHTML =
+        '<div class="lat-dialog__head"><h2></h2><button type="button" class="lat-dialog__close" data-lat-dialog-close aria-label="' + cancel + '">&times;</button></div>' +
+        '<div class="lat-dialog__body" data-lookup-body></div>';
+      document.body.appendChild(lookupDialog);
+      // What the list swaps in asks to change the address; a dialog has none.
+      lookupDialog.addEventListener('htmx:configRequest', function (e) {
+        var from = e.detail && e.detail.elt;
+        if (from && from.removeAttribute) from.removeAttribute('hx-push-url');
+      });
+      lookupDialog.addEventListener('htmx:beforeHistoryUpdate', function (e) { e.preventDefault(); });
+      lookupDialog.addEventListener('close', function () {
+        lookupDialog.querySelector('[data-lookup-body]').innerHTML = '';
+      });
+    }
+    var body = lookupDialog.querySelector('[data-lookup-body]');
+    lookupDialog.querySelector('h2').textContent = title || '';
+    body.innerHTML = '<p class="lat-lookup__wait" aria-busy="true">…</p>';
+    function pick(row) {
+      var id = (row.getAttribute('data-lat-href') || '').split('/').pop().split('?')[0];
+      if (!id) return;
+      var cell = row.querySelector('td:not(.lat-table__pick):not(.lat-table__actions)');
+      lookupDialog.close();
+      done(decodeURIComponent(id), cell ? cell.textContent.trim() : '');
+    }
+    // Ahead of the page's own row handling, which would follow the address.
+    lookupDialog.onclick = function (e) {
+      var row = e.target.closest ? e.target.closest('tr[data-lat-href]') : null;
+      if (!row || e.target.closest('a,button,input,select,label')) return;
+      e.preventDefault();
+      e.stopPropagation();
+      pick(row);
+    };
+    lookupDialog.onkeydown = function (e) {
+      if (e.key !== 'Enter' || !e.target.matches || !e.target.matches('tr[data-lat-href]')) return;
+      e.preventDefault();
+      e.stopPropagation();
+      pick(e.target);
+    };
+    if (!lookupDialog.open) lookupDialog.showModal();
+    fetch(url, { credentials: 'same-origin', headers: { Accept: 'text/html' } })
+      .then(function (resp) { return resp.ok ? resp.text() : Promise.reject(resp.status); })
+      .then(function (html) {
+        var page = new DOMParser().parseFromString(html, 'text/html');
+        var content = page.querySelector('#lat-content');
+        if (!content) return Promise.reject('no list');
+        var heading = content.querySelector('.lat-toolbar');
+        if (heading) heading.remove();
+        Array.prototype.forEach.call(content.querySelectorAll('.lat-breadcrumb'), function (b) { b.remove(); });
+        body.innerHTML = '';
+        while (content.firstChild) body.appendChild(document.adoptNode(content.firstChild));
+        Array.prototype.forEach.call(body.querySelectorAll('[hx-push-url]'), function (el) { el.removeAttribute('hx-push-url'); });
+        if (window.htmx) window.htmx.process(body);
+        if (window.lat.scan) window.lat.scan(body);
+        var search = body.querySelector('#lat-list-search');
+        if (search) search.focus();
+      })
+      .catch(function () {
+        body.innerHTML = '<p class="lat-lookup__wait">' + (document.body.getAttribute('data-lat-failed') || 'This list could not be opened.') + '</p>';
+      });
+  }
 
   // Searched dropdown: the `<select>` stays the control the form submits, out
   // of sight, and a typeahead over its options stands in for it. An option

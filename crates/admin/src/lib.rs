@@ -4751,6 +4751,30 @@ fn mount_resource(
         ),
     );
 
+    // The list as a record finder shows it: a reference field's Browse.
+    {
+        let (cfg, pick_path) = (cell_cfg.for_picking(&base), format!("{base}/pick"));
+        router = router.route(
+            &pick_path.clone(),
+            get(
+                move |State(state): State<AdminState>,
+                      Extension(shell): Extension<Shell>,
+                      Query(params): Query<list::ListParams>,
+                      Query(raw): Query<std::collections::HashMap<String, String>>,
+                      Extension(user): Extension<AuthenticatedUser>,
+                      headers: axum::http::HeaderMap| {
+                    let (cfg, path) = (cfg.clone(), pick_path.clone());
+                    async move {
+                        list::handle_remembering(
+                            &state, &cfg, &path, params, &raw, &user, shell, &headers, None, None,
+                        )
+                        .await
+                    }
+                },
+            ),
+        );
+    }
+
     if cell_cfg.editor.is_some() {
         let (cfg, list_path) = (cell_cfg, base.clone());
         router = router.route(

@@ -542,6 +542,8 @@ textarea.lat-input[rows]:not([data-lat-grow="off"]){min-height:calc(var(--rows) 
 .lat-col--left{text-align:left}
 .lat-col--center{text-align:center}
 .lat-col--right{text-align:right}
+.lat-table th.lat-col--right{text-align:right}
+.lat-table th.lat-col--center{text-align:center}
 .lat-table__actions{text-align:right;white-space:nowrap}
 .lat-rowactions{display:inline-flex;align-items:center;justify-content:flex-end;gap:2px}
 .lat-rowactions>form{display:inline-flex;margin:0}

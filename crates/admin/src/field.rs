@@ -3997,13 +3997,19 @@ fn scalar_vm(view_key: &str, cx: &FieldCx<'_>) -> FieldVm {
 
 /// The reference-picker field's option: which registered source to pick from.
 #[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
 struct RefOptions {
     source: String,
+    /// A resource's path under the admin root: its list opens in a dialog to
+    /// choose from.
+    #[serde(default)]
+    lookup: Option<String>,
 }
 
 /// The reference-picker's resolved options: the source name, validated at boot.
 struct RefResolved {
     source: String,
+    lookup: Option<String>,
 }
 
 /// The reference-picker's view-model payload: the source and the endpoint URLs
@@ -4015,6 +4021,15 @@ struct RefData {
     resolve_url: String,
     value: String,
     placeholder: String,
+    /// The address of the list to choose from, empty when the field has none.
+    #[serde(default)]
+    lookup_url: String,
+    /// The Browse button's name, localized.
+    #[serde(default)]
+    lookup: String,
+    /// The Browse button's icon.
+    #[serde(default)]
+    icon: String,
 }
 
 #[derive(Template)]
@@ -4027,6 +4042,9 @@ struct RefPickerTmpl<'a> {
     resolve_url: &'a str,
     placeholder: &'a str,
     label: &'a str,
+    lookup_url: &'a str,
+    lookup: &'a str,
+    icon: &'a str,
 }
 
 /// A picker over a reference to another record: stores that record's id, shows
@@ -4119,7 +4137,7 @@ impl FieldType for RefPickerField {
         "reference"
     }
     fn option_keys(&self, _raw: &serde_json::Value) -> Option<Vec<String>> {
-        keys(&["source"])
+        keys(&["source", "lookup"])
     }
     fn resolve_options(
         &self,
@@ -4134,17 +4152,34 @@ impl FieldType for RefPickerField {
                 opts.source
             )));
         }
+        let lookup = match opts.lookup.as_deref().map(|b| b.trim().trim_matches('/')) {
+            Some("") => return Err(OptionsError("`lookup` is a resource's path".into())),
+            Some(path) if path.contains("..") || path.contains(['?', '#', ':', ' ']) => {
+                return Err(OptionsError(format!(
+                    "`lookup: {path}` is not a resource's path under the admin"
+                )))
+            }
+            other => other.map(str::to_string),
+        };
         Ok(ResolvedOptions::new(RefResolved {
             source: opts.source,
+            lookup,
         }))
     }
     fn view_model(&self, cx: &FieldCx<'_>) -> FieldVm {
-        let source = cx
-            .opts
-            .get::<RefResolved>()
-            .map(|r| r.source.as_str())
+        let resolved = cx.opts.get::<RefResolved>();
+        let source = resolved.map(|r| r.source.as_str()).unwrap_or_default();
+        let lookup_url = resolved
+            .and_then(|r| r.lookup.as_deref())
+            .map(|path| format!("{}/{path}/pick", cx.base))
             .unwrap_or_default();
         let data = RefData {
+            lookup: cx.i18n.t(&laterite_core::t!("Look up")),
+            icon: match lookup_url.is_empty() {
+                true => String::new(),
+                false => cx.icon("list"),
+            },
+            lookup_url,
             search_url: format!("{}/pickers/{}/search", cx.base, source),
             resolve_url: format!("{}/pickers/{}/resolve", cx.base, source),
             source: source.to_string(),
@@ -4171,6 +4206,9 @@ impl FieldType for RefPickerField {
             resolve_url: &data.resolve_url,
             placeholder: &data.placeholder,
             label: &vm.label,
+            lookup_url: &data.lookup_url,
+            lookup: &data.lookup,
+            icon: &data.icon,
         })
         .unwrap_or_default()
     }
@@ -5123,6 +5161,34 @@ mod save_contract_tests {
             assert!(f.to_control(Some(off), &none()).is_empty(), "{off} is off");
         }
         assert!(f.to_control(None, &none()).is_empty());
+    }
+
+    #[test]
+    fn a_reference_takes_a_lookup_that_is_a_resource_path() {
+        let mut pickers = PickerRegistry::default();
+        pickers.insert(
+            "acme.shops".to_string(),
+            crate::picker::PickerSourceReg::new(
+                "acme.shops",
+                std::sync::Arc::new(crate::picker::TableSource::new("shops", "id", "name")),
+            ),
+        );
+        let field = RefPickerField::new(Arc::new(pickers));
+        let registry = FieldRegistry::default();
+        let resolve = |lookup: &str| {
+            field.resolve_options(
+                &serde_json::json!({ "source": "acme.shops", "lookup": lookup }),
+                &registry,
+            )
+        };
+        let kept = resolve("/acme/shops/").unwrap();
+        assert_eq!(
+            kept.get::<RefResolved>().unwrap().lookup.as_deref(),
+            Some("acme/shops")
+        );
+        for bad in ["", "https://acme.com/x", "acme/../users", "acme/shops?x=1"] {
+            assert!(resolve(bad).is_err(), "{bad} is no resource path");
+        }
     }
 
     #[test]
