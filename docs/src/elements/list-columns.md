@@ -41,6 +41,77 @@ columns:
 
 A time of day in the display timezone.
 
+The three date types take `format`, a [strftime pattern](https://docs.rs/chrono/latest/chrono/format/strftime/index.html):
+
+```yaml
+columns:
+  published_on: { type: date, format: "%-d %B" }
+  opens_at: { type: time, format: "%-I:%M %p" }
+```
+
+## relative
+
+```yaml
+columns:
+  updated_at: { type: relative }
+```
+
+A stored time as its distance from now: `5 minutes ago`, `in 2 days`. The exact time is the cell's title.
+
+## calendar
+
+```yaml
+columns:
+  starts_at: { type: calendar }
+```
+
+A stored time as `Today at 14:30`, `Yesterday at 09:00`, `Tomorrow at 20:00`, else its date and hour, in the display timezone.
+
+## number
+
+```yaml
+columns:
+  followers: { type: number, align: right }
+  distance: { type: number, decimals: 1, format: "{value} km" }
+```
+
+Key | Default | Description
+--- | --- | ---
+`decimals` | as stored | The decimal places shown.
+`grouping` | `true` | Groups thousands: `1,234,567`.
+`format` | none | Text around the number, with `{value}` for it.
+
+## summary
+
+```yaml
+columns:
+  body: { type: summary, limit_chars: 80 }
+```
+
+Long or rich text as a plain line of whole words; the search box looks in it.
+
+Key | Default | Description
+--- | --- | ---
+`limit_chars` | `40` | The longest line, in characters.
+`limit_words` | none | The longest line in words; takes the place of `limit_chars`.
+`ellipsis` | `...` | What ends a shortened line.
+
+## image
+
+```yaml
+columns:
+  cover: { type: image, width: 64, height: 40 }
+  gallery: { type: image, limit: 4, base: /storage/media }
+```
+
+A stored address as a thumbnail. Several addresses, separated by commas or as a JSON list, show side by side with a count of the rest.
+
+Key | Default | Description
+--- | --- | ---
+`width`, `height` | `40` | The thumbnail's size in pixels.
+`limit` | `3` | How many show before the count.
+`base` | none | Put before a stored value that is a bare file name. Without it only a site path (`/...`) or a web address shows.
+
 ## boolean
 
 ```yaml

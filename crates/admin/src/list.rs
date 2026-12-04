@@ -231,7 +231,8 @@ impl ListColumn {
 
     /// Whether search looks here: the explicit choice, else text columns only.
     pub(crate) fn is_searchable(&self) -> bool {
-        self.searchable.unwrap_or(self.column_type == "text")
+        self.searchable
+            .unwrap_or(matches!(self.column_type.as_str(), "text" | "summary"))
     }
 }
 
@@ -428,6 +429,11 @@ pub(crate) fn builtin_column_types() -> Vec<Arc<dyn ColumnType>> {
         Arc::new(SwatchColumn),
         Arc::new(LinkColumn),
         Arc::new(PartialColumn::new(Vec::new())),
+        Arc::new(NumberColumn),
+        Arc::new(SummaryColumn),
+        Arc::new(ImageColumn),
+        Arc::new(RelativeColumn),
+        Arc::new(CalendarColumn),
     ]
 }
 
@@ -580,6 +586,423 @@ pub(crate) fn format_ts(raw: &str, tz: Tz, locale: chrono::Locale, pattern: &str
     }
 }
 
+/// The column's own `format`, a strftime pattern, else the type's.
+fn pattern<'a>(options: &'a serde_json::Value, default: &'a str) -> &'a str {
+    options
+        .get("format")
+        .and_then(|v| v.as_str())
+        .filter(|p| !p.is_empty())
+        .unwrap_or(default)
+}
+
+/// Refuses a `format` chrono cannot read, so a bad pattern stops the boot
+/// instead of failing on every cell.
+fn check_pattern(options: &serde_json::Value) -> Result<(), String> {
+    let Some(pattern) = options.get("format") else {
+        return Ok(());
+    };
+    let pattern = pattern.as_str().ok_or("`format` is a text pattern")?;
+    let bad = chrono::format::StrftimeItems::new(pattern)
+        .any(|item| matches!(item, chrono::format::Item::Error));
+    match bad {
+        true => Err(format!("`format: {pattern}` is not a date pattern")),
+        false => Ok(()),
+    }
+}
+
+/// A whole-number option of a column, when it is one.
+fn option_u64(options: &serde_json::Value, key: &str) -> Option<u64> {
+    options.get(key).and_then(|v| v.as_u64())
+}
+
+/// Refuses an option that should be a whole number and is not.
+fn check_whole(options: &serde_json::Value, keys: &[&str]) -> Result<(), String> {
+    for key in keys {
+        if options.get(*key).is_some_and(|v| v.as_u64().is_none()) {
+            return Err(format!("`{key}` is a whole number"));
+        }
+    }
+    Ok(())
+}
+
+/// A number with its thousands grouped and its decimals fixed: `1234567.5`
+/// at two decimals reads `1,234,567.50`. Text that is no number shows as stored.
+fn group_number(raw: &str, decimals: Option<usize>, grouping: bool) -> String {
+    let trimmed = raw.trim();
+    let Ok(number) = trimmed.parse::<f64>() else {
+        return raw.to_string();
+    };
+    if !number.is_finite() {
+        return raw.to_string();
+    }
+    let fixed = match decimals {
+        Some(places) => format!("{number:.places$}"),
+        None => trimmed.trim_start_matches('+').to_string(),
+    };
+    if !grouping {
+        return fixed;
+    }
+    let (sign, body) = match fixed.strip_prefix('-') {
+        Some(rest) => ("-", rest),
+        None => ("", fixed.as_str()),
+    };
+    let (whole, fraction) = match body.split_once('.') {
+        Some((w, f)) => (w, Some(f)),
+        None => (body, None),
+    };
+    if !whole.bytes().all(|b| b.is_ascii_digit()) {
+        return fixed;
+    }
+    let mut grouped = String::with_capacity(whole.len() + whole.len() / 3);
+    for (at, digit) in whole.chars().enumerate() {
+        if at > 0 && (whole.len() - at) % 3 == 0 {
+            grouped.push(',');
+        }
+        grouped.push(digit);
+    }
+    match fraction {
+        Some(f) => format!("{sign}{grouped}.{f}"),
+        None => format!("{sign}{grouped}"),
+    }
+}
+
+/// A number: thousands grouped, decimals fixed when asked, and a `format`
+/// placing it in text (`{value} km`).
+struct NumberColumn;
+impl ColumnType for NumberColumn {
+    fn option_keys(&self) -> Option<Vec<&'static str>> {
+        Some(vec!["decimals", "grouping", "format"])
+    }
+    fn check(&self, options: &serde_json::Value) -> Result<(), String> {
+        check_whole(options, &["decimals"])?;
+        if options.get("grouping").is_some_and(|v| !v.is_boolean()) {
+            return Err("`grouping` is true or false".into());
+        }
+        if options.get("format").is_some_and(|v| !v.is_string()) {
+            return Err("`format` is text holding `{value}`".into());
+        }
+        Ok(())
+    }
+    fn view_key(&self) -> &'static str {
+        "number"
+    }
+    fn view_model(&self, cx: &CellCx<'_>) -> CellVm {
+        let decimals = option_u64(cx.options, "decimals").map(|d| d.min(12) as usize);
+        let grouping = cx
+            .options
+            .get("grouping")
+            .and_then(|v| v.as_bool())
+            .unwrap_or(true);
+        let mut display = match cx.value.trim().is_empty() {
+            true => String::new(),
+            false => group_number(cx.value, decimals, grouping),
+        };
+        if let Some(format) = cx.options.get("format").and_then(|v| v.as_str()) {
+            if !display.is_empty() {
+                display = format.replace("{value}", &display);
+            }
+        }
+        text_cell("number", cx.value, display)
+    }
+    fn render_default(&self, vm: &CellVm) -> Markup {
+        render_text(vm)
+    }
+}
+
+/// Long text as its opening words with the markup taken out.
+fn summarize(raw: &str, limit_chars: usize, limit_words: Option<usize>, ellipsis: &str) -> String {
+    // Tags out, with a space where one closed straight against the next.
+    let mut plain = String::with_capacity(raw.len());
+    let mut in_tag = false;
+    let mut chars = raw.chars().peekable();
+    while let Some(c) = chars.next() {
+        match c {
+            '<' => in_tag = true,
+            '>' if in_tag => {
+                in_tag = false;
+                if chars.peek() == Some(&'<') {
+                    plain.push(' ');
+                }
+            }
+            _ if !in_tag => plain.push(c),
+            _ => {}
+        }
+    }
+    let plain = plain
+        .replace("&nbsp;", " ")
+        .replace("&amp;", "&")
+        .replace("&lt;", "<")
+        .replace("&gt;", ">")
+        .replace("&quot;", "\"")
+        .replace("&#39;", "'");
+    let words: Vec<&str> = plain.split_whitespace().collect();
+    let mut out = String::new();
+    let mut taken = 0;
+    for word in &words {
+        let next = out.chars().count() + word.chars().count() + usize::from(!out.is_empty());
+        let over = match limit_words {
+            Some(limit) => taken >= limit,
+            // Whole words only; a first word longer than the limit is cut.
+            None => next > limit_chars && !out.is_empty(),
+        };
+        if over {
+            break;
+        }
+        if !out.is_empty() {
+            out.push(' ');
+        }
+        out.push_str(word);
+        taken += 1;
+    }
+    if limit_words.is_none() && out.chars().count() > limit_chars {
+        out = out.chars().take(limit_chars).collect();
+        return format!("{}{ellipsis}", out.trim_end());
+    }
+    match taken < words.len() {
+        true => format!("{out}{ellipsis}"),
+        false => out,
+    }
+}
+
+/// Long or rich text as a short plain line.
+struct SummaryColumn;
+impl ColumnType for SummaryColumn {
+    fn option_keys(&self) -> Option<Vec<&'static str>> {
+        Some(vec!["limit_chars", "limit_words", "ellipsis"])
+    }
+    fn check(&self, options: &serde_json::Value) -> Result<(), String> {
+        check_whole(options, &["limit_chars", "limit_words"])?;
+        if options.get("ellipsis").is_some_and(|v| !v.is_string()) {
+            return Err("`ellipsis` is text".into());
+        }
+        Ok(())
+    }
+    fn view_key(&self) -> &'static str {
+        "summary"
+    }
+    fn view_model(&self, cx: &CellCx<'_>) -> CellVm {
+        let display = summarize(
+            cx.value,
+            option_u64(cx.options, "limit_chars").unwrap_or(40) as usize,
+            option_u64(cx.options, "limit_words").map(|w| w as usize),
+            cx.options
+                .get("ellipsis")
+                .and_then(|v| v.as_str())
+                .unwrap_or("..."),
+        );
+        text_cell("summary", cx.value, display)
+    }
+    fn render_default(&self, vm: &CellVm) -> Markup {
+        render_text(vm)
+    }
+}
+
+/// The addresses a stored image value names: one address, several separated
+/// by commas, or a JSON list. Only a site path or a web address is shown.
+fn image_addresses(raw: &str, base: &str) -> Vec<String> {
+    let raw = raw.trim();
+    let listed: Vec<String> = match serde_json::from_str::<Vec<String>>(raw) {
+        Ok(list) => list,
+        Err(_) => raw.split(',').map(str::to_string).collect(),
+    };
+    listed
+        .into_iter()
+        .map(|a| a.trim().to_string())
+        .filter(|a| !a.is_empty())
+        .map(|a| {
+            let whole = a.starts_with('/') || a.starts_with("https://") || a.starts_with("http://");
+            match whole || base.is_empty() || a.contains(':') {
+                true => a,
+                false => format!("{}/{}", base.trim_end_matches('/'), a),
+            }
+        })
+        .filter(|a| a.starts_with('/') || a.starts_with("https://") || a.starts_with("http://"))
+        .collect()
+}
+
+/// A stored image address, or several, as thumbnails.
+struct ImageColumn;
+impl ColumnType for ImageColumn {
+    fn option_keys(&self) -> Option<Vec<&'static str>> {
+        Some(vec!["width", "height", "limit", "base"])
+    }
+    fn check(&self, options: &serde_json::Value) -> Result<(), String> {
+        check_whole(options, &["width", "height", "limit"])?;
+        match options.get("base").and_then(|v| v.as_str()) {
+            Some(base) if !base.starts_with('/') && !base.starts_with("https://") => {
+                Err("`base` is a site path or an https address".into())
+            }
+            _ => Ok(()),
+        }
+    }
+    fn view_key(&self) -> &'static str {
+        "image"
+    }
+    fn view_model(&self, cx: &CellCx<'_>) -> CellVm {
+        let base = cx
+            .options
+            .get("base")
+            .and_then(|v| v.as_str())
+            .unwrap_or("");
+        let all = image_addresses(cx.value, base);
+        let limit = option_u64(cx.options, "limit").unwrap_or(3).max(1) as usize;
+        let more = all.len().saturating_sub(limit);
+        let shown: Vec<&String> = all.iter().take(limit).collect();
+        CellVm {
+            view_key: "image".to_string(),
+            value: cx.value.to_string(),
+            display: cx.value.to_string(),
+            data: serde_json::json!({
+                "images": shown,
+                "more": more,
+                "width": option_u64(cx.options, "width").unwrap_or(40).clamp(8, 400),
+                "height": option_u64(cx.options, "height").unwrap_or(40).clamp(8, 400),
+            }),
+        }
+    }
+    fn render_default(&self, vm: &CellVm) -> Markup {
+        let (width, height) = (
+            vm.data["width"].as_u64().unwrap_or(40),
+            vm.data["height"].as_u64().unwrap_or(40),
+        );
+        let mut html = String::new();
+        for address in vm.data["images"].as_array().into_iter().flatten() {
+            let Some(address) = address.as_str() else {
+                continue;
+            };
+            html.push_str(&format!(
+                "<img class=\"lat-cell-image\" src=\"{}\" alt=\"\" width=\"{width}\" height=\"{height}\" loading=\"lazy\" decoding=\"async\">",
+                crate::form::escape_attr(address)
+            ));
+        }
+        if html.is_empty() {
+            return Markup::empty();
+        }
+        if let Some(more) = vm.data["more"].as_u64().filter(|m| *m > 0) {
+            html.push_str(&format!("<span class=\"lat-cell-more\">+{more}</span>"));
+        }
+        Markup::from_override(format!("<span class=\"lat-cell-images\">{html}</span>"))
+    }
+}
+
+/// How long ago, or how far ahead, `then` is from `now`: "5 minutes ago",
+/// "in 2 days".
+fn relative_time(then: DateTime<chrono::Utc>, now: DateTime<chrono::Utc>) -> String {
+    let seconds = (now - then).num_seconds();
+    let (past, span) = (seconds >= 0, seconds.unsigned_abs());
+    if span < 45 {
+        return "just now".to_string();
+    }
+    let (count, unit) = match span {
+        s if s < 90 => (1, "minute"),
+        s if s < 45 * 60 => ((s + 30) / 60, "minute"),
+        s if s < 90 * 60 => (1, "hour"),
+        s if s < 22 * 3600 => ((s + 1800) / 3600, "hour"),
+        s if s < 36 * 3600 => (1, "day"),
+        s if s < 26 * 86_400 => ((s + 43_200) / 86_400, "day"),
+        s if s < 45 * 86_400 => (1, "month"),
+        s if s < 320 * 86_400 => ((s + 15 * 86_400) / (30 * 86_400), "month"),
+        s if s < 548 * 86_400 => (1, "year"),
+        s => ((s + 182 * 86_400) / (365 * 86_400), "year"),
+    };
+    let plural = if count == 1 { "" } else { "s" };
+    match past {
+        true => format!("{count} {unit}{plural} ago"),
+        false => format!("in {count} {unit}{plural}"),
+    }
+}
+
+/// A date and time as the day it falls on beside today: "Today at 14:30",
+/// "Yesterday at 09:00", else the date.
+fn calendar_time(
+    then: DateTime<chrono::Utc>,
+    now: DateTime<chrono::Utc>,
+    tz: Tz,
+    locale: chrono::Locale,
+) -> String {
+    let (local, today) = (then.with_timezone(&tz), now.with_timezone(&tz).date_naive());
+    let days = (local.date_naive() - today).num_days();
+    let day = match days {
+        0 => "Today".to_string(),
+        -1 => "Yesterday".to_string(),
+        1 => "Tomorrow".to_string(),
+        _ => local.format_localized("%-d %b %Y", locale).to_string(),
+    };
+    format!("{day} at {}", local.format("%H:%M"))
+}
+
+/// A stored time as its distance from now, with the exact time as its title.
+struct RelativeColumn;
+impl ColumnType for RelativeColumn {
+    fn option_keys(&self) -> Option<Vec<&'static str>> {
+        Some(Vec::new())
+    }
+    fn view_key(&self) -> &'static str {
+        "relative"
+    }
+    fn view_model(&self, cx: &CellCx<'_>) -> CellVm {
+        timed_cell("relative", cx, relative_time)
+    }
+    fn render_default(&self, vm: &CellVm) -> Markup {
+        render_timed(vm)
+    }
+}
+
+/// A stored time as Today, Yesterday, Tomorrow or its date, with the hour.
+struct CalendarColumn;
+impl ColumnType for CalendarColumn {
+    fn option_keys(&self) -> Option<Vec<&'static str>> {
+        Some(Vec::new())
+    }
+    fn view_key(&self) -> &'static str {
+        "calendar"
+    }
+    fn view_model(&self, cx: &CellCx<'_>) -> CellVm {
+        let (tz, locale) = (cx.tz, cx.locale);
+        timed_cell("calendar", cx, move |then, now| {
+            calendar_time(then, now, tz, locale)
+        })
+    }
+    fn render_default(&self, vm: &CellVm) -> Markup {
+        render_timed(vm)
+    }
+}
+
+/// A cell whose text is worked out from the stored time and now; the exact
+/// time rides along for the title. A value that is no time shows as stored.
+fn timed_cell(
+    key: &str,
+    cx: &CellCx<'_>,
+    say: impl Fn(DateTime<chrono::Utc>, DateTime<chrono::Utc>) -> String,
+) -> CellVm {
+    let (display, exact) = match DateTime::parse_from_rfc3339(cx.value) {
+        Ok(then) => (
+            say(then.with_timezone(&chrono::Utc), chrono::Utc::now()),
+            format_ts(cx.value, cx.tz, cx.locale, "%-d %b %Y, %H:%M"),
+        ),
+        Err(_) => (cx.value.to_string(), String::new()),
+    };
+    CellVm {
+        view_key: key.to_string(),
+        value: cx.value.to_string(),
+        display,
+        data: serde_json::json!({ "exact": exact }),
+    }
+}
+
+fn render_timed(vm: &CellVm) -> Markup {
+    let exact = vm.data["exact"].as_str().unwrap_or_default();
+    if exact.is_empty() {
+        return render_text(vm);
+    }
+    Markup::from_override(format!(
+        "<time datetime=\"{}\" title=\"{}\">{}</time>",
+        crate::form::escape_attr(&vm.value),
+        crate::form::escape_attr(exact),
+        crate::form::escape_attr(&vm.display)
+    ))
+}
+
 struct TextColumn;
 impl ColumnType for TextColumn {
     fn option_keys(&self) -> Option<Vec<&'static str>> {
@@ -599,7 +1022,10 @@ impl ColumnType for TextColumn {
 struct DateTimeColumn;
 impl ColumnType for DateTimeColumn {
     fn option_keys(&self) -> Option<Vec<&'static str>> {
-        Some(Vec::new())
+        Some(vec!["format"])
+    }
+    fn check(&self, options: &serde_json::Value) -> Result<(), String> {
+        check_pattern(options)
     }
     fn view_key(&self) -> &'static str {
         "datetime"
@@ -608,7 +1034,12 @@ impl ColumnType for DateTimeColumn {
         text_cell(
             "datetime",
             cx.value,
-            format_ts(cx.value, cx.tz, cx.locale, "%-d %b %Y, %H:%M"),
+            format_ts(
+                cx.value,
+                cx.tz,
+                cx.locale,
+                pattern(cx.options, "%-d %b %Y, %H:%M"),
+            ),
         )
     }
     fn render_default(&self, vm: &CellVm) -> Markup {
@@ -619,7 +1050,10 @@ impl ColumnType for DateTimeColumn {
 struct DateColumn;
 impl ColumnType for DateColumn {
     fn option_keys(&self) -> Option<Vec<&'static str>> {
-        Some(Vec::new())
+        Some(vec!["format"])
+    }
+    fn check(&self, options: &serde_json::Value) -> Result<(), String> {
+        check_pattern(options)
     }
     fn view_key(&self) -> &'static str {
         "date"
@@ -628,7 +1062,7 @@ impl ColumnType for DateColumn {
         text_cell(
             "date",
             cx.value,
-            format_ts(cx.value, cx.tz, cx.locale, "%-d %b %Y"),
+            format_ts(cx.value, cx.tz, cx.locale, pattern(cx.options, "%-d %b %Y")),
         )
     }
     fn render_default(&self, vm: &CellVm) -> Markup {
@@ -639,7 +1073,10 @@ impl ColumnType for DateColumn {
 struct TimeColumn;
 impl ColumnType for TimeColumn {
     fn option_keys(&self) -> Option<Vec<&'static str>> {
-        Some(Vec::new())
+        Some(vec!["format"])
+    }
+    fn check(&self, options: &serde_json::Value) -> Result<(), String> {
+        check_pattern(options)
     }
     fn view_key(&self) -> &'static str {
         "time"
@@ -648,7 +1085,7 @@ impl ColumnType for TimeColumn {
         text_cell(
             "time",
             cx.value,
-            format_ts(cx.value, cx.tz, cx.locale, "%H:%M"),
+            format_ts(cx.value, cx.tz, cx.locale, pattern(cx.options, "%H:%M")),
         )
     }
     fn render_default(&self, vm: &CellVm) -> Markup {
@@ -5583,6 +6020,139 @@ mod tests {
             total_with(&db, &c, &filter_params(&[("f_is_superuser", "0")])).await,
             2
         );
+    }
+
+    fn cell(key: &str, value: &str, options: serde_json::Value) -> CellVm {
+        let registry = builtin_column_registry();
+        let mut cx = CellCx::new(value, chrono_tz::UTC, chrono::Locale::en_GB);
+        cx.options = &options;
+        registry[key].view_model(&cx)
+    }
+
+    #[test]
+    fn a_number_is_grouped_and_fixed() {
+        let shown = |v: &str, o| cell("number", v, o).display;
+        assert_eq!(shown("1234567", serde_json::Value::Null), "1,234,567");
+        assert_eq!(
+            shown("-1234.5", serde_json::json!({ "decimals": 2 })),
+            "-1,234.50"
+        );
+        assert_eq!(
+            shown("1234", serde_json::json!({ "grouping": false })),
+            "1234"
+        );
+        assert_eq!(
+            shown("12", serde_json::json!({ "format": "{value} km" })),
+            "12 km"
+        );
+        assert_eq!(shown("", serde_json::json!({ "format": "{value} km" })), "");
+        assert_eq!(shown("n/a", serde_json::Value::Null), "n/a");
+    }
+
+    #[test]
+    fn a_summary_is_plain_whole_words() {
+        let shown = |v: &str, o| cell("summary", v, o).display;
+        assert_eq!(
+            shown(
+                "<p>Hello <b>there</b>, world</p><p>Again</p>",
+                serde_json::Value::Null
+            ),
+            "Hello there, world Again"
+        );
+        assert_eq!(
+            shown(
+                "one two three four",
+                serde_json::json!({ "limit_chars": 9 })
+            ),
+            "one two..."
+        );
+        assert_eq!(
+            shown(
+                "one two three four",
+                serde_json::json!({ "limit_words": 3, "ellipsis": " [more]" })
+            ),
+            "one two three [more]"
+        );
+        assert_eq!(shown("short", serde_json::Value::Null), "short");
+    }
+
+    #[test]
+    fn an_image_cell_shows_only_addresses_and_counts_the_rest() {
+        let vm = cell(
+            "image",
+            "a.jpg, /b.jpg, https://acme.com/c.jpg, javascript:alert(1)",
+            serde_json::json!({ "limit": 2, "base": "/media" }),
+        );
+        assert_eq!(
+            vm.data["images"],
+            serde_json::json!(["/media/a.jpg", "/b.jpg"])
+        );
+        assert_eq!(vm.data["more"], 1);
+        // No base: a bare name is no address, so it is left out.
+        let bare = cell("image", "a.jpg", serde_json::Value::Null);
+        assert_eq!(bare.data["images"], serde_json::json!([]));
+        let html = builtin_column_registry()["image"].render_default(&vm);
+        assert!(html.as_str().contains("src=\"/media/a.jpg\""));
+        assert!(html.as_str().contains("+1"));
+    }
+
+    #[test]
+    fn relative_and_calendar_times_read_from_now() {
+        let now = DateTime::parse_from_rfc3339("2026-12-04T12:00:00Z")
+            .unwrap()
+            .with_timezone(&chrono::Utc);
+        let at = |s: &str| {
+            DateTime::parse_from_rfc3339(s)
+                .unwrap()
+                .with_timezone(&chrono::Utc)
+        };
+        assert_eq!(relative_time(at("2026-12-04T11:59:40Z"), now), "just now");
+        assert_eq!(
+            relative_time(at("2026-12-04T11:55:00Z"), now),
+            "5 minutes ago"
+        );
+        assert_eq!(
+            relative_time(at("2026-12-04T09:00:00Z"), now),
+            "3 hours ago"
+        );
+        assert_eq!(relative_time(at("2026-12-06T12:00:00Z"), now), "in 2 days");
+        assert_eq!(relative_time(at("2025-12-04T12:00:00Z"), now), "1 year ago");
+        let en = chrono::Locale::en_GB;
+        let cal = |s: &str| calendar_time(at(s), now, chrono_tz::UTC, en);
+        assert_eq!(cal("2026-12-04T09:30:00Z"), "Today at 09:30");
+        assert_eq!(cal("2026-12-03T23:00:00Z"), "Yesterday at 23:00");
+        assert_eq!(cal("2026-12-05T01:00:00Z"), "Tomorrow at 01:00");
+        assert_eq!(cal("2026-11-20T10:00:00Z"), "20 Nov 2026 at 10:00");
+        // The day is the viewer's: 20:00 UTC is already tomorrow in Kolkata.
+        assert_eq!(
+            calendar_time(
+                at("2026-12-04T20:00:00Z"),
+                now,
+                chrono_tz::Asia::Kolkata,
+                en
+            ),
+            "Tomorrow at 01:30"
+        );
+    }
+
+    #[test]
+    fn a_date_column_takes_its_own_pattern_and_refuses_a_bad_one() {
+        let vm = cell(
+            "date",
+            "2026-12-04T09:30:00Z",
+            serde_json::json!({ "format": "%d/%m/%Y" }),
+        );
+        assert_eq!(vm.display, "04/12/2026");
+        let registry = builtin_column_registry();
+        assert!(registry["date"]
+            .check(&serde_json::json!({ "format": "%Q" }))
+            .is_err());
+        assert!(registry["date"]
+            .check(&serde_json::json!({ "format": "%d %B" }))
+            .is_ok());
+        assert!(registry["number"]
+            .check(&serde_json::json!({ "decimals": "two" }))
+            .is_err());
     }
 
     #[tokio::test]
