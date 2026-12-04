@@ -24,6 +24,7 @@ versions follow [Semantic Versioning](https://semver.org/) as Cargo reads it: be
 
 ### Added
 
+- List column keys `column` (reads another stored column), `join` with `separator` (several columns as one) and `count` (rows of another table pointing at the row).
 - A `time` form field, `min` and `max` on `date`, `datetime` and `time` fields (with `today` and `now`), and `timezone: utc` on `datetime`.
 - `conditions` on a `number` or `date` list filter lets its user pick equals, at least, at most, before, after or between.
 - A `group` list filter: several values ticked at once, from static options or an option source, with `mode: exclude`.

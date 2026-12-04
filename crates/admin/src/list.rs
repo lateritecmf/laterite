@@ -118,6 +118,57 @@ pub struct ListColumn {
     /// The one-to-one record the column is read from, by its name under the
     /// list's `related`; `None` reads the list's own table.
     pub related: Option<String>,
+    /// Where the cell's value comes from when it is not the stored column the
+    /// key names. `None` reads that column.
+    pub source: Option<ColumnSource>,
+}
+
+/// What a list column shows when it is not the stored column its key names.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ColumnSource {
+    /// Another stored column, so two list columns can show one. In a file:
+    /// `column: created_at`.
+    Column(String),
+    /// Several stored columns joined in order. In a file:
+    /// `join: [first_name, last_name]`, with `separator` (a space by default).
+    Join {
+        /// The columns, in the order shown.
+        columns: Vec<String>,
+        /// What goes between two values.
+        separator: String,
+    },
+    /// How many rows of another table point at this one. In a file:
+    /// `count: { entity: comment, foreign_key: post_id }`.
+    Count {
+        /// The table whose rows are counted.
+        entity: String,
+        /// Its column holding this list's row id.
+        foreign_key: String,
+    },
+}
+
+/// A count column as a file writes it.
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct CountOf {
+    entity: String,
+    foreign_key: String,
+}
+
+impl ColumnSource {
+    fn idents_valid(&self) -> bool {
+        match self {
+            ColumnSource::Column(column) => valid_ident(column),
+            ColumnSource::Join { columns, .. } => {
+                !columns.is_empty() && columns.iter().all(|c| valid_ident(c))
+            }
+            ColumnSource::Count {
+                entity,
+                foreign_key,
+            } => valid_ident(entity) && valid_ident(foreign_key),
+        }
+    }
 }
 
 impl ListColumn {
@@ -137,6 +188,48 @@ impl ListColumn {
             labels: Vec::new(),
             editable: false,
             related: None,
+            source: None,
+        }
+    }
+
+    /// Reads the stored column `column` under this column's own key.
+    pub fn column(mut self, column: impl Into<String>) -> Self {
+        self.source = Some(ColumnSource::Column(column.into()));
+        self
+    }
+
+    /// Shows `columns` joined in order with `separator` between them.
+    pub fn join<I, S>(mut self, columns: I, separator: impl Into<String>) -> Self
+    where
+        I: IntoIterator<Item = S>,
+        S: Into<String>,
+    {
+        self.source = Some(ColumnSource::Join {
+            columns: columns.into_iter().map(Into::into).collect(),
+            separator: separator.into(),
+        });
+        self
+    }
+
+    /// Shows how many rows of `entity` hold this row's id in `foreign_key`.
+    pub fn count_of(mut self, entity: impl Into<String>, foreign_key: impl Into<String>) -> Self {
+        self.source = Some(ColumnSource::Count {
+            entity: entity.into(),
+            foreign_key: foreign_key.into(),
+        });
+        self
+    }
+
+    /// The stored columns of the row's own table (or of its related record)
+    /// that the cell is read from: what a search looks in.
+    fn stored_columns(&self) -> Vec<&str> {
+        match &self.source {
+            None => vec![self.field.as_str()],
+            Some(ColumnSource::Column(column)) => vec![column.as_str()],
+            Some(ColumnSource::Join { columns, .. }) => {
+                columns.iter().map(String::as_str).collect()
+            }
+            Some(ColumnSource::Count { .. }) => Vec::new(),
         }
     }
 
@@ -233,6 +326,7 @@ impl ListColumn {
     pub(crate) fn is_searchable(&self) -> bool {
         self.searchable
             .unwrap_or(matches!(self.column_type.as_str(), "text" | "summary"))
+            && !matches!(self.source, Some(ColumnSource::Count { .. }))
     }
 }
 
@@ -1392,8 +1486,28 @@ impl<'de> Deserialize<'de> for ListColumn {
                 map: A,
             ) -> Result<ListColumn, A::Error> {
                 let mut column = ListColumn::default();
+                let mut join: Option<Vec<String>> = None;
+                let mut separator: Option<String> = None;
+                let mut sources = 0;
                 let theirs = crate::keyed::split_entry(map, |key, map| {
                     match key {
+                        "column" => {
+                            column.source = Some(ColumnSource::Column(map.next_value()?));
+                            sources += 1;
+                        }
+                        "join" => {
+                            join = Some(map.next_value()?);
+                            sources += 1;
+                        }
+                        "separator" => separator = Some(map.next_value()?),
+                        "count" => {
+                            let of: CountOf = map.next_value()?;
+                            column.source = Some(ColumnSource::Count {
+                                entity: of.entity,
+                                foreign_key: of.foreign_key,
+                            });
+                            sources += 1;
+                        }
                         "label" => column.label = map.next_value()?,
                         "type" => column.column_type = map.next_value()?,
                         "sortable" => column.sortable = map.next_value()?,
@@ -1409,6 +1523,23 @@ impl<'de> Deserialize<'de> for ListColumn {
                     }
                     Ok(true)
                 })?;
+                if sources > 1 {
+                    return Err(serde::de::Error::custom(
+                        "a column takes one of `column`, `join` and `count`",
+                    ));
+                }
+                match (join, separator) {
+                    (Some(columns), separator) => {
+                        column.source = Some(ColumnSource::Join {
+                            columns,
+                            separator: separator.unwrap_or_else(|| " ".to_string()),
+                        });
+                    }
+                    (None, Some(_)) => {
+                        return Err(serde::de::Error::custom("`separator` goes with `join`"));
+                    }
+                    (None, None) => {}
+                }
                 column.options = theirs;
                 Ok(column)
             }
@@ -1440,6 +1571,21 @@ impl Serialize for ListColumn {
         }
         if let Some(related) = &self.related {
             map.serialize_entry("related", related)?;
+        }
+        match &self.source {
+            None => {}
+            Some(ColumnSource::Column(column)) => map.serialize_entry("column", column)?,
+            Some(ColumnSource::Join { columns, separator }) => {
+                map.serialize_entry("join", columns)?;
+                map.serialize_entry("separator", separator)?;
+            }
+            Some(ColumnSource::Count {
+                entity,
+                foreign_key,
+            }) => map.serialize_entry(
+                "count",
+                &serde_json::json!({ "entity": entity, "foreign_key": foreign_key }),
+            )?,
         }
         crate::keyed::serialize_theirs(&mut map, &self.options)?;
         map.end()
@@ -3276,8 +3422,13 @@ fn search_condition(config: &ListConfig, q: &str) -> Option<sea_query::Condition
     let profile = SearchProfile::new();
     let mut any = sea_query::Condition::any();
     let mut matched = false;
-    for column in config.columns.iter().filter(|c| c.is_searchable()) {
-        let Some(cond) = profile.condition(&caps, &column.field, q) else {
+    for (column, stored) in config
+        .columns
+        .iter()
+        .filter(|c| c.is_searchable())
+        .flat_map(|c| c.stored_columns().into_iter().map(move |s| (c, s)))
+    {
+        let Some(cond) = profile.condition(&caps, stored, q) else {
             continue;
         };
         match related_of(config, column) {
@@ -3325,8 +3476,11 @@ fn related_keys<'a>(
 /// What a column selects: its own value, or the related record's, as text.
 fn column_expr(config: &ListConfig, column: &ListColumn, backend: DbBackend) -> SimpleExpr {
     let cast = Alias::new(text_cast(backend));
+    if let Some(count) = count_expr(config, column) {
+        return count.cast_as(cast);
+    }
     let Some(related) = related_of(config, column) else {
-        return Expr::col(Alias::new(&column.field)).cast_as(cast);
+        return value_expr(column, &Alias::new(&config.entity), backend);
     };
     let (own, theirs) = related_keys(config, related);
     let alias = Alias::new("lat_related");
@@ -3334,7 +3488,7 @@ fn column_expr(config: &ListConfig, column: &ListColumn, backend: DbBackend) -> 
         None,
         Box::new(
             Query::select()
-                .expr(Expr::col((alias.clone(), Alias::new(&column.field))).cast_as(cast))
+                .expr(value_expr(column, &alias, backend))
                 .from_as(Alias::new(&related.entity), alias.clone())
                 .and_where(
                     Expr::col((alias, Alias::new(theirs)))
@@ -3347,20 +3501,97 @@ fn column_expr(config: &ListConfig, column: &ListColumn, backend: DbBackend) -> 
     )
 }
 
+/// A column's value read from `table`, as text: its stored column, the one
+/// it names, or several joined.
+fn value_expr(column: &ListColumn, table: &Alias, backend: DbBackend) -> SimpleExpr {
+    let cast = Alias::new(text_cast(backend));
+    let text = |name: &str| Expr::col((table.clone(), Alias::new(name))).cast_as(cast.clone());
+    match &column.source {
+        Some(ColumnSource::Column(name)) => text(name),
+        Some(ColumnSource::Join { columns, separator }) => join_expr(
+            columns.iter().map(|c| text(c)).collect(),
+            separator,
+            backend,
+        ),
+        _ => text(&column.field),
+    }
+}
+
+/// Text values joined with `separator`, an empty one leaving no gap where
+/// the backend can skip it.
+fn join_expr(parts: Vec<SimpleExpr>, separator: &str, backend: DbBackend) -> SimpleExpr {
+    match backend {
+        // Both skip a null value and its separator.
+        DbBackend::Postgres | DbBackend::Mysql => {
+            let mut call = sea_query::Func::cust(Alias::new("CONCAT_WS")).arg(separator);
+            for part in parts {
+                call = call.arg(part);
+            }
+            call.into()
+        }
+        // No such function on every version: nulls read as empty, and the
+        // ends are trimmed of a separator made of spaces.
+        DbBackend::Sqlite => {
+            let glue = |a: SimpleExpr, b: SimpleExpr| a.binary(sea_query::BinOper::Custom("||"), b);
+            let mut joined: Option<SimpleExpr> = None;
+            for part in parts {
+                let part: SimpleExpr = sea_query::Func::coalesce([part, "".into()]).into();
+                joined = Some(match joined {
+                    None => part,
+                    Some(so_far) => glue(glue(so_far, separator.into()), part),
+                });
+            }
+            sea_query::Func::cust(Alias::new("TRIM"))
+                .arg(joined.unwrap_or_else(|| "".into()))
+                .into()
+        }
+    }
+}
+
+/// A count column's number: the rows of its table pointing at this row.
+fn count_expr(config: &ListConfig, column: &ListColumn) -> Option<SimpleExpr> {
+    let Some(ColumnSource::Count {
+        entity,
+        foreign_key,
+    }) = &column.source
+    else {
+        return None;
+    };
+    let alias = Alias::new("lat_counted");
+    Some(SimpleExpr::SubQuery(
+        None,
+        Box::new(
+            Query::select()
+                .expr(Expr::col((alias.clone(), Alias::new(foreign_key))).count())
+                .from_as(Alias::new(entity), alias.clone())
+                .and_where(
+                    Expr::col((alias, Alias::new(foreign_key)))
+                        .equals((Alias::new(&config.entity), Alias::new(&config.id_field))),
+                )
+                .to_owned()
+                .into_sub_query_statement(),
+        ),
+    ))
+}
+
 /// What a list sorts `field` by: the table's own column, named with its
 /// table so a number sorts as a number. The bare name would be taken for the
 /// selected cell of that name, which is text. A related column has no column
 /// on this table and sorts by its cell.
 fn sort_expr(config: &ListConfig, field: &str) -> SimpleExpr {
-    let related = config
-        .columns
-        .iter()
-        .any(|c| c.field == field && related_of(config, c).is_some());
-    if related {
-        Expr::col(Alias::new(field)).into()
-    } else {
-        Expr::col((Alias::new(&config.entity), Alias::new(field))).into()
+    let column = config.columns.iter().find(|c| c.field == field);
+    // A count sorts as the number it is.
+    if let Some(count) = column.and_then(|c| count_expr(config, c)) {
+        return count;
     }
+    if column.is_some_and(|c| related_of(config, c).is_some()) {
+        return Expr::col(Alias::new(field)).into();
+    }
+    // A column reading another sorts by it; joined columns by their first.
+    let stored = column
+        .and_then(|c| c.stored_columns().first().copied())
+        .unwrap_or(field);
+    Expr::col((Alias::new(&config.entity), Alias::new(stored))).into()
 }
 
 /// The list's `only` values as conditions, compared as text so a number
@@ -3525,6 +3756,10 @@ pub(crate) async fn query(
         || !valid_ident(req.order_by)
         || !valid_ident(&config.id_field)
         || !config.columns.iter().all(|c| valid_ident(&c.field))
+        || !config
+            .columns
+            .iter()
+            .all(|c| c.source.as_ref().is_none_or(ColumnSource::idents_valid))
         || !config.related.values().all(|r| r.idents_valid())
         || !config.filters.iter().all(|f| valid_ident(&f.field))
         || !config.scope.iter().all(Scope::idents_valid)
@@ -6412,6 +6647,54 @@ mod tests {
         assert!(registry["number"]
             .check(&serde_json::json!({ "decimals": "two" }))
             .is_err());
+    }
+
+    #[tokio::test]
+    async fn a_column_reads_another_column_joins_several_or_counts() {
+        let (db, _guard) = test_db().await;
+        seed_users(&db).await;
+        let mut c = config();
+        c.order_by = "who".to_string();
+        c.order_dir = SortDir::Asc;
+        c.columns = vec![
+            ListColumn::new("who", "Who").column("username"),
+            ListColumn::new("contact", "Contact").join(["username", "email"], " / "),
+            // Every user is one row of its own table: a count that is always one.
+            ListColumn::new("rows", "Rows").count_of("backend_users", "id"),
+        ];
+        let result = query(&db, &c, &plain(&c)).await.unwrap();
+        let cells: Vec<&Vec<String>> = result.rows.iter().map(|r| &r.cells).collect();
+        assert_eq!(cells.len(), 3);
+        assert_eq!(cells[0], &["ada", "ada / ada@example.test", "1"]);
+        assert_eq!(cells[2][0], "clara", "sorted by the column it reads");
+        // The search looks in what the columns read, never in the count.
+        let found = |q: &'static str| {
+            let (db, c) = (db.clone(), c.clone());
+            async move { query(&db, &c, &searched(&c, q)).await.unwrap().total }
+        };
+        assert_eq!(found("brendan@example").await, 1);
+        assert_eq!(found("clara").await, 1);
+        // A count sorts as a number and a list reads from a file.
+        c.order_by = "rows".to_string();
+        assert_eq!(query(&db, &c, &plain(&c)).await.unwrap().total, 3);
+        let read: ListColumn = serde_json::from_value(serde_json::json!({
+            "join": ["first_name", "last_name"]
+        }))
+        .unwrap();
+        assert_eq!(
+            read.source,
+            Some(ColumnSource::Join {
+                columns: vec!["first_name".into(), "last_name".into()],
+                separator: " ".into()
+            })
+        );
+        assert!(serde_json::from_value::<ListColumn>(serde_json::json!({
+            "column": "a", "count": { "entity": "b", "foreign_key": "c" }
+        }))
+        .is_err());
+        assert!(
+            serde_json::from_value::<ListColumn>(serde_json::json!({ "separator": "-" })).is_err()
+        );
     }
 
     #[test]

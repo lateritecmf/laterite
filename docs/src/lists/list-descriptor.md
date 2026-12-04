@@ -201,6 +201,10 @@ Key | Default | Description
 `labels` | none | What a stored value reads as: `[{ value: login_success, label: Signed in }]`. A value not listed shows as stored.
 `editable` | `false` | The cell is the form field's control, saved on change. The field must be on the resource's form.
 `related` | none | The record under the list's `related` the column is read from.
+`column` | the key | The stored column read, so two list columns show one: `added: { column: created_at, type: relative }`.
+`join` | none | Stored columns shown joined in order: `name: { join: [first_name, last_name] }`. Sorts by the first; the search looks in each.
+`separator` | a space | What goes between two joined values.
+`count` | none | How many rows of another table hold this row's id: `comments: { count: { entity: comment, foreign_key: post_id }, type: number }`. Sorts as a number.
 
 ## Show a column of a related record
 
