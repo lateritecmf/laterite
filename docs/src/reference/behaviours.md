@@ -95,10 +95,12 @@ The answer is a file | It downloads. |
 An htmx request answered with `HX-Redirect` to the same page | Redraws the content. |
 The pressed button | Disabled and marked `is-busy` until the answer arrives; a progress bar shows at the top. |
 The brand, the browser icon or the menu changed | The whole page loads. |
+A form saved inside a `data-lat-inline-save` region | Stays on the page: its messages show, and `lat:inline-saved` is announced from the region. |
 
 Event | On | When
 --- | --- | ---
 `lat:content:redrawn` | `#lat-content` | The content was redrawn in place.
+`lat:inline-saved` | The `data-lat-inline-save` region | A form inside it saved. Detail: `to`, where the save would have gone.
 
 ## Tooltips
 

@@ -24,6 +24,7 @@ versions follow [Semantic Versioning](https://semver.org/) as Cargo reads it: be
 
 ### Added
 
+- `data-lat-inline-save` on a region keeps a form saved inside it on the page and announces `lat:inline-saved`, for a record edited inside another's screen.
 - A `media` field with `library: false` uploads files onto the record, outside the library, with `accept`, `max_size` and `disk`; `/admin/developer/field-types` shows it.
 - `backend.max_upload_mb` (default `256`) sets the largest upload the admin takes.
 - `backend.brand.favicon` sets the admin's browser icon while the Admin Branding screen has none.

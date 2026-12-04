@@ -587,8 +587,31 @@ document.addEventListener('htmx:sendError', latRequestFailed);
       });
   });
 
+  // A form saved inside a region marked data-lat-inline-save stays where it
+  // is: the answer's "go elsewhere" is not followed, its messages show here,
+  // and `lat:inline-saved` is announced from the region so whatever holds it
+  // can draw itself again (hx-trigger="lat:inline-saved").
+  document.addEventListener('htmx:beforeOnLoad', function (e) {
+    var xhr = e.detail.xhr;
+    var to = xhr && xhr.getResponseHeader('HX-Redirect');
+    var region = e.target && e.target.closest ? e.target.closest('[data-lat-inline-save]') : null;
+    if (!to || !region || !window.fetch) return;
+    e.preventDefault();
+    e.stopImmediatePropagation();
+    window.lat.progress.start();
+    fetch(to, { credentials: 'same-origin', headers: { 'X-Requested-With': 'fetch' } })
+      .then(function (r) { return r.text(); })
+      .then(function (html) { say(flashes(new DOMParser().parseFromString(html, 'text/html'))); })
+      .catch(function () { /* the save itself went through */ })
+      .then(function () {
+        window.lat.progress.stop();
+        window.lat.emit(region, 'inline-saved', { to: to });
+      });
+  });
+
   // An htmx action answered with "go to the page you are on" redraws it.
   document.addEventListener('htmx:beforeOnLoad', function (e) {
+    if (e.defaultPrevented) return;
     var xhr = e.detail.xhr;
     var to = xhr && xhr.getResponseHeader('HX-Redirect');
     if (!to || !here(to) || !content() || !window.fetch) return;
