@@ -1605,6 +1605,17 @@ impl ListFilter {
         filter
     }
 
+    /// Lets the user pick how a `number` or `date` filter compares, from
+    /// `conditions` in the order given. Numbers: `equals`, `at_least`,
+    /// `at_most`, `between`. Dates: `equals`, `before`, `after`, `between`.
+    pub fn with_conditions(mut self, conditions: &[&str]) -> Self {
+        if !self.options.is_object() {
+            self.options = serde_json::json!({});
+        }
+        self.options["conditions"] = serde_json::json!(conditions);
+        self
+    }
+
     /// A [`group`](Self::group) filter keeps the rows holding none of the
     /// ticked values. In a file: `mode: exclude`.
     pub fn excluding(mut self) -> Self {
@@ -1714,6 +1725,48 @@ impl ListFilter {
 
     fn option(&self, key: &str) -> Option<&str> {
         self.options.get(key).and_then(|v| v.as_str())
+    }
+
+    /// The conditions a `number` or `date` filter lets its user pick from, in
+    /// the order declared; empty when it offers none. In a file:
+    /// `conditions: [equals, between, at_least]`.
+    pub fn conditions(&self) -> Vec<&str> {
+        let known: &[&str] = match self.filter_type.as_str() {
+            "number" => &["equals", "at_least", "at_most", "between"],
+            "date" => &["equals", "before", "after", "between"],
+            _ => &[],
+        };
+        self.options
+            .get("conditions")
+            .and_then(|v| v.as_array())
+            .into_iter()
+            .flatten()
+            .filter_map(|v| v.as_str())
+            .filter(|c| known.contains(c))
+            .collect()
+    }
+
+    /// A submitted value as its condition and the rest: `between:1..5` is
+    /// `between` and `1..5`. A bare value takes the first declared condition,
+    /// else the filter's fixed `match`. `None` when it names a condition the
+    /// filter does not offer.
+    fn split_condition<'r>(&self, raw: &'r str) -> Option<(&'r str, &'r str)> {
+        let offered = self.conditions();
+        match raw.split_once(':') {
+            Some((condition, value)) if !offered.is_empty() => offered
+                .iter()
+                .find(|c| **c == condition)
+                .map(|_| (condition, value)),
+            Some(_) => None,
+            None => Some((
+                match offered.first() {
+                    // The lifetime is the filter's, so name the constant.
+                    Some(first) => known_condition(first),
+                    None => known_condition(self.matching()),
+                },
+                raw,
+            )),
+        }
     }
 
     /// The column the filter compares: its `column`, or its own name.
@@ -2965,6 +3018,16 @@ pub(crate) enum FilterMatch {
     AtLeast(i64),
     /// This number or less.
     AtMost(i64),
+    /// A number from the first to the second, both counted.
+    Between(i64, i64),
+    /// Text from `from` up to, not counting, `before`; either end may be
+    /// open. Days and stored timestamps both sort as text.
+    TextRange {
+        /// The first value counted.
+        from: Option<String>,
+        /// The first value past the end.
+        before: Option<String>,
+    },
     /// Any of these values.
     AnyOf(Vec<String>),
     /// None of these values: rows holding another, or nothing.
@@ -3006,17 +3069,92 @@ fn filter_match(filter: &ListFilter, raw: &str) -> Option<FilterMatch> {
             }
         }
         "text" => Some(FilterMatch::Contains(raw.to_string())),
-        "number" => raw.parse::<i64>().ok().map(|n| match filter.matching() {
-            "at_least" => FilterMatch::AtLeast(n),
-            "at_most" => FilterMatch::AtMost(n),
-            _ => FilterMatch::Equals(n.into()),
-        }),
+        "number" => {
+            let whole = |v: &str| v.trim().parse::<i64>().ok();
+            let (condition, value) = filter.split_condition(raw)?;
+            match condition {
+                "between" => match value.split_once("..") {
+                    Some((a, b)) => match (whole(a), whole(b)) {
+                        (Some(a), Some(b)) => Some(FilterMatch::Between(a.min(b), a.max(b))),
+                        // One end given: an open range.
+                        (Some(a), None) if b.trim().is_empty() => Some(FilterMatch::AtLeast(a)),
+                        (None, Some(b)) if a.trim().is_empty() => Some(FilterMatch::AtMost(b)),
+                        _ => None,
+                    },
+                    None => None,
+                },
+                "at_least" => whole(value).map(FilterMatch::AtLeast),
+                "at_most" => whole(value).map(FilterMatch::AtMost),
+                _ => whole(value).map(|n| FilterMatch::Equals(n.into())),
+            }
+        }
         // A day, matched as a prefix so a date column and a stored timestamp
         // both answer. The shape is checked here, so the pattern that reaches
         // the query has nothing in it to escape.
-        "date" => is_iso_date(raw).then(|| FilterMatch::StartsWith(raw.to_string())),
+        "date" => {
+            let day = |v: &str| {
+                Some(v.trim())
+                    .filter(|v| is_iso_date(v))
+                    .map(str::to_string)
+            };
+            let (condition, value) = filter.split_condition(raw)?;
+            match condition {
+                "before" => day(value).map(|d| FilterMatch::TextRange {
+                    from: None,
+                    before: Some(d),
+                }),
+                "after" => day(value)
+                    .and_then(|d| next_day(&d))
+                    .map(|d| FilterMatch::TextRange {
+                        from: Some(d),
+                        before: None,
+                    }),
+                "between" => {
+                    let (a, b) = value.split_once("..")?;
+                    let (a, b) = match (day(a), day(b)) {
+                        (Some(a), Some(b)) if a > b => (Some(b), Some(a)),
+                        (None, None) => return None,
+                        (a_, b_)
+                            if (a_.is_none() && !a.trim().is_empty())
+                                || (b_.is_none() && !b.trim().is_empty()) =>
+                        {
+                            return None
+                        }
+                        ends => ends,
+                    };
+                    Some(FilterMatch::TextRange {
+                        from: a,
+                        before: match b {
+                            Some(b) => Some(next_day(&b)?),
+                            None => None,
+                        },
+                    })
+                }
+                _ => day(value).map(FilterMatch::StartsWith),
+            }
+        }
         _ => None,
     }
+}
+
+/// A condition's name as a constant, `equals` for anything unknown.
+fn known_condition(name: &str) -> &'static str {
+    match name {
+        "at_least" => "at_least",
+        "at_most" => "at_most",
+        "between" => "between",
+        "before" => "before",
+        "after" => "after",
+        _ => "equals",
+    }
+}
+
+/// The day after a `YYYY-MM-DD` day.
+fn next_day(day: &str) -> Option<String> {
+    chrono::NaiveDate::parse_from_str(day, "%Y-%m-%d")
+        .ok()?
+        .succ_opt()
+        .map(|d| d.to_string())
 }
 
 /// `YYYY-MM-DD`, and nothing else.
@@ -3088,6 +3226,17 @@ fn filter_condition(
             FilterMatch::StartsWith(prefix) => col.like(format!("{prefix}%")).into_condition(),
             FilterMatch::AtLeast(n) => col.gte(*n).into_condition(),
             FilterMatch::AtMost(n) => col.lte(*n).into_condition(),
+            FilterMatch::Between(low, high) => col.between(*low, *high).into_condition(),
+            FilterMatch::TextRange { from, before } => {
+                let mut range = sea_query::Condition::all();
+                if let Some(from) = from {
+                    range = range.add(col.clone().gte(from.as_str()));
+                }
+                if let Some(before) = before {
+                    range = range.add(col.lt(before.as_str()));
+                }
+                range
+            }
             FilterMatch::AnyOf(values) => col.is_in(values.clone()).into_condition(),
             FilterMatch::NoneOf(values) => sea_query::Condition::any()
                 .add(col.clone().is_not_in(values.clone()))
@@ -5244,6 +5393,15 @@ pub struct FilterView {
     /// What a `group` filter's button reads: "Any", the one chosen label, or
     /// how many are chosen.
     pub summary: String,
+    /// The conditions a `number` or `date` filter offers, the active one
+    /// marked; empty when the filter has one fixed condition.
+    pub conditions: Vec<FilterOptionView>,
+    /// The value without its condition: the first of two for `between`.
+    pub first: String,
+    /// The second value of `between`, else empty.
+    pub second: String,
+    /// The kind of input a filter with conditions draws: `number` or `date`.
+    pub range_type: String,
 }
 
 /// One choice in a rendered `select` or `group` filter.
@@ -5313,7 +5471,37 @@ fn filter_views(
                     .join(","),
                 _ => value,
             };
+            // A filter with conditions: the value apart from its condition.
+            let offered = f.conditions();
+            let (active, rest) = match offered.is_empty() {
+                true => ("", value.as_str()),
+                false => f
+                    .split_condition(&value)
+                    .unwrap_or((known_condition(offered[0]), "")),
+            };
+            let (first, second) = match active {
+                "between" => rest.split_once("..").unwrap_or((rest, "")),
+                _ => (rest, ""),
+            };
+            let (first, second) = (first.trim().to_string(), second.trim().to_string());
+            let conditions: Vec<FilterOptionView> = offered
+                .iter()
+                .map(|c| FilterOptionView {
+                    value: c.to_string(),
+                    label: shell.tt(&match (*c, f.filter_type.as_str()) {
+                        ("equals", "date") => laterite_core::t!("on"),
+                        ("equals", _) => laterite_core::t!("is"),
+                        ("at_least", _) => laterite_core::t!("at least"),
+                        ("at_most", _) => laterite_core::t!("at most"),
+                        ("before", _) => laterite_core::t!("before"),
+                        ("after", _) => laterite_core::t!("after"),
+                        _ => laterite_core::t!("between"),
+                    }),
+                    chosen: *c == active,
+                })
+                .collect();
             let input_type = match f.filter_type.as_str() {
+                _ if !conditions.is_empty() => "range",
                 "group" => "group",
                 "select" | "boolean" => "select",
                 "number" => "number",
@@ -5327,6 +5515,10 @@ fn filter_views(
                 options,
                 value,
                 summary,
+                conditions,
+                first,
+                second,
+                range_type: f.filter_type.clone(),
             }
         })
         .collect()
@@ -6220,6 +6412,64 @@ mod tests {
         assert!(registry["number"]
             .check(&serde_json::json!({ "decimals": "two" }))
             .is_err());
+    }
+
+    #[test]
+    fn a_filter_with_conditions_reads_the_condition_from_its_value() {
+        let number = ListFilter::of("views", "Views", "number")
+            .with_conditions(&["equals", "between", "at_least"]);
+        let m = |f: &ListFilter, raw: &str| filter_match(f, raw);
+        assert!(matches!(
+            m(&number, "between:5..2"),
+            Some(FilterMatch::Between(2, 5))
+        ));
+        assert!(matches!(
+            m(&number, "between:5.."),
+            Some(FilterMatch::AtLeast(5))
+        ));
+        assert!(matches!(
+            m(&number, "between:..9"),
+            Some(FilterMatch::AtMost(9))
+        ));
+        assert!(matches!(
+            m(&number, "at_least:3"),
+            Some(FilterMatch::AtLeast(3))
+        ));
+        assert!(
+            matches!(m(&number, "7"), Some(FilterMatch::Equals(_))),
+            "bare: the first"
+        );
+        assert!(
+            m(&number, "at_most:3").is_none(),
+            "a condition not offered is dropped"
+        );
+        assert!(m(&number, "between:a..b").is_none());
+        // Without conditions the fixed match stands and a prefix is refused.
+        let fixed = ListFilter::of("views", "Views", "number");
+        assert!(matches!(m(&fixed, "7"), Some(FilterMatch::Equals(_))));
+        assert!(m(&fixed, "at_least:7").is_none());
+
+        let date = ListFilter::of("created_at", "Created", "date")
+            .with_conditions(&["equals", "before", "after", "between"]);
+        let range = |raw: &str| match m(&date, raw) {
+            Some(FilterMatch::TextRange { from, before }) => (from, before),
+            _ => panic!("{raw}: not a range"),
+        };
+        let some = |s: &str| Some(s.to_string());
+        assert_eq!(range("before:2026-12-04"), (None, some("2026-12-04")));
+        assert_eq!(range("after:2026-12-31"), (some("2027-01-01"), None));
+        assert_eq!(
+            range("between:2026-12-10..2026-12-01"),
+            (some("2026-12-01"), some("2026-12-11")),
+            "both days counted, either order"
+        );
+        assert_eq!(range("between:2026-12-01.."), (some("2026-12-01"), None));
+        assert!(matches!(
+            m(&date, "2026-12-04"),
+            Some(FilterMatch::StartsWith(_))
+        ));
+        assert!(m(&date, "before:tomorrow").is_none());
+        assert!(m(&date, "between:2026-12-01..x").is_none());
     }
 
     #[tokio::test]

@@ -30,10 +30,11 @@ const SESSION_COOKIE: &str = "laterite_session";
 /// screen's page weight. Re-recorded 2026-12-03 for the media field's upload mode, which raised
 /// both again and each screen's page weight, and for the related record lock, which raised the
 /// script's ceiling, and for actions in place, which raised both and each screen's page weight,
-/// and for the group filter and the image column, which raised both.
+/// and for the group filter, the image column and filter conditions, which raised both and each
+/// screen's page weight.
 const ASSETS: &[(&str, usize, usize)] = &[
-    ("laterite.css", 111_183, 112_700),
-    ("laterite.js", 166_745, 168_300),
+    ("laterite.css", 112_025, 113_500),
+    ("laterite.js", 167_926, 169_500),
     ("theme-boot.js", 1_973, 4_000),
     ("vendor/htmx.min.js", 51_238, 56_000),
 ];
@@ -46,21 +47,21 @@ const SCREENS: &[Screen] = &[
         name: "list",
         path: "/admin/products",
         html: (25_096, 30_000),
-        weight: (368_883, 370_000),
+        weight: (370_906, 373_000),
         queries: (10, 12),
     },
     Screen {
         name: "form (new)",
         path: "/admin/products/new",
         html: (9_436, 12_000),
-        weight: (353_223, 354_500),
+        weight: (355_246, 357_500),
         queries: (7, 9),
     },
     Screen {
         name: "form (edit)",
         path: "/admin/products/1/edit",
         html: (9_441, 12_000),
-        weight: (353_228, 354_500),
+        weight: (355_251, 357_500),
         queries: (8, 10),
     },
 ];

@@ -24,6 +24,7 @@ versions follow [Semantic Versioning](https://semver.org/) as Cargo reads it: be
 
 ### Added
 
+- `conditions` on a `number` or `date` list filter lets its user pick equals, at least, at most, before, after or between.
 - A `group` list filter: several values ticked at once, from static options or an option source, with `mode: exclude`.
 - List columns `number`, `summary`, `image`, `relative` and `calendar`, and `format` (a strftime pattern) on `date`, `datetime` and `time`.
 - A list's `only` key (`only: { kind: artist }`) shows the rows holding those values, so several resources can share one table.

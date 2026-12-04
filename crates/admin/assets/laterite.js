@@ -1266,6 +1266,35 @@ window.lat.mediaPicker = function (opts) {
   };
 };
 
+// A number or date filter whose user picks the condition: the condition and
+// its one or two values gathered into the single value the list's query carries.
+window.lat.widget('range-filter', function (root) {
+  var condition = root.querySelector('[data-range-condition]');
+  var first = root.querySelector('[data-range-first]');
+  var second = root.querySelector('[data-range-second]');
+  var and = root.querySelector('[data-range-and]');
+  var value = root.querySelector('[data-range-value]');
+  if (!condition || !first || !second || !value) return;
+  function show() {
+    var two = condition.value === 'between';
+    second.hidden = !two;
+    if (and) and.hidden = !two;
+  }
+  function gather() {
+    show();
+    var a = first.value.trim();
+    var b = condition.value === 'between' ? second.value.trim() : '';
+    var out = '';
+    if (condition.value === 'between') { if (a || b) out = 'between:' + a + '..' + b; }
+    else if (a) out = condition.value + ':' + a;
+    value.value = out;
+    value.setAttribute('value', out);
+  }
+  // Before the list's own listener, so the query it sends holds the new value.
+  root.addEventListener('change', gather, true);
+  show();
+});
+
 // A list filter taking several values: ticks gathered into one value the
 // list's query carries, a search over the choices, and a button that says
 // what is chosen.

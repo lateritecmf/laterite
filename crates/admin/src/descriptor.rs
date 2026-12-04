@@ -142,8 +142,9 @@ fn check_type_keys(list: &ListConfig, form: Option<&FormConfig>) -> Result<(), S
         let declared: Option<&[&str]> = match filter.filter_type.as_str() {
             "select" => Some(&["options", "column", "related", "depends_on"]),
             "group" => Some(&["options", "column", "related", "mode"]),
-            "number" => Some(&["column", "related", "match"]),
-            "boolean" | "text" | "date" => Some(&["column", "related"]),
+            "number" => Some(&["column", "related", "match", "conditions"]),
+            "date" => Some(&["column", "related", "conditions"]),
+            "boolean" | "text" => Some(&["column", "related"]),
             _ => None,
         };
         if let Some(keys) = declared {

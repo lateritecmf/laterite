@@ -156,6 +156,17 @@
     </details>
     <input type="hidden" name="{{ f.param }}" value="{{ f.value }}" form="lat-list-query" data-group-value>
   </div>
+  {% else if f.input_type == "range" %}
+  <div class="lat-filterbar__filter lat-rangefilter" data-lat-widget="range-filter" role="group" aria-labelledby="lat-filter-{{ f.param }}-label">
+    <span class="lat-filterbar__label" id="lat-filter-{{ f.param }}-label">{{ f.label }}</span>
+    <select class="lat-input lat-select" aria-label="{{ shell.t("Condition") }}" data-range-condition>
+      {% for c in f.conditions %}<option value="{{ c.value }}"{% if c.chosen %} selected{% endif %}>{{ c.label }}</option>{% endfor %}
+    </select>
+    <input class="lat-input" type="{{ f.range_type }}" value="{{ f.first }}" aria-label="{{ f.label }}" data-range-first>
+    <span class="lat-rangefilter__and" data-range-and hidden>{{ shell.t("and") }}</span>
+    <input class="lat-input" type="{{ f.range_type }}" value="{{ f.second }}" aria-label="{{ shell.t("To") }}" data-range-second hidden>
+    <input type="hidden" name="{{ f.param }}" value="{{ f.value }}" form="lat-list-query" data-range-value>
+  </div>
   {% else %}
   <label class="lat-filterbar__filter">
     <span class="lat-filterbar__label">{{ f.label }}</span>

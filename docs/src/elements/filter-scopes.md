@@ -73,19 +73,36 @@ A text box | Rows containing the text, folded the way the search box folds.
 ```yaml
 filters:
   views: { type: number }
+  followers: { type: number, conditions: [at_least, at_most, between, equals] }
 ```
+
+Key | Default | Description
+--- | --- | ---
+`match` | `equals` | The one condition, when the filter offers no choice: `equals`, `at_least` or `at_most`.
+`conditions` | none | The conditions its user picks from, the first one selected: `equals`, `at_least`, `at_most`, `between`.
 
 Offers | Matches
 --- | ---
 A number box | Rows equal to the whole number. Anything else is dropped.
+With `conditions`, a condition picker and one box, two for `between` | Rows meeting the condition; `between` counts both ends, and one end left empty leaves that side open.
+
+The address carries the condition before the value: `?f_followers=between:1000..5000`, `?f_followers=at_least:1000`.
 
 ## date
 
 ```yaml
 filters:
   created_at: { type: date }
+  event_date: { type: date, conditions: [between, equals, before, after] }
 ```
+
+Key | Default | Description
+--- | --- | ---
+`conditions` | none | The conditions its user picks from, the first one selected: `equals`, `before`, `after`, `between`.
 
 Offers | Matches
 --- | ---
 A date picker | Rows on that `YYYY-MM-DD` day, whether the column holds a date or a timestamp.
+With `conditions`, a condition picker and one date, two for `between` | `before` and `after` leave the day itself out; `between` counts both days.
+
+The address carries the condition before the value: `?f_event_date=between:2026-12-04..2026-12-06`.
