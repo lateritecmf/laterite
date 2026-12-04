@@ -1699,6 +1699,7 @@ pub(crate) fn builtin_field_types() -> Vec<Arc<dyn FieldType>> {
         Arc::new(SectionField),
         Arc::new(DateField),
         Arc::new(DateTimeField),
+        Arc::new(TimeField),
         Arc::new(PasswordField),
         Arc::new(SensitiveField::new(Arc::new(
             laterite_core::Crypt::ephemeral(),
@@ -3024,6 +3025,116 @@ struct DateTimeTmpl<'a> {
     /// The stored instant to the minute, as UTC, for the control and the script.
     value: &'a str,
     required: bool,
+    /// The earliest and latest instants, to the minute as UTC; empty for none.
+    min: &'a str,
+    max: &'a str,
+    /// Shown and taken as UTC, whatever the browser's timezone.
+    utc: bool,
+}
+
+/// The limits and timezone of a date, time or date-and-time field.
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct WhenOptions {
+    /// The earliest value accepted.
+    #[serde(default)]
+    min: Option<String>,
+    /// The latest value accepted.
+    #[serde(default)]
+    max: Option<String>,
+    /// `utc` shows and takes a date-and-time as UTC; `local`, the default,
+    /// in the browser's timezone.
+    #[serde(default)]
+    timezone: Option<String>,
+    /// A time field's step in seconds.
+    #[serde(default)]
+    step: Option<u32>,
+}
+
+/// What a limit is written as, by field type.
+#[derive(Clone, Copy, PartialEq)]
+enum When {
+    Date,
+    Time,
+    DateTime,
+}
+
+impl WhenOptions {
+    fn resolve(raw: &serde_json::Value, kind: When) -> Result<ResolvedOptions, OptionsError> {
+        let opts: WhenOptions = match raw.is_null() {
+            true => WhenOptions::default(),
+            false => {
+                serde_json::from_value(raw.clone()).map_err(|e| OptionsError(e.to_string()))?
+            }
+        };
+        for (key, limit) in [("min", &opts.min), ("max", &opts.max)] {
+            if let Some(limit) = limit {
+                if Self::limit(limit, kind, chrono::Utc::now()).is_none() {
+                    return Err(OptionsError(format!(
+                        "`{key}: {limit}` is not {}",
+                        match kind {
+                            When::Date => "a `YYYY-MM-DD` date or `today`",
+                            When::Time => "an `HH:MM` time",
+                            When::DateTime => "a `YYYY-MM-DDTHH:MM` time in UTC or `now`",
+                        }
+                    )));
+                }
+            }
+        }
+        if let Some(zone) = opts.timezone.as_deref() {
+            if !matches!(zone, "utc" | "local") {
+                return Err(OptionsError(format!(
+                    "`timezone: {zone}` is `utc` or `local`"
+                )));
+            }
+        }
+        Ok(ResolvedOptions::new(opts))
+    }
+
+    /// A written limit as the text the stored value is compared with, and the
+    /// control's `min` or `max`: `today` and `now` are read at `now`.
+    fn limit(written: &str, kind: When, now: chrono::DateTime<chrono::Utc>) -> Option<String> {
+        let written = written.trim();
+        match kind {
+            When::Date if written == "today" => Some(now.format("%Y-%m-%d").to_string()),
+            When::Date => chrono::NaiveDate::parse_from_str(written, "%Y-%m-%d")
+                .ok()
+                .map(|d| d.to_string()),
+            When::Time => chrono::NaiveTime::parse_from_str(written, "%H:%M")
+                .ok()
+                .map(|t| t.format("%H:%M").to_string()),
+            When::DateTime if written == "now" => Some(now.format("%Y-%m-%dT%H:%M").to_string()),
+            When::DateTime => chrono::NaiveDateTime::parse_from_str(written, "%Y-%m-%dT%H:%M")
+                .ok()
+                .map(|t| t.format("%Y-%m-%dT%H:%M").to_string()),
+        }
+    }
+
+    /// The limits as text, read now.
+    fn limits(&self, kind: When) -> (String, String) {
+        let now = chrono::Utc::now();
+        let read = |limit: &Option<String>| {
+            limit
+                .as_deref()
+                .and_then(|l| Self::limit(l, kind, now))
+                .unwrap_or_default()
+        };
+        (read(&self.min), read(&self.max))
+    }
+
+    /// Refuses `value`, comparable text of the same shape as the limits, when
+    /// it falls outside them.
+    fn within(&self, value: &str, kind: When) -> Result<(), String> {
+        let (min, max) = self.limits(kind);
+        let said = |limit: &str| limit.replace('T', " ");
+        if !min.is_empty() && value < min.as_str() {
+            return Err(format!("Choose {} or later.", said(&min)));
+        }
+        if !max.is_empty() && value > max.as_str() {
+            return Err(format!("Choose {} or earlier.", said(&max)));
+        }
+        Ok(())
+    }
 }
 
 /// A moment: a date and a time, stored as UTC (RFC 3339, microseconds).
@@ -3071,20 +3182,35 @@ impl FieldType for DateTimeField {
         "datetime"
     }
     fn option_keys(&self, _raw: &serde_json::Value) -> Option<Vec<String>> {
-        keys(&[])
+        keys(&["min", "max", "timezone"])
+    }
+    fn resolve_options(
+        &self,
+        raw: &serde_json::Value,
+        _types: &FieldRegistry,
+    ) -> Result<ResolvedOptions, OptionsError> {
+        WhenOptions::resolve(raw, When::DateTime)
     }
 
     fn to_attr(
         &self,
         field: &SubmittedField<'_>,
-        _opts: &ResolvedOptions,
+        opts: &ResolvedOptions,
         _mode: Mode,
     ) -> Result<Option<AttrValue>, String> {
         if field.value().is_none() && !field.all().contains_key(&format!("{}__utc", field.name())) {
             return Ok(None);
         }
         Ok(Some(match Self::instant(field)? {
-            Some(instant) => AttrValue::Text(instant),
+            Some(instant) => {
+                if let Some(when) = opts.get::<WhenOptions>() {
+                    when.within(
+                        &instant.chars().take(16).collect::<String>(),
+                        When::DateTime,
+                    )?;
+                }
+                AttrValue::Text(instant)
+            }
             None => AttrValue::Null,
         }))
     }
@@ -3102,7 +3228,9 @@ impl FieldType for DateTimeField {
     }
 
     fn view_model(&self, cx: &FieldCx<'_>) -> FieldVm {
-        scalar_vm("datetime", cx)
+        let mut vm = scalar_vm("datetime", cx);
+        vm.data = when_data(cx.opts, When::DateTime);
+        vm
     }
 
     fn assets(&self, _opts: &ResolvedOptions) -> Vec<&'static str> {
@@ -3115,6 +3243,100 @@ impl FieldType for DateTimeField {
             id: &vm.id,
             value: vm.value.as_text(),
             required: vm.required,
+            min: vm.data["min"].as_str().unwrap_or_default(),
+            max: vm.data["max"].as_str().unwrap_or_default(),
+            utc: vm.data["utc"].as_bool().unwrap_or(false),
+        })
+        .unwrap_or_default()
+    }
+}
+
+/// A date, time or date-and-time field's limits, for its control.
+fn when_data(opts: &ResolvedOptions, kind: When) -> serde_json::Value {
+    let Some(when) = opts.get::<WhenOptions>() else {
+        return serde_json::Value::Null;
+    };
+    let (min, max) = when.limits(kind);
+    serde_json::json!({
+        "min": min,
+        "max": max,
+        "utc": when.timezone.as_deref() == Some("utc"),
+        "step": when.step.unwrap_or(0),
+    })
+}
+
+#[derive(Template)]
+#[template(path = "fields/time.html")]
+struct TimeTmpl<'a> {
+    name: &'a str,
+    id: &'a str,
+    value: &'a str,
+    required: bool,
+    min: &'a str,
+    max: &'a str,
+    step: u64,
+}
+
+/// A time of day, stored as `HH:MM` (`HH:MM:SS` when its step asks for seconds).
+pub(crate) struct TimeField;
+
+impl FieldType for TimeField {
+    fn view_key(&self) -> &'static str {
+        "time"
+    }
+    fn option_keys(&self, _raw: &serde_json::Value) -> Option<Vec<String>> {
+        keys(&["min", "max", "step"])
+    }
+    fn resolve_options(
+        &self,
+        raw: &serde_json::Value,
+        _types: &FieldRegistry,
+    ) -> Result<ResolvedOptions, OptionsError> {
+        WhenOptions::resolve(raw, When::Time)
+    }
+
+    fn to_attr(
+        &self,
+        field: &SubmittedField<'_>,
+        opts: &ResolvedOptions,
+        _mode: Mode,
+    ) -> Result<Option<AttrValue>, String> {
+        let Some(typed) = field.value().map(str::trim) else {
+            return Ok(None);
+        };
+        if typed.is_empty() {
+            return Ok(Some(AttrValue::Null));
+        }
+        let time = ["%H:%M", "%H:%M:%S"]
+            .iter()
+            .find_map(|f| chrono::NaiveTime::parse_from_str(typed, f).ok())
+            .ok_or_else(|| "Choose a time.".to_string())?;
+        let when = opts.get::<WhenOptions>();
+        if let Some(when) = when {
+            when.within(&time.format("%H:%M").to_string(), When::Time)?;
+        }
+        let seconds = when.and_then(|w| w.step).is_some_and(|s| s % 60 != 0);
+        Ok(Some(AttrValue::Text(match seconds {
+            true => time.format("%H:%M:%S").to_string(),
+            false => time.format("%H:%M").to_string(),
+        })))
+    }
+
+    fn view_model(&self, cx: &FieldCx<'_>) -> FieldVm {
+        let mut vm = scalar_vm("time", cx);
+        vm.data = when_data(cx.opts, When::Time);
+        vm
+    }
+
+    fn render_default(&self, vm: &FieldVm) -> Markup {
+        Markup::from_template(&TimeTmpl {
+            name: &vm.name,
+            id: &vm.id,
+            value: vm.value.as_text(),
+            required: vm.required,
+            min: vm.data["min"].as_str().unwrap_or_default(),
+            max: vm.data["max"].as_str().unwrap_or_default(),
+            step: vm.data["step"].as_u64().unwrap_or(0),
         })
         .unwrap_or_default()
     }
@@ -3127,6 +3349,8 @@ struct DateTmpl<'a> {
     id: &'a str,
     value: &'a str,
     required: bool,
+    min: &'a str,
+    max: &'a str,
 }
 
 /// A calendar date.
@@ -3141,7 +3365,14 @@ impl FieldType for DateField {
         "date"
     }
     fn option_keys(&self, _raw: &serde_json::Value) -> Option<Vec<String>> {
-        keys(&[])
+        keys(&["min", "max"])
+    }
+    fn resolve_options(
+        &self,
+        raw: &serde_json::Value,
+        _types: &FieldRegistry,
+    ) -> Result<ResolvedOptions, OptionsError> {
+        WhenOptions::resolve(raw, When::Date)
     }
 
     fn intrinsic_rules(&self, _opts: &ResolvedOptions) -> Vec<Rule> {
@@ -3151,13 +3382,22 @@ impl FieldType for DateField {
     fn to_attr(
         &self,
         field: &SubmittedField<'_>,
-        _opts: &ResolvedOptions,
+        opts: &ResolvedOptions,
         _mode: Mode,
     ) -> Result<Option<AttrValue>, String> {
-        Ok(field.value().map(|v| match v.trim() {
-            "" => AttrValue::Null,
-            date => AttrValue::Text(date.to_string()),
-        }))
+        let Some(typed) = field.value().map(str::trim) else {
+            return Ok(None);
+        };
+        if typed.is_empty() {
+            return Ok(Some(AttrValue::Null));
+        }
+        // A value that is no date is left for the date rule to refuse.
+        if let Some(when) = opts.get::<WhenOptions>() {
+            if chrono::NaiveDate::parse_from_str(typed, "%Y-%m-%d").is_ok() {
+                when.within(typed, When::Date)?;
+            }
+        }
+        Ok(Some(AttrValue::Text(typed.to_string())))
     }
 
     fn to_control(&self, stored: Option<&str>, _opts: &ResolvedOptions) -> String {
@@ -3172,7 +3412,9 @@ impl FieldType for DateField {
     }
 
     fn view_model(&self, cx: &FieldCx<'_>) -> FieldVm {
-        scalar_vm("date", cx)
+        let mut vm = scalar_vm("date", cx);
+        vm.data = when_data(cx.opts, When::Date);
+        vm
     }
 
     fn render_default(&self, vm: &FieldVm) -> Markup {
@@ -3181,6 +3423,8 @@ impl FieldType for DateField {
             id: &vm.id,
             value: vm.value.as_text(),
             required: vm.required,
+            min: vm.data["min"].as_str().unwrap_or_default(),
+            max: vm.data["max"].as_str().unwrap_or_default(),
         })
         .unwrap_or_default()
     }
@@ -4879,6 +5123,71 @@ mod save_contract_tests {
             assert!(f.to_control(Some(off), &none()).is_empty(), "{off} is off");
         }
         assert!(f.to_control(None, &none()).is_empty());
+    }
+
+    #[test]
+    fn dates_and_times_keep_within_their_limits() {
+        let registry = FieldRegistry::default();
+        let send = |f: &dyn FieldType, opts: serde_json::Value, v: &str| {
+            let opts = f.resolve_options(&opts, &registry).map_err(|e| e.0)?;
+            f.to_attr(
+                &SubmittedField::new("f", &one(Some(v))),
+                &opts,
+                Mode::Create,
+            )
+        };
+        let limits = serde_json::json!({ "min": "2026-12-01", "max": "2026-12-31" });
+        assert!(send(&DateField, limits.clone(), "2026-12-01").is_ok());
+        assert!(send(&DateField, limits.clone(), "2026-11-30").is_err());
+        assert!(send(&DateField, limits.clone(), "2027-01-01").is_err());
+        assert!(send(&DateField, limits, "").is_ok(), "blank clears");
+        assert!(send(
+            &DateField,
+            serde_json::json!({ "min": "today" }),
+            "2020-01-01"
+        )
+        .is_err());
+        assert!(send(
+            &DateField,
+            serde_json::json!({ "min": "soon" }),
+            "2026-12-01"
+        )
+        .is_err());
+
+        let hours = serde_json::json!({ "min": "09:00", "max": "17:30" });
+        let stored = |v: &str| match send(&TimeField, hours.clone(), v) {
+            Ok(Some(AttrValue::Text(t))) => t,
+            other => panic!("{v}: {}", other.is_ok()),
+        };
+        assert_eq!(stored("09:00"), "09:00");
+        assert_eq!(
+            stored("17:30:00"),
+            "17:30",
+            "seconds dropped unless the step asks"
+        );
+        assert!(send(&TimeField, hours.clone(), "08:59").is_err());
+        assert!(send(&TimeField, hours.clone(), "18:00").is_err());
+        assert!(send(&TimeField, hours, "noon").is_err());
+        assert!(matches!(
+            send(&TimeField, serde_json::json!({ "step": 1 }), "09:00:05"),
+            Ok(Some(AttrValue::Text(t))) if t == "09:00:05"
+        ));
+
+        let window = serde_json::json!({ "min": "2026-12-01T10:00", "timezone": "utc" });
+        assert!(send(&DateTimeField, window.clone(), "2026-12-01T10:00").is_ok());
+        assert!(send(&DateTimeField, window, "2026-12-01T09:59").is_err());
+        assert!(send(
+            &DateTimeField,
+            serde_json::json!({ "timezone": "mars" }),
+            "2026-12-01T10:00"
+        )
+        .is_err());
+        assert!(send(
+            &DateTimeField,
+            serde_json::json!({ "max": "now" }),
+            "2999-01-01T00:00"
+        )
+        .is_err());
     }
 
     #[test]

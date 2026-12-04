@@ -2084,19 +2084,28 @@ fn declared_record(
     form: &PreparedForm,
     data: &HashMap<String, String>,
     mode: Mode,
-) -> Result<Record, String> {
+) -> Result<Record, ErrorBag> {
     let mut rec = Record::new(&form.config.entity);
+    // A value its field type refuses is that field's error, shown on it.
+    let mut refused = ErrorBag::default();
     for (field, prepared) in form.config.fields.iter().zip(&form.fields) {
         if field.related.is_some() {
             continue;
         }
         let submitted = crate::field::SubmittedField::new(&field.name, data);
-        if let Some(value) = prepared
+        match prepared
             .field_type
-            .to_attr(&submitted, &prepared.opts, mode)?
+            .to_attr(&submitted, &prepared.opts, mode)
         {
-            rec.set(field.name.clone(), value);
+            Ok(Some(value)) => {
+                rec.set(field.name.clone(), value);
+            }
+            Ok(None) => {}
+            Err(message) => refused.add(&field.name, message.into()),
         }
+    }
+    if !refused.is_empty() {
+        return Err(refused);
     }
     Ok(rec)
 }
@@ -2494,10 +2503,7 @@ async fn prepare(
     if !bag.is_empty() {
         return Err(SaveError::Invalid(bag));
     }
-    let mut rec = declared_record(form, data, mode).map_err(|e| {
-        tracing::error!(entity = %form.config.entity, error = %e, "preparing the write failed");
-        SaveError::Failed(e)
-    })?;
+    let mut rec = declared_record(form, data, mode).map_err(SaveError::Invalid)?;
     if let Some(n) = id.and_then(|id| id.parse::<i64>().ok()) {
         rec.set_id(n);
     }

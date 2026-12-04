@@ -224,19 +224,44 @@ fields:
 ```yaml
 fields:
   published_at: { type: date }
+  starts_on: { type: date, min: today, max: "2027-12-31" }
 ```
 
-No keys. The value must be a date.
+Key | Description
+--- | ---
+`min`, `max` | The earliest and latest date taken: `YYYY-MM-DD`, or `today`.
+
+The value must be a date.
 
 ## datetime
 
 ```yaml
 fields:
   publish_at: { type: datetime }
+  doors_at: { type: datetime, min: now, timezone: utc }
 ```
 
-No keys. Stores a moment as UTC (`2026-12-01T13:00:00.000000Z`). The picker shows it, and takes
-it, in the browser's timezone; without a script the typed time is read as UTC.
+Key | Default | Description
+--- | --- | ---
+`min`, `max` | none | The earliest and latest moment taken: `YYYY-MM-DDTHH:MM` in UTC, or `now`.
+`timezone` | `local` | `local` shows and takes the time in the browser's timezone; `utc` in UTC.
+
+Stores a moment as UTC (`2026-12-01T13:00:00.000000Z`). Without a script the typed time is read as UTC.
+
+## time
+
+```yaml
+fields:
+  opens_at: { type: time }
+  last_entry: { type: time, min: "18:00", max: "23:30", step: 900 }
+```
+
+Key | Default | Description
+--- | --- | ---
+`min`, `max` | none | The earliest and latest time taken, as `HH:MM`.
+`step` | `60` | The picker's step in seconds. A step that is not whole minutes stores seconds too.
+
+Stores a time of day as `HH:MM`.
 
 ## password
 
