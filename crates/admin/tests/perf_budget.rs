@@ -31,8 +31,8 @@ const SESSION_COOKIE: &str = "laterite_session";
 /// both again and each screen's page weight, and for the related record lock, which raised the
 /// script's ceiling, and for actions in place, which raised both and each screen's page weight.
 const ASSETS: &[(&str, usize, usize)] = &[
-    ("laterite.css", 109_581, 111_000),
-    ("laterite.js", 161_999, 164_000),
+    ("laterite.css", 109_539, 111_000),
+    ("laterite.js", 163_573, 164_000),
     ("theme-boot.js", 1_973, 4_000),
     ("vendor/htmx.min.js", 51_238, 56_000),
 ];
@@ -45,21 +45,21 @@ const SCREENS: &[Screen] = &[
         name: "list",
         path: "/admin/products",
         html: (25_096, 30_000),
-        weight: (362_535, 366_000),
+        weight: (364_067, 366_000),
         queries: (10, 12),
     },
     Screen {
         name: "form (new)",
         path: "/admin/products/new",
         html: (9_436, 12_000),
-        weight: (346_875, 350_000),
+        weight: (348_407, 350_000),
         queries: (7, 9),
     },
     Screen {
         name: "form (edit)",
         path: "/admin/products/1/edit",
         html: (9_441, 12_000),
-        weight: (346_880, 350_000),
+        weight: (348_412, 350_000),
         queries: (8, 10),
     },
 ];

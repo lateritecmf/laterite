@@ -1248,17 +1248,53 @@ window.lat.mediaPicker = function (opts) {
 window.lat.widget('related-lock', function (root) {
   var edit = root.querySelector('[data-related-edit]');
   if (!edit) return;
-  edit.addEventListener('click', function () {
+  function all() {
     var scope = root.closest('form') || document;
-    var first = null;
-    scope.querySelectorAll('[data-lat-widget="related-lock"][data-related="' + root.getAttribute('data-related') + '"]').forEach(function (one) {
+    return scope.querySelectorAll('[data-lat-widget="related-lock"][data-related="' + root.getAttribute('data-related') + '"]');
+  }
+  function controls(body) {
+    return body ? body.querySelectorAll('input:not([type=hidden]),select,textarea') : [];
+  }
+  // Unlocks or locks every field of the record; `back` puts the first values back.
+  function set(open, back) {
+    all().forEach(function (one) {
       var body = one.querySelector('[data-related-body]');
-      if (body) { body.removeAttribute('inert'); body.removeAttribute('aria-disabled'); body.classList.remove('lat-field__locked'); }
       var button = one.querySelector('[data-related-edit]');
-      if (button) button.hidden = true;
-      if (one === root && body) first = body.querySelector('input:not([type=hidden]),select,textarea');
+      if (!body || !button) return;
+      controls(body).forEach(function (c) {
+        if (open) c.setAttribute('data-related-was', c.value);
+        else if (back && c.hasAttribute('data-related-was')) {
+          c.value = c.getAttribute('data-related-was');
+          c.dispatchEvent(new Event('change', { bubbles: true }));
+        }
+      });
+      if (open) { body.removeAttribute('inert'); body.removeAttribute('aria-disabled'); }
+      else { body.setAttribute('inert', ''); body.setAttribute('aria-disabled', 'true'); }
+      body.classList.toggle('lat-field__locked', !open);
+      one.classList.toggle('is-editing', open);
+      button.setAttribute('aria-pressed', open ? 'true' : 'false');
+      var label = button.getAttribute(open ? 'data-label-done' : 'data-label-edit');
+      button.setAttribute('aria-label', label);
+      button.setAttribute('data-lat-tooltip', label);
+      button.querySelector('[data-related-pencil]').hidden = open;
+      button.querySelector('[data-related-tick]').hidden = !open;
     });
-    if (first) first.focus();
+    window.lat.emit(root, open ? 'related:unlocked' : 'related:locked', { name: root.getAttribute('data-related') });
+  }
+  edit.addEventListener('click', function () {
+    var open = !root.classList.contains('is-editing');
+    set(open, false);
+    if (open) {
+      var first = controls(root.querySelector('[data-related-body]'))[0];
+      if (first) first.focus();
+    }
+  });
+  // Escape gives the edit up: the first values come back and the fields lock.
+  root.addEventListener('keydown', function (e) {
+    if (e.key !== 'Escape' || !root.classList.contains('is-editing')) return;
+    e.stopPropagation();
+    set(false, true);
+    edit.focus();
   });
 });
 

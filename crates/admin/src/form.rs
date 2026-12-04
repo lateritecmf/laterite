@@ -3395,9 +3395,10 @@ fn related_marker(name: &str) -> String {
     format!("__related.{name}")
 }
 
-/// A related record's field as the edit form first shows it: locked, with a
-/// button that unlocks every field of that record and, when the record has a
-/// screen the person may open, a link to it in a new tab.
+/// A related record's field as the edit form first shows it: locked, closed
+/// at its end by a button that unlocks every field of that record (and turns
+/// into a tick that locks them again) and, when the record has a screen the
+/// person may open, a link to it in a new tab.
 fn related_lock(
     state: &AdminState,
     shell: &crate::Shell,
@@ -3419,11 +3420,12 @@ fn related_lock(
         "Edit. This changes the {what} itself, wherever it is used.",
         what = what.clone()
     ));
+    let done = shell.tt(&t!("Done. The change is kept when the form is saved."));
     let open = link
         .map(|link| {
             let label = shell.tt(&t!("Open the {what} in a new tab", what = what.clone()));
             format!(
-                r#"<a class="lat-related__tool" href="{path}/{id}/edit" target="_blank" rel="noopener" aria-label="{label}" data-lat-tooltip="{label}">{icon}</a>"#,
+                r#"<a class="lat-input-group__btn lat-related__btn" href="{path}/{id}/edit" target="_blank" rel="noopener" aria-label="{label}" data-lat-tooltip="{label}">{icon}</a>"#,
                 path = escape_attr(&link.base_path),
                 id = escape_attr(id),
                 label = escape_attr(&label),
@@ -3431,11 +3433,15 @@ fn related_lock(
             )
         })
         .unwrap_or_default();
+    // The buttons close the field, as an input group does: the pencil unlocks
+    // and becomes a tick, which locks again.
     format!(
-        r#"<div class="lat-related" data-lat-widget="related-lock" data-related="{name}"><span class="lat-related__tools"><button type="button" class="lat-related__tool" data-related-edit aria-label="{edit}" data-lat-tooltip="{edit}">{pencil}</button>{open}</span><div class="lat-field__locked" inert aria-disabled="true" data-related-body>{control}</div></div>"#,
+        r#"<div class="lat-related lat-input-group" data-lat-widget="related-lock" data-related="{name}"><div class="lat-related__body lat-field__locked" inert aria-disabled="true" data-related-body>{control}</div><button type="button" class="lat-input-group__btn lat-related__btn" data-related-edit aria-label="{edit}" data-lat-tooltip="{edit}" data-label-edit="{edit}" data-label-done="{done}" aria-pressed="false"><span data-related-pencil>{pencil}</span><span data-related-tick hidden>{tick}</span></button>{open}</div>"#,
         name = escape_attr(name),
         edit = escape_attr(&edit),
+        done = escape_attr(&done),
         pencil = shell.icon("pencil"),
+        tick = shell.icon("check"),
     )
 }
 

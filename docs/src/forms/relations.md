@@ -148,7 +148,7 @@ form.related.insert("address".into(), RelatedRecord::belongs_to("addresses", "ad
 `id_field` | The related table's id column; default `id`
 `timestamps` | `true`: the related row's `created_at` and `updated_at` are stamped as it is written
 `optional` | Belongs-to, `true`: with every field of it empty no record is made, and one already there is let go (this record's column is cleared, the related row stays)
-`lock` | Whether a record already there shows its fields locked on the edit form, with a button that unlocks them and a link that opens the record in a new tab. Default: `true` for belongs-to, `false` for has-one
+`lock` | Whether a record already there shows its fields locked on the edit form, closed at the end by a button that unlocks them, then locks them again, and a link that opens the record in a new tab. Escape puts the values back. Default: `true` for belongs-to, `false` for has-one
 
 Step of a save | Writes
 --- | ---
