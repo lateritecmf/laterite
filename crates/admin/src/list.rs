@@ -2040,6 +2040,10 @@ pub struct ListConfig {
     pub per_page_options: Vec<i64>,
     /// Shown when the list has no records at all. `None` shows "No records yet."
     pub no_records_message: Option<Text>,
+    /// Constant column values every row must hold: the list shows only those
+    /// rows, and its count and export follow. Several resources over one
+    /// entity each name their own.
+    pub only: std::collections::BTreeMap<String, String>,
     /// What clicking a row does. Default `open`: the row opens its record when
     /// the list has an `edit_base`.
     pub row_click: RowClick,
@@ -2328,6 +2332,7 @@ impl Default for ListConfig {
             search: SearchConfig::default(),
             per_page_options: Vec::new(),
             no_records_message: None,
+            only: std::collections::BTreeMap::new(),
             row_click: RowClick::Open,
             preview: false,
             preview_only: false,
@@ -2732,6 +2737,22 @@ fn sort_expr(config: &ListConfig, field: &str) -> SimpleExpr {
     }
 }
 
+/// The list's `only` values as conditions, compared as text so a number
+/// column and a text column read alike.
+fn only_conditions(config: &ListConfig, backend: DbBackend) -> Vec<SimpleExpr> {
+    let cast = Alias::new(text_cast(backend));
+    config
+        .only
+        .iter()
+        .filter(|(column, _)| valid_ident(column))
+        .map(|(column, value)| {
+            Expr::col((Alias::new(&config.entity), Alias::new(column)))
+                .cast_as(cast.clone())
+                .eq(value.as_str())
+        })
+        .collect()
+}
+
 /// What narrows a list to one parent record's rows: a relation section sets
 /// it per request.
 #[derive(Clone, Debug)]
@@ -2881,6 +2902,7 @@ pub(crate) async fn query(
         || !config.related.values().all(|r| r.idents_valid())
         || !config.filters.iter().all(|f| valid_ident(&f.field))
         || !config.scope.iter().all(Scope::idents_valid)
+        || !config.only.keys().all(|c| valid_ident(c))
     {
         anyhow::bail!("invalid identifier in list config for '{}'", config.entity);
     }
@@ -2963,6 +2985,9 @@ pub(crate) async fn query(
         if let Some(scope) = &config.scope {
             select.and_where(scope.condition(db.backend, &config.id_field));
         }
+        for cond in only_conditions(config, db.backend) {
+            select.and_where(cond);
+        }
         scope_select(&mut select, db.backend, &config.entity, req);
         build(db.backend, select)
     };
@@ -2984,6 +3009,9 @@ pub(crate) async fn query(
         }
         if let Some(scope) = &config.scope {
             count.and_where(scope.condition(db.backend, &config.id_field));
+        }
+        for cond in only_conditions(config, db.backend) {
+            count.and_where(cond);
         }
         scope_select(&mut count, db.backend, &config.entity, req);
         build(db.backend, count)
@@ -3892,6 +3920,9 @@ async fn ordered_keys(
             .order_by(Alias::new(&config.id_field), Order::Asc);
         if let Some(scope) = &config.scope {
             select.and_where(scope.condition(db.backend, &config.id_field));
+        }
+        for cond in only_conditions(config, db.backend) {
+            select.and_where(cond);
         }
         build(db.backend, select)
     };
@@ -5551,6 +5582,21 @@ mod tests {
         assert_eq!(
             total_with(&db, &c, &filter_params(&[("f_is_superuser", "0")])).await,
             2
+        );
+    }
+
+    #[tokio::test]
+    async fn only_keeps_the_rows_holding_its_values() {
+        let (db, _guard) = test_db().await;
+        seed_users(&db).await;
+        let mut c = config();
+        c.only.insert("is_superuser".into(), "1".into());
+
+        assert_eq!(total_with(&db, &c, &filter_params(&[])).await, 1);
+        // A filter narrows within it, never past it.
+        assert_eq!(
+            total_with(&db, &c, &filter_params(&[("f_is_superuser", "0")])).await,
+            0
         );
     }
 

@@ -51,6 +51,7 @@ Key | Default | Description
 `search` | on | The search box; keys below.
 `filters` | none | Filters above the table, keyed by field name. See [Filters](filters.md).
 `no_records_message` | "No records yet." | Shown when the list has no records at all.
+`only` | none | Column values every row holds, as `{ kind: artist }`: the list, its count and its export show those rows alone.
 `row_click` | `open` | Where a click on a row goes: `open` (the record's edit page), `preview` (its [preview](../forms/form-descriptor.md#preview-a-record)), `none`, or an address pattern. See below.
 `remember` | `true` | The sort, search, filters and page a user last used come back when they return.
 `reorder` | off | `true` orders rows by `sort_order`; `{ column: position }` names the column. See [Trees and Reordering](structures.md).

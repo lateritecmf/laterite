@@ -24,6 +24,7 @@ versions follow [Semantic Versioning](https://semver.org/) as Cargo reads it: be
 
 ### Added
 
+- A list's `only` key (`only: { kind: artist }`) shows the rows holding those values, so several resources can share one table.
 - `data-lat-inline-save` on a region keeps a form saved inside it on the page and announces `lat:inline-saved`, for a record edited inside another's screen.
 - A `media` field with `library: false` uploads files onto the record, outside the library, with `accept`, `max_size` and `disk`; `/admin/developer/field-types` shows it.
 - `backend.max_upload_mb` (default `256`) sets the largest upload the admin takes.
