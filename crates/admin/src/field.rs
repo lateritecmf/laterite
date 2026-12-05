@@ -1697,6 +1697,9 @@ pub(crate) fn builtin_field_types() -> Vec<Arc<dyn FieldType>> {
         Arc::new(TagListField),
         Arc::new(SwitchField),
         Arc::new(SectionField),
+        Arc::new(RulerField),
+        Arc::new(HintField),
+        Arc::new(PartialField),
         Arc::new(DateField),
         Arc::new(DateTimeField),
         Arc::new(TimeField),
@@ -2987,7 +2990,8 @@ impl FieldType for SectionField {
     }
 
     fn option_keys(&self, _raw: &serde_json::Value) -> Option<Vec<String>> {
-        keys(&[])
+        // `display: simple` draws a plain line in place of a heading.
+        keys(&["display"])
     }
 
     fn stores(&self) -> bool {
@@ -3013,6 +3017,202 @@ impl FieldType for SectionField {
 
     fn render_default(&self, _vm: &FieldVm) -> Markup {
         // The wrapper renders the heading and the help; there is no control.
+        Markup::default()
+    }
+}
+
+/// A horizontal rule between fields. Nothing is stored or submitted.
+pub(crate) struct RulerField;
+
+impl FieldType for RulerField {
+    fn view_key(&self) -> &'static str {
+        "ruler"
+    }
+
+    fn option_keys(&self, _raw: &serde_json::Value) -> Option<Vec<String>> {
+        keys(&[])
+    }
+
+    fn stores(&self) -> bool {
+        false
+    }
+
+    fn to_attr(
+        &self,
+        _field: &SubmittedField<'_>,
+        _opts: &ResolvedOptions,
+        _mode: Mode,
+    ) -> Result<Option<AttrValue>, String> {
+        Ok(None)
+    }
+
+    fn to_control(&self, _stored: Option<&str>, _opts: &ResolvedOptions) -> String {
+        String::new()
+    }
+
+    fn view_model(&self, cx: &FieldCx<'_>) -> FieldVm {
+        scalar_vm("ruler", cx)
+    }
+
+    fn render_default(&self, _vm: &FieldVm) -> Markup {
+        Markup::from_override(r#"<hr class="lat-ruler">"#.to_string())
+    }
+}
+
+/// What a hint is about, which colours it.
+const HINT_MODES: [&str; 5] = ["tip", "info", "warning", "danger", "success"];
+
+/// A hint's options: its tone and its words.
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct HintOptions {
+    /// `tip` (the default), `info`, `warning`, `danger` or `success`.
+    #[serde(default)]
+    mode: Option<String>,
+    /// The hint's words.
+    #[serde(default)]
+    text: Option<String>,
+    /// A title above the words.
+    #[serde(default)]
+    title: Option<String>,
+}
+
+/// A callout among the fields: a title and some words in a tone. Nothing is
+/// stored or submitted.
+pub(crate) struct HintField;
+
+impl FieldType for HintField {
+    fn view_key(&self) -> &'static str {
+        "hint"
+    }
+
+    fn option_keys(&self, _raw: &serde_json::Value) -> Option<Vec<String>> {
+        keys(&["mode", "text", "title"])
+    }
+
+    fn resolve_options(
+        &self,
+        raw: &serde_json::Value,
+        _types: &FieldRegistry,
+    ) -> Result<ResolvedOptions, OptionsError> {
+        let opts: HintOptions = match raw {
+            serde_json::Value::Null => HintOptions::default(),
+            raw => serde_json::from_value(raw.clone()).map_err(|e| OptionsError(e.to_string()))?,
+        };
+        if let Some(mode) = &opts.mode {
+            if !HINT_MODES.contains(&mode.as_str()) {
+                return Err(OptionsError(format!(
+                    "`mode: {mode}` is not one of {}",
+                    HINT_MODES.join(", ")
+                )));
+            }
+        }
+        if opts
+            .text
+            .as_deref()
+            .is_none_or(|text| text.trim().is_empty())
+        {
+            return Err(OptionsError("a hint needs `text`".into()));
+        }
+        Ok(ResolvedOptions::new(opts))
+    }
+
+    fn stores(&self) -> bool {
+        false
+    }
+
+    fn to_attr(
+        &self,
+        _field: &SubmittedField<'_>,
+        _opts: &ResolvedOptions,
+        _mode: Mode,
+    ) -> Result<Option<AttrValue>, String> {
+        Ok(None)
+    }
+
+    fn to_control(&self, _stored: Option<&str>, _opts: &ResolvedOptions) -> String {
+        String::new()
+    }
+
+    fn view_model(&self, cx: &FieldCx<'_>) -> FieldVm {
+        let opts = cx.opts.get::<HintOptions>().cloned().unwrap_or_default();
+        let said = |text: &Option<String>| {
+            text.as_ref()
+                .map(|text| cx.i18n.t(&laterite_core::Text::dynamic(text.clone())))
+                .unwrap_or_default()
+        };
+        let mut vm = scalar_vm("hint", cx);
+        vm.data = serde_json::json!({
+            "mode": opts.mode.as_deref().unwrap_or("tip"),
+            "title": said(&opts.title),
+            "text": said(&opts.text),
+        });
+        vm
+    }
+
+    fn render_default(&self, vm: &FieldVm) -> Markup {
+        let part = |key: &str| {
+            crate::form::escape_attr(vm.data.get(key).and_then(|v| v.as_str()).unwrap_or(""))
+        };
+        let title = match part("title") {
+            title if title.is_empty() => String::new(),
+            title => format!(r#"<p class="lat-hint__title">{title}</p>"#),
+        };
+        Markup::from_override(format!(
+            r#"<div class="lat-hint lat-hint--{}" role="note">{title}<p class="lat-hint__text">{}</p></div>"#,
+            part("mode"),
+            part("text"),
+        ))
+    }
+}
+
+/// A registered partial drawn among the fields, given the form's values. Its
+/// markup is rendered where the form is built, which holds those values.
+/// Nothing is stored or submitted.
+pub(crate) struct PartialField;
+
+impl FieldType for PartialField {
+    fn view_key(&self) -> &'static str {
+        "partial"
+    }
+
+    fn option_keys(&self, _raw: &serde_json::Value) -> Option<Vec<String>> {
+        keys(&["path"])
+    }
+
+    fn resolve_options(
+        &self,
+        raw: &serde_json::Value,
+        _types: &FieldRegistry,
+    ) -> Result<ResolvedOptions, OptionsError> {
+        match raw.get("path").and_then(|v| v.as_str()) {
+            Some(path) if !path.trim().is_empty() => Ok(ResolvedOptions::new(path.to_string())),
+            _ => Err(OptionsError("a partial field needs a `path`".into())),
+        }
+    }
+
+    fn stores(&self) -> bool {
+        false
+    }
+
+    fn to_attr(
+        &self,
+        _field: &SubmittedField<'_>,
+        _opts: &ResolvedOptions,
+        _mode: Mode,
+    ) -> Result<Option<AttrValue>, String> {
+        Ok(None)
+    }
+
+    fn to_control(&self, _stored: Option<&str>, _opts: &ResolvedOptions) -> String {
+        String::new()
+    }
+
+    fn view_model(&self, cx: &FieldCx<'_>) -> FieldVm {
+        scalar_vm("partial", cx)
+    }
+
+    fn render_default(&self, _vm: &FieldVm) -> Markup {
         Markup::default()
     }
 }

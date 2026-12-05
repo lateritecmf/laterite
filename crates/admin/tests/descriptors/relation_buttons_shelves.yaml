@@ -12,6 +12,15 @@ form:
   fields:
     name: { rules: [required] }
     note: { depends_on: relations.books }
+    intro: { type: hint, mode: warning, title: Heads up, text: Books move with their shelf. }
+    rule: { type: ruler }
+    details:
+      type: section
+      label: Details
+      display: simple
+      help: 'See the <a href="/admin/books">books</a>.'
+      help_html: true
+    summary: { type: partial, path: acme.shelf_summary }
 relations:
   catalogue:
     label: Book

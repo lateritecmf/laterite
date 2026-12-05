@@ -430,6 +430,8 @@ pub(crate) struct AdminState {
     /// The filter-condition registry: resolves the name a filter's
     /// `condition` gives. See [`list::FilterCondition`].
     pub(crate) filter_conditions: Arc<list::FilterConditionRegistry>,
+    /// The registered partials, drawn by a partial column or form field.
+    pub(crate) partials: Arc<minijinja::Environment<'static>>,
     /// Counters a menu entry or a settings item names.
     pub(crate) counters: Arc<counter::CounterRegistry>,
     pub(crate) wizards: Arc<wizard::Wizards>,
@@ -509,6 +511,7 @@ impl AdminState {
             pickers: Arc::new(picker::PickerRegistry::new()),
             option_sources: Arc::new(options::OptionRegistry::new()),
             filter_conditions: Arc::new(list::FilterConditionRegistry::new()),
+            partials: list::partial_env(Vec::new()),
             counters: Arc::new(counter::CounterRegistry::new()),
             bulk_actions: Arc::new(bulk::BulkRegistry::new()),
             wizards: Arc::default(),
@@ -2998,9 +3001,10 @@ pub fn router(
         }
     }
     // The partial column, knowing every partial a module registered.
+    let partials = list::partial_env(app_partials);
     column_types.insert(
         "partial".to_string(),
-        Arc::new(list::PartialColumn::new(app_partials)),
+        Arc::new(list::PartialColumn::new(partials.clone())),
     );
 
     let settings = Arc::new(settings);
@@ -3129,6 +3133,7 @@ pub fn router(
         pickers,
         option_sources,
         filter_conditions,
+        partials,
         counters,
         wizards,
         bulk_actions,
@@ -3207,6 +3212,9 @@ pub fn router(
                 }
             }
             if let Err(e) = prepared.check_sources(&state.option_sources) {
+                panic!("admin resource `{}`: {e}", resource.base_path);
+            }
+            if let Err(e) = prepared.check_partials(&state.partials) {
                 panic!("admin resource `{}`: {e}", resource.base_path);
             }
             let key = resource
@@ -8467,6 +8475,7 @@ mod tests {
             pickers: Arc::new(picker::PickerRegistry::new()),
             option_sources: Arc::new(options::OptionRegistry::new()),
             filter_conditions: Arc::new(list::FilterConditionRegistry::new()),
+            partials: list::partial_env(Vec::new()),
             counters: Arc::new(counter::CounterRegistry::new()),
             bulk_actions: Arc::new(bulk::BulkRegistry::new()),
             wizards: Arc::default(),

@@ -172,6 +172,10 @@ fn app(db: &Db) -> Router {
                 t!("Manage shelves"),
                 t!("Acme"),
             )],
+            partials: vec![laterite_admin::list::PartialReg::new(
+                "acme.shelf_summary",
+                r#"<p class="shelf-summary">Shelf {{ record.name }}</p>"#,
+            )],
             picker_sources: vec![PickerSourceReg::new(
                 "acme.labels",
                 Arc::new(TableSource::new("labels", "id", "name")),
@@ -835,4 +839,36 @@ async fn rows_take_a_class_and_stay_shut_by_what_they_hold() {
         "{}",
         row("Ulysses")
     );
+}
+
+#[tokio::test]
+async fn a_form_draws_hints_rulers_partials_and_plain_sections() {
+    let (db, _guard) = test_db().await;
+    let app = app(&db);
+    let session = seeded(&app, &db).await;
+    let (status, _, body) = send(&app, get("/admin/shelves/1/edit", &session)).await;
+    assert_eq!(status, StatusCode::OK);
+    assert!(
+        body.contains(r#"<div class="lat-hint lat-hint--warning" role="note"><p class="lat-hint__title">Heads up</p><p class="lat-hint__text">Books move with their shelf.</p></div>"#),
+        "{body}"
+    );
+    assert!(body.contains(r#"<hr class="lat-ruler">"#), "{body}");
+    assert!(
+        body.contains("lat-field--section lat-field--plain")
+            && body.contains(r#"See the <a href="/admin/books">books</a>."#),
+        "a plain section whose help is markup: {body}"
+    );
+    assert!(
+        body.contains(r#"<p class="shelf-summary">Shelf Fiction</p>"#),
+        "the partial reads the form's values: {body}"
+    );
+    assert!(
+        !body.contains(r#"for="rule""#) && !body.contains(r#"for="intro""#),
+        "no label on a bare field"
+    );
+    // None of them is stored: the form saves as before.
+    let (status, _, _) = send(&app, post("/admin/shelves/1/edit", &session, "name=Novels")).await;
+    assert_eq!(status, StatusCode::SEE_OTHER);
+    let (_, _, body) = send(&app, get("/admin/shelves/1/edit", &session)).await;
+    assert!(body.contains("Shelf Novels"), "{body}");
 }

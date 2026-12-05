@@ -92,6 +92,7 @@ Key | Default | Description
 `default` | none | What a new record's form opens with: text, a number, `true` or `false`, or a list for a field holding several.
 `default_from` | none | Another field whose `default` this one opens with.
 `help_above` | none | Text above the control, under the label.
+`help_html` | `false` | `help` is written as markup.
 `css_class` | none | Classes added to the field's wrapper.
 `container_attributes` | none | Attributes added to the field's wrapper, as a map. An event handler, `class`, `style`, `id` and `data-lat-*` are refused.
 `read_only` | `false` | Shown with its value, not editable. A save keeps what is stored; a new record takes the field's `default`.

@@ -209,7 +209,11 @@ fields:
   ship_date: { type: date }
 ```
 
-No keys. A heading over the fields after it, with `help` as the line beneath.
+Key | Default | Description
+--- | --- | ---
+`display` | `heading` | `simple` draws a plain line of text with a rule under it.
+
+A heading over the fields after it, with `help` as the line beneath.
 Nothing is stored or submitted. A `trigger` shows and hides the heading:
 
 ```yaml
@@ -218,6 +222,57 @@ fields:
   when:    { type: section, label: When, trigger: { action: show, field: kind, condition: "value[event]" } }
   starts:  { type: date, trigger: { action: show, field: kind, condition: "value[event]" } }
 ```
+
+## hint
+
+```yaml
+fields:
+  notice: { type: hint, mode: warning, title: Heads up, text: Publishing notifies every subscriber. }
+```
+
+Key | Default | Description
+--- | --- | ---
+`text` | required | The hint's words.
+`title` | none | A line above the words.
+`mode` | `tip` | `tip`, `info`, `warning`, `danger` or `success`.
+
+A callout among the fields. Nothing is stored or submitted.
+
+## ruler
+
+```yaml
+fields:
+  name: {}
+  divide: { type: ruler }
+  notes: { type: textarea }
+```
+
+No keys. A horizontal rule between fields.
+
+## partial
+
+```yaml
+fields:
+  summary: { type: partial, path: acme.order_summary }
+```
+
+```rust
+registry.add(PartialReg::new(
+    "acme.order_summary",
+    r#"<p>{{ record.items }} items for {{ record.customer }}</p>"#,
+));
+```
+
+Key | Default | Description
+--- | --- | ---
+`path` | required | A registered partial's name.
+
+In the template | Holds
+--- | ---
+`record` | The form's values, by field name.
+`field` | The field's own keys.
+
+Values are escaped unless the template marks them safe. Nothing is stored or submitted.
 
 ## date
 

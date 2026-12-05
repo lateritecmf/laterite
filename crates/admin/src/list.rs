@@ -595,7 +595,7 @@ pub(crate) fn builtin_column_types() -> Vec<Arc<dyn ColumnType>> {
         Arc::new(StatusPillColumn),
         Arc::new(SwatchColumn),
         Arc::new(LinkColumn),
-        Arc::new(PartialColumn::new(Vec::new())),
+        Arc::new(PartialColumn::new(partial_env(Vec::new()))),
         Arc::new(NumberColumn),
         Arc::new(SummaryColumn),
         Arc::new(ImageColumn),
@@ -629,20 +629,26 @@ impl PartialReg {
 
 /// The `partial` column: renders each cell through a registered [`PartialReg`].
 pub(crate) struct PartialColumn {
-    env: minijinja::Environment<'static>,
+    env: Arc<minijinja::Environment<'static>>,
+}
+
+/// The registered partials as one environment, shared by the partial list
+/// column and the partial form field. A template that does not parse stops
+/// the boot, naming it.
+pub(crate) fn partial_env(partials: Vec<PartialReg>) -> Arc<minijinja::Environment<'static>> {
+    let mut env = minijinja::Environment::new();
+    env.set_auto_escape_callback(|_| minijinja::AutoEscape::Html);
+    for partial in partials {
+        if let Err(e) = env.add_template_owned(partial.name.clone(), partial.template) {
+            panic!("partial `{}` does not parse: {e}", partial.name);
+        }
+    }
+    Arc::new(env)
 }
 
 impl PartialColumn {
-    /// A partial column over `partials`. A template that does not parse stops
-    /// the boot, naming it.
-    pub(crate) fn new(partials: Vec<PartialReg>) -> Self {
-        let mut env = minijinja::Environment::new();
-        env.set_auto_escape_callback(|_| minijinja::AutoEscape::Html);
-        for partial in partials {
-            if let Err(e) = env.add_template_owned(partial.name.clone(), partial.template) {
-                panic!("partial `{}` does not parse: {e}", partial.name);
-            }
-        }
+    /// A partial column over the registered partials.
+    pub(crate) fn new(env: Arc<minijinja::Environment<'static>>) -> Self {
         Self { env }
     }
 
@@ -6529,10 +6535,10 @@ mod tests {
 
     #[test]
     fn a_partial_column_renders_its_template_and_escapes_values() {
-        let column = PartialColumn::new(vec![PartialReg::new(
+        let column = PartialColumn::new(partial_env(vec![PartialReg::new(
             "acme.stock",
             "<b>{{ value }}</b> {{ record.sku }} {{ column.path }}",
-        )]);
+        )]));
         let options = serde_json::json!({ "path": "acme.stock" });
         let row = [("id", "7"), ("sku", "A&B")];
         let cx = CellCx::new("<3", chrono_tz::UTC, chrono::Locale::en_US)
@@ -6549,10 +6555,10 @@ mod tests {
 
     #[test]
     fn a_partial_that_fails_shows_the_value_as_text() {
-        let column = PartialColumn::new(vec![PartialReg::new(
+        let column = PartialColumn::new(partial_env(vec![PartialReg::new(
             "acme.bad",
             "{{ value | nonexistent }}",
-        )]);
+        )]));
         let options = serde_json::json!({ "path": "acme.bad" });
         let cx = CellCx::new("a<b", chrono_tz::UTC, chrono::Locale::en_US).with_options(&options);
         let html = column.render_default(&column.view_model(&cx)).into_string();

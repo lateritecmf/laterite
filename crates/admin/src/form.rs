@@ -64,6 +64,8 @@ pub struct FormField {
     pub help: Option<Text>,
     /// Text shown above the control, under the label, localized at render.
     pub help_above: Option<Text>,
+    /// The help is markup, written as it is. Off by default: help is text.
+    pub help_html: bool,
     /// Classes added to the field's wrapper.
     pub css_class: Option<String>,
     /// Attributes added to the field's wrapper, by name.
@@ -501,6 +503,7 @@ impl<'de> Deserialize<'de> for FormField {
                         "translatable" => field.translatable = map.next_value()?,
                         "help" => field.help = map.next_value()?,
                         "help_above" => field.help_above = map.next_value()?,
+                        "help_html" => field.help_html = map.next_value()?,
                         "css_class" => field.css_class = map.next_value()?,
                         "container_attributes" => field.container_attributes = map.next_value()?,
                         "enter" => field.enter = map.next_value()?,
@@ -848,6 +851,7 @@ impl FormField {
             translatable: false,
             help: None,
             help_above: None,
+            help_html: false,
             css_class: None,
             container_attributes: Default::default(),
             enter: FieldEnter::default(),
@@ -1789,6 +1793,32 @@ impl PreparedForm {
     }
 
     /// Refuses a field naming an option source nobody registered.
+    /// Refuses a partial field naming a partial nobody registered.
+    pub(crate) fn check_partials(
+        &self,
+        partials: &minijinja::Environment<'static>,
+    ) -> Result<(), String> {
+        for field in self
+            .config
+            .fields
+            .iter()
+            .filter(|f| f.field_type == "partial")
+        {
+            let path = field
+                .options
+                .get("path")
+                .and_then(|v| v.as_str())
+                .unwrap_or("");
+            if partials.get_template(path).is_err() {
+                return Err(format!(
+                    "field `{}` names the partial `{path}`, which no module registered",
+                    field.name
+                ));
+            }
+        }
+        Ok(())
+    }
+
     pub(crate) fn check_sources(
         &self,
         sources: &crate::options::OptionRegistry,
@@ -3695,6 +3725,33 @@ fn missing(form: &PreparedForm, id: &str) -> Response {
     }
 }
 
+/// A partial field's markup: its registered template given the form's
+/// values as `record` and the field's own options as `field`.
+fn partial_markup(
+    state: &AdminState,
+    field: &FormField,
+    values: &HashMap<String, String>,
+) -> String {
+    let path = field
+        .options
+        .get("path")
+        .and_then(|v| v.as_str())
+        .unwrap_or("");
+    let rendered = state.partials.get_template(path).and_then(|template| {
+        template.render(minijinja::context! {
+            record => minijinja::Value::from(minijinja::value::Serde(values)),
+            field => minijinja::Value::from(minijinja::value::Serde(&field.options)),
+        })
+    });
+    match rendered {
+        Ok(html) => html,
+        Err(error) => {
+            tracing::warn!(%error, field = %field.name, "a partial field did not render");
+            String::new()
+        }
+    }
+}
+
 /// Where to send the browser after a successful save. HTMX will not follow a
 /// 303 usefully (it would swap the redirected page into the form), so it gets
 /// the header it understands instead.
@@ -3795,12 +3852,21 @@ fn build(
                 }
                 _ => control,
             };
+            // A partial is drawn here, where the form's values are at hand.
+            let control = match f.field_type.as_str() {
+                "partial" => partial_markup(state, f, values),
+                _ => control,
+            };
+            let stores = pf.field_type.stores();
             FieldView {
                 id: f.name.clone(),
                 label,
                 control,
                 help: f.help.as_ref().map(|h| shell.tt(h)),
-                section: !pf.field_type.stores(),
+                help_html: f.help_html,
+                section: f.field_type == "section",
+                plain: f.options.get("display").and_then(|v| v.as_str()) == Some("simple"),
+                bare: !stores && f.field_type != "section",
                 required,
                 enter: f.enter.attribute(),
                 layout: f.wrapper_classes(),
@@ -3894,6 +3960,12 @@ struct FieldView {
     help: Option<String>,
     /// A `section` field: the label is a heading over the fields after it.
     section: bool,
+    /// A section drawn as a plain line.
+    plain: bool,
+    /// A field that is its control alone: a ruler, a hint, a partial.
+    bare: bool,
+    /// The help is markup.
+    help_html: bool,
     required: bool,
     errors: Vec<String>,
     /// The field's own Enter rule (`off`, `next`), or empty for the form's.
@@ -3916,6 +3988,9 @@ impl FieldView {
             control: String::new(),
             help: None,
             section: false,
+            plain: false,
+            bare: false,
+            help_html: false,
             required: false,
             errors: Vec::new(),
             enter: "",
@@ -4212,6 +4287,8 @@ pub struct ValueFieldView {
     pub help: Option<String>,
     /// A `section` field: a heading, no control.
     pub section: bool,
+    /// A field that is its control alone: a ruler, a hint, a partial.
+    pub bare: bool,
     /// The control, rendered by the field's own type.
     pub control: String,
     /// Wrapper classes for the span and a row break, each led by a space.
@@ -4388,6 +4465,7 @@ pub(crate) fn value_views(
                 id: f.name.clone(),
                 help: f.help.as_ref().map(|h| shell.tt(h)),
                 section: f.field_type == "section",
+                bare: matches!(f.field_type.as_str(), "ruler" | "hint" | "partial"),
                 control: f.with_help_above(control, shell),
                 layout: f.wrapper_classes(),
                 attrs: behaviour_attrs(f),
