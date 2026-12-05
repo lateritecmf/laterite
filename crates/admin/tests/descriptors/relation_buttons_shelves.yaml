@@ -21,6 +21,11 @@ form:
       help: 'See the <a href="/admin/books">books</a>.'
       help_html: true
     summary: { type: partial, path: acme.shelf_summary }
+    blocks:
+      type: repeater
+      groups:
+        text: { label: Passage, fields: { body: { type: textarea } } }
+        quote: { fields: { words: {}, by: {} } }
 relations:
   catalogue:
     label: Book

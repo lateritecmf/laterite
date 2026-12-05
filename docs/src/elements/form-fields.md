@@ -404,7 +404,8 @@ fields:
 
 Key | Default | Description
 --- | --- | ---
-`fields` | | The row's fields, a map like the form's. Required. A field with no `label` shows its name.
+`fields` | | The row's fields, a map like the form's. Required unless `groups` is set. A field with no `label` shows its name.
+`groups` | none | Kinds of row, each with its own fields. See below.
 `min_items` | `0` | The fewest rows: this many show from the start, and Remove is off at this count.
 `max_items` | none | The most rows: Add, the row's add and Duplicate are off at this count.
 `display` | `auto` | `auto`, `inline`, `list`. `auto`: one field a row is compact; past 3 fields a row, rows collapse to the line naming them.
@@ -425,6 +426,37 @@ fields:
     fields:
       name: { placeholder: "Another name" }
 ```
+
+A repeater of `groups` is a list of blocks. Add offers each kind, and a row stores its kind's code under `_group` beside its values.
+
+```yaml
+fields:
+  blocks:
+    type: repeater
+    groups:
+      text:
+        label: Text
+        icon: type
+        fields:
+          body: { type: textarea }
+      quote:
+        fields:
+          words: {}
+          by: {}
+```
+
+```json
+[
+  { "_group": "quote", "words": "Hello", "by": "Ada" },
+  { "_group": "text", "body": "A passage." }
+]
+```
+
+Group key | Default | Description
+--- | --- | ---
+`fields` | required | That kind's fields.
+`label` | the code's words | The kind's name on the Add menu and on each row.
+`icon` | none | An icon beside the name on the Add menu.
 
 ## media
 

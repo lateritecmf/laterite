@@ -449,6 +449,9 @@ pub(crate) fn render_field(
 /// type and its own options at boot.
 pub(crate) struct RepeaterOptions {
     rows: Vec<RepeaterSub>,
+    /// The kinds of row the list offers, each with its own fields, when it
+    /// is made of blocks. Empty for a list whose rows are all alike.
+    groups: Vec<RepeaterGroup>,
     min_items: usize,
     max_items: Option<usize>,
     /// Stated, or `None` for the display chosen from the row: past
@@ -466,6 +469,18 @@ pub(crate) struct RepeaterOptions {
     expanded: bool,
 }
 
+/// One kind of row a grouped repeater offers.
+pub(crate) struct RepeaterGroup {
+    /// The kind's code, stored on each of its rows under [`GROUP_KEY`].
+    code: String,
+    label: laterite_core::Text,
+    icon: Option<String>,
+    rows: Vec<RepeaterSub>,
+}
+
+/// Where a grouped repeater's row keeps its kind.
+const GROUP_KEY: &str = "_group";
+
 /// Past this many fields a row, a repeater with no stated `display` is a list.
 pub const REPEATER_LIST_PAST: usize = 3;
 
@@ -473,10 +488,30 @@ impl RepeaterOptions {
     /// A row of one field reads as a list of values: one line a row, a field
     /// always showing, and a control on each line to add the next.
     fn compact(&self) -> bool {
-        self.rows.len() == 1 && self.display != Some(RepeaterDisplay::List)
+        self.groups.is_empty()
+            && self.rows.len() == 1
+            && self.display != Some(RepeaterDisplay::List)
+    }
+
+    /// The kind of row `code` names.
+    fn group(&self, code: &str) -> Option<&RepeaterGroup> {
+        self.groups.iter().find(|group| group.code == code)
+    }
+
+    /// The fields of a row: its kind's when the list is grouped, else the
+    /// list's own. `None` for a kind the list does not offer.
+    fn subs(&self, code: Option<&str>) -> Option<&[RepeaterSub]> {
+        match self.groups.is_empty() {
+            true => Some(&self.rows),
+            false => self.group(code?).map(|group| group.rows.as_slice()),
+        }
     }
 
     fn list(&self) -> bool {
+        // Blocks of different kinds read as a list, never as columns.
+        if !self.groups.is_empty() {
+            return true;
+        }
         match self.display {
             Some(RepeaterDisplay::List) => true,
             Some(RepeaterDisplay::Inline) => false,
@@ -536,8 +571,11 @@ pub(crate) struct RepeaterSub {
 #[derive(Deserialize)]
 struct RepeaterOptionsRaw {
     /// Written as a map of named fields in a file, a list by the builders.
-    #[serde(deserialize_with = "named_or_listed")]
+    #[serde(default, deserialize_with = "named_or_listed")]
     fields: Vec<crate::form::FormField>,
+    /// The kinds of row, by code, in the order offered.
+    #[serde(default)]
+    groups: serde_json::Map<String, serde_json::Value>,
     #[serde(default)]
     min_items: usize,
     #[serde(default)]
@@ -554,6 +592,18 @@ struct RepeaterOptionsRaw {
     prompt: Option<String>,
     #[serde(default)]
     expanded: bool,
+}
+
+/// One kind of row as a file writes it.
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct RepeaterGroupRaw {
+    #[serde(default)]
+    label: Option<laterite_core::Text>,
+    #[serde(default)]
+    icon: Option<String>,
+    #[serde(deserialize_with = "named_or_listed")]
+    fields: Vec<crate::form::FormField>,
 }
 
 /// Refuses a key the type does not read, naming the ones it does.
@@ -649,6 +699,7 @@ impl FieldType for RepeaterField {
     fn option_keys(&self, _raw: &serde_json::Value) -> Option<Vec<String>> {
         keys(&[
             "fields",
+            "groups",
             "min_items",
             "max_items",
             "display",
@@ -675,34 +726,76 @@ impl FieldType for RepeaterField {
                 )));
             }
         }
-        let mut rows = Vec::new();
-        for field in parsed.fields {
-            if field.field_type == "repeater" {
+        let resolve = |fields: Vec<crate::form::FormField>| {
+            let mut rows = Vec::new();
+            for field in fields {
+                if field.field_type == "repeater" {
+                    return Err(OptionsError(
+                        "a repeater cannot hold a repeater".to_string(),
+                    ));
+                }
+                if field.name == GROUP_KEY {
+                    return Err(OptionsError(format!(
+                        "`{GROUP_KEY}` is where a row keeps its kind"
+                    )));
+                }
+                let field_type = types.get(&field.field_type).cloned().ok_or_else(|| {
+                    OptionsError(format!("unregistered type `{}`", field.field_type))
+                })?;
+                check_field_keys(&field, field_type.as_ref())
+                    .map_err(|e| OptionsError(format!("field `{}`: {}", field.name, e.0)))?;
+                let opts = field_type.resolve_options(&field.options, types)?;
+                if field_type.option_source(&opts).is_some() {
+                    return Err(OptionsError(format!(
+                        "field `{}`: a repeater row lists its options in place",
+                        field.name
+                    )));
+                }
+                rows.push(RepeaterSub {
+                    field,
+                    field_type,
+                    opts,
+                });
+            }
+            Ok(rows)
+        };
+        match (parsed.fields.is_empty(), parsed.groups.is_empty()) {
+            (true, true) => {
                 return Err(OptionsError(
-                    "a repeater cannot hold a repeater".to_string(),
-                ));
+                    "a repeater needs `fields`, or `groups` of them".to_string(),
+                ))
             }
-            let field_type = types
-                .get(&field.field_type)
-                .cloned()
-                .ok_or_else(|| OptionsError(format!("unregistered type `{}`", field.field_type)))?;
-            check_field_keys(&field, field_type.as_ref())
-                .map_err(|e| OptionsError(format!("field `{}`: {}", field.name, e.0)))?;
-            let opts = field_type.resolve_options(&field.options, types)?;
-            if field_type.option_source(&opts).is_some() {
-                return Err(OptionsError(format!(
-                    "field `{}`: a repeater row lists its options in place",
-                    field.name
-                )));
+            (false, false) => {
+                return Err(OptionsError(
+                    "a repeater takes `fields` or `groups`, not both".to_string(),
+                ))
             }
-            rows.push(RepeaterSub {
-                field,
-                field_type,
-                opts,
+            _ => {}
+        }
+        let rows = resolve(parsed.fields)?;
+        let mut groups = Vec::new();
+        for (code, raw) in parsed.groups {
+            let named = |e: String| OptionsError(format!("group `{code}`: {e}"));
+            if !crate::sql::valid_ident(&code) {
+                return Err(named("the code is not a plain name".to_string()));
+            }
+            let group: RepeaterGroupRaw =
+                serde_json::from_value(raw).map_err(|e| named(e.to_string()))?;
+            if group.fields.is_empty() {
+                return Err(named("needs `fields`".to_string()));
+            }
+            groups.push(RepeaterGroup {
+                label: group
+                    .label
+                    .unwrap_or_else(|| crate::descriptor::humanize(&code)),
+                icon: group.icon,
+                rows: resolve(group.fields).map_err(|e| named(e.0))?,
+                code,
             });
         }
         Ok(ResolvedOptions::new(RepeaterOptions {
             rows,
+            groups,
             min_items: parsed.min_items,
             max_items: parsed.max_items,
             display: parsed.display,
@@ -735,10 +828,21 @@ impl FieldType for RepeaterField {
                     .and_then(|name| o.rows.iter().position(|sub| &sub.field.name == name))
             })
             .unwrap_or(0);
+        // A grouped list shows the rows whose kind it still offers.
+        let kind_of = |row: &serde_json::Value| {
+            row.get(GROUP_KEY)
+                .and_then(|v| v.as_str())
+                .map(str::to_string)
+        };
+        let stored: Vec<serde_json::Value> = stored
+            .into_iter()
+            .filter(|row| opts.is_none_or(|o| o.subs(kind_of(row).as_deref()).is_some()))
+            .collect();
         let mut summaries: Vec<String> = stored
             .iter()
             .map(|row| {
-                opts.and_then(|o| o.rows.get(summary_index))
+                opts.and_then(|o| o.subs(kind_of(row).as_deref()))
+                    .and_then(|subs| subs.get(summary_index).or(subs.first()))
                     .and_then(|sub| row.get(&sub.field.name))
                     .map(summary_text)
                     .unwrap_or_default()
@@ -750,25 +854,62 @@ impl FieldType for RepeaterField {
                 stored
                     .iter()
                     .enumerate()
-                    .map(|(index, row)| render_row(o, cx, &index.to_string(), Some(row)))
+                    .map(|(index, row)| {
+                        let subs = o.subs(kind_of(row).as_deref()).unwrap_or(&[]);
+                        render_row(subs, cx, &index.to_string(), Some(row))
+                    })
+                    .collect()
+            })
+            .unwrap_or_default();
+        let row_groups: Vec<RepeaterKind> = opts
+            .filter(|o| !o.groups.is_empty())
+            .map(|o| {
+                stored
+                    .iter()
+                    .filter_map(|row| o.group(&kind_of(row)?))
+                    .map(|group| RepeaterKind {
+                        code: group.code.clone(),
+                        label: cx.i18n.t(&group.label),
+                        icon: String::new(),
+                        cells: Vec::new(),
+                    })
+                    .collect()
+            })
+            .unwrap_or_default();
+        let kinds: Vec<RepeaterKind> = opts
+            .map(|o| {
+                o.groups
+                    .iter()
+                    .map(|group| RepeaterKind {
+                        code: group.code.clone(),
+                        label: cx.i18n.t(&group.label),
+                        icon: group
+                            .icon
+                            .as_deref()
+                            .map(|name| cx.icon(name))
+                            .unwrap_or_default(),
+                        cells: render_row(&group.rows, cx, Self::BLANK, None),
+                    })
                     .collect()
             })
             .unwrap_or_default();
         // The rows a list needs show from the start: `min_items` of them, and
         // a compact list always one to type into. Left empty, a row is
         // dropped on save like any blank row.
-        if let Some(o) = opts {
+        if let Some(o) = opts.filter(|o| o.groups.is_empty()) {
             let floor = o.min_items.max(usize::from(compact));
             while rows.len() < floor {
                 let index = rows.len().to_string();
-                rows.push(render_row(o, cx, &index, None));
+                rows.push(render_row(&o.rows, cx, &index, None));
                 summaries.push(String::new());
             }
         }
         let data = RepeaterData {
             rows,
+            row_groups,
+            kinds,
             blank: opts
-                .map(|o| render_row(o, cx, Self::BLANK, None))
+                .map(|o| render_row(&o.rows, cx, Self::BLANK, None))
                 .unwrap_or_default(),
             list: opts.is_some_and(RepeaterOptions::list),
             compact,
@@ -806,7 +947,11 @@ impl FieldType for RepeaterField {
 
     fn render_default(&self, vm: &FieldVm) -> Markup {
         let data: RepeaterData = serde_json::from_value(vm.data.clone()).unwrap_or_default();
-        Markup::from_template(&RepeaterTmpl { data }).unwrap_or_default()
+        Markup::from_template(&RepeaterTmpl {
+            data,
+            name: vm.name.clone(),
+        })
+        .unwrap_or_default()
     }
 
     fn to_attr(
@@ -830,19 +975,30 @@ impl FieldType for RepeaterField {
 
         let mut rows = Vec::new();
         for index in indices {
+            let kind = field
+                .all()
+                .get(&format!("{}[{index}][{GROUP_KEY}]", field.name()))
+                .cloned();
+            // A row of a kind the list does not offer is not taken.
+            let Some(subs) = options.subs(kind.as_deref()) else {
+                continue;
+            };
             let mut object = serde_json::Map::new();
-            for sub in &options.rows {
+            for sub in subs {
                 let key = format!("{}[{index}][{}]", field.name(), sub.field.name);
                 let scoped = SubmittedField::new(&key, field.all());
                 if let Some(value) = sub.field_type.to_attr(&scoped, &sub.opts, mode)? {
                     object.insert(sub.field.name.clone(), attr_to_json(value));
                 }
             }
-            let row = serde_json::Value::Object(object);
             // A row the operator added and left empty is not a row.
-            if !is_blank_row(&row) {
-                rows.push(row);
+            if is_blank_row(&serde_json::Value::Object(object.clone())) {
+                continue;
             }
+            if let Some(kind) = kind.filter(|_| !options.groups.is_empty()) {
+                object.insert(GROUP_KEY.to_string(), serde_json::Value::String(kind));
+            }
+            rows.push(serde_json::Value::Object(object));
         }
 
         if rows.len() < options.min_items {
@@ -872,9 +1028,14 @@ impl FieldType for RepeaterField {
         indices.dedup();
         let rows: Vec<serde_json::Value> = indices
             .into_iter()
-            .map(|index| {
+            .filter_map(|index| {
+                let kind = field
+                    .all()
+                    .get(&format!("{}[{index}][{GROUP_KEY}]", field.name()))
+                    .cloned();
+                let subs = options.subs(kind.as_deref())?;
                 let mut object = serde_json::Map::new();
-                for sub in &options.rows {
+                for sub in subs {
                     let key = format!("{}[{index}][{}]", field.name(), sub.field.name);
                     if let Some(value) = field.all().get(&key) {
                         object.insert(
@@ -883,9 +1044,14 @@ impl FieldType for RepeaterField {
                         );
                     }
                 }
-                serde_json::Value::Object(object)
+                if is_blank_row(&serde_json::Value::Object(object.clone())) {
+                    return None;
+                }
+                if let Some(kind) = kind.filter(|_| !options.groups.is_empty()) {
+                    object.insert(GROUP_KEY.to_string(), serde_json::Value::String(kind));
+                }
+                Some(serde_json::Value::Object(object))
             })
-            .filter(|row| !is_blank_row(row))
             .collect();
         if rows.is_empty() {
             return None;
@@ -907,14 +1073,12 @@ fn summary_text(value: &serde_json::Value) -> String {
 }
 
 fn render_row(
-    options: &RepeaterOptions,
+    subs: &[RepeaterSub],
     cx: &FieldCx<'_>,
     index: &str,
     row: Option<&serde_json::Value>,
 ) -> Vec<RepeaterCell> {
-    options
-        .rows
-        .iter()
+    subs.iter()
         .map(|sub| {
             let name = format!("{}[{index}][{}]", cx.name, sub.field.name);
             let stored = row.and_then(|r| r.get(&sub.field.name));
@@ -989,11 +1153,29 @@ struct RepeaterCell {
     help: String,
 }
 
+/// A kind of row in a grouped repeater: on a row, which kind it is; among
+/// the kinds offered, also its icon and its blank cells.
+#[derive(Serialize, Deserialize, Default)]
+struct RepeaterKind {
+    code: String,
+    label: String,
+    #[serde(default)]
+    icon: String,
+    #[serde(default)]
+    cells: Vec<RepeaterCell>,
+}
+
 /// A repeater's presentation payload, typed on the way out and back so the
 /// template reads fields rather than poking at JSON.
 #[derive(Serialize, Deserialize, Default)]
 struct RepeaterData {
     rows: Vec<Vec<RepeaterCell>>,
+    /// Each row's kind, parallel to `rows`; empty when the list is not grouped.
+    #[serde(default)]
+    row_groups: Vec<RepeaterKind>,
+    /// The kinds a grouped list offers, in order; empty when it is not.
+    #[serde(default)]
+    kinds: Vec<RepeaterKind>,
     blank: Vec<RepeaterCell>,
     /// True when rows collapse to a summary line.
     list: bool,
@@ -1041,6 +1223,8 @@ struct RepeaterText {
 #[template(path = "fields/repeater.html")]
 struct RepeaterTmpl {
     data: RepeaterData,
+    /// The field's submitted name, which a grouped row's kind input carries.
+    name: String,
 }
 
 /// The languages the code editor highlights. `text` is plain.

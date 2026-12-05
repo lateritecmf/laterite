@@ -46,6 +46,58 @@
 </div>
 {% endfor %}
 {% endmacro %}
+{% if !data.kinds.is_empty() %}
+{# Blocks: each row is of a kind with its own fields. Its kind rides in a
+   hidden input beside the title, and Add offers the kinds. #}
+<div class="lat-repeater lat-repeater--list lat-repeater--grouped"{% if data.min > 0 %} data-lat-min="{{ data.min }}"{% endif %}{% if let Some(max) = data.max %} data-lat-max="{{ max }}"{% endif %} data-lat-widget="repeater" data-lat-enter-scope="rows"{% if !data.reorder %} data-lat-reorder="off"{% endif %}{% if !data.duplicate %} data-lat-duplicate="off"{% endif %}>
+  <div class="lat-repeater__rows{% if !data.rows.is_empty() %} lat-repeater__rows--filled{% endif %}">
+    {% for row in data.rows %}
+    {% let kind = data.row_groups[loop.index0] %}
+    <details class="lat-repeater__row" data-group="{{ kind.code }}"{% if data.expanded %} open{% endif %}>
+      <summary class="lat-repeater__summary">
+        <input type="hidden" name="{{ name }}[{{ loop.index0 }}][_group]" value="{{ kind.code }}">
+        <span class="lat-repeater__kind">{{ kind.label }}</span>
+        <span class="lat-repeater__title">{% let text = data.summaries[loop.index0].clone() %}{% if text.is_empty() %}<span class="lat-repeater__untitled">{{ data.text.untitled }}</span>{% else %}{{ text }}{% endif %}</span>
+        {% call tools() %}
+      </summary>
+      <div class="lat-repeater__fields">
+        {% call cells(row) %}
+      </div>
+    </details>
+    {% endfor %}
+  </div>
+  {% for kind in data.kinds %}
+  <template class="lat-repeater__blank" data-group="{{ kind.code }}">
+    <details class="lat-repeater__row" data-group="{{ kind.code }}" open>
+      <summary class="lat-repeater__summary">
+        <input type="hidden" name="{{ name }}[__index__][_group]" value="{{ kind.code }}">
+        <span class="lat-repeater__kind">{{ kind.label }}</span>
+        <span class="lat-repeater__title"><span class="lat-repeater__untitled">{{ data.text.untitled }}</span></span>
+        {% call tools() %}
+      </summary>
+      <div class="lat-repeater__fields">
+        {% for cell in kind.cells %}
+        <div class="lat-field">
+          <span class="lat-field__label">{{ cell.label }}</span>
+          {{ cell.control|safe }}
+          {% if !cell.help.is_empty() %}<p class="lat-help">{{ cell.help }}</p>{% endif %}
+        </div>
+        {% endfor %}
+      </div>
+    </details>
+  </template>
+  {% endfor %}
+  <button class="lat-repeater__add" type="button" data-lat-summary-index="{{ data.summary_index }}" hidden></button>
+  <details class="lat-menu lat-repeater__menu">
+    <summary class="lat-btn lat-btn--secondary lat-btn--sm">+ {{ data.text.add }}</summary>
+    <div class="lat-menu__panel">
+      {% for kind in data.kinds %}
+      <button type="button" data-repeater-group="{{ kind.code }}">{% if !kind.icon.is_empty() %}{{ kind.icon|safe }}{% endif %}{{ kind.label }}</button>
+      {% endfor %}
+    </div>
+  </details>
+</div>
+{% else %}
 <div class="lat-repeater{% if data.list %} lat-repeater--list{% endif %}{% if data.compact %} lat-repeater--compact{% endif %}"{% if data.min > 0 %} data-lat-min="{{ data.min }}"{% endif %}{% if let Some(max) = data.max %} data-lat-max="{{ max }}"{% endif %} data-lat-widget="repeater" data-lat-enter-scope="rows"{% if !data.reorder %} data-lat-reorder="off"{% endif %}{% if !data.duplicate %} data-lat-duplicate="off"{% endif %}>
   <div class="lat-repeater__rows{% if !data.rows.is_empty() %} lat-repeater__rows--filled{% endif %}">
     {% for row in data.rows %}
@@ -94,3 +146,4 @@
   </template>
   <button class="lat-btn lat-btn--secondary lat-btn--sm lat-repeater__add" type="button" data-lat-summary-index="{{ data.summary_index }}"{% if data.compact %} hidden{% endif %}>+ {{ data.text.add }}</button>
 </div>
+{% endif %}

@@ -545,6 +545,11 @@ textarea.lat-input[rows]:not([data-lat-grow="off"]){min-height:calc(var(--rows) 
 .lat-table th.lat-col--right{text-align:right}
 .lat-table th.lat-col--center{text-align:center}
 .lat-table tr.is-muted td{color:var(--text-muted)}
+.lat-repeater__kind{flex:none;font-size:var(--fs-11);font-weight:var(--fw-semibold);letter-spacing:var(--ls-caps);text-transform:uppercase;color:var(--text-muted);margin-right:8px}
+.lat-repeater__menu{align-self:flex-start;position:relative}
+.lat-repeater__menu .lat-menu__panel{left:0;right:auto}
+.lat-repeater__menu .lat-menu__panel button{display:flex;align-items:center;gap:8px}
+.lat-repeater__menu .lat-menu__panel svg{width:14px;height:14px;flex:none}
 .lat-ruler{border:0;border-top:1px solid var(--border-subtle);margin:4px 0}
 .lat-hint{padding:12px 14px;border-radius:var(--radius-control);border:1px solid var(--border-subtle);border-left-width:3px;background:var(--surface-toolbar);font-size:var(--fs-13)}
 .lat-hint__title{margin:0 0 2px;font-weight:var(--fw-semibold);color:var(--text-heading)}
@@ -553,7 +558,7 @@ textarea.lat-input[rows]:not([data-lat-grow="off"]){min-height:calc(var(--rows) 
 .lat-hint--success{border-left-color:var(--success)}
 .lat-hint--warning{border-left-color:var(--attention)}
 .lat-hint--danger{border-left-color:var(--danger)}
-.lat-field--plain .lat-field__heading{font-size:var(--fs-13);font-weight:var(--fw-regular);color:var(--text-muted);border-bottom:1px solid var(--border-subtle);padding-bottom:6px}
+.lat-field--plain .lat-field__heading{font-size:var(--fs-13);font-weight:var(--fw-regular);color:var(--text-muted);border:0;padding:0;margin:0}
 .lat-colhint{display:inline-flex;vertical-align:middle;margin-left:4px;color:var(--text-subtle);cursor:help}
 .lat-colhint svg{width:13px;height:13px}
 .lat-table td[data-lat-noclick]{cursor:default}

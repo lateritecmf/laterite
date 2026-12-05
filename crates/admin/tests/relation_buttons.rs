@@ -39,6 +39,7 @@ impl Migration for CreateTables {
                 )
                 .col(ColumnDef::new(Alias::new("name")).text().not_null())
                 .col(ColumnDef::new(Alias::new("note")).text().null())
+                .col(ColumnDef::new(Alias::new("blocks")).text().null())
                 .to_owned(),
         )
         .await?;
@@ -871,4 +872,76 @@ async fn a_form_draws_hints_rulers_partials_and_plain_sections() {
     assert_eq!(status, StatusCode::SEE_OTHER);
     let (_, _, body) = send(&app, get("/admin/shelves/1/edit", &session)).await;
     assert!(body.contains("Shelf Novels"), "{body}");
+}
+
+/// One text column of the first row of a table.
+async fn text_of(db: &Db, table: &str, column: &str) -> String {
+    let (sql, values) = build(
+        db.backend,
+        Query::select()
+            .column(Alias::new(column))
+            .from(Alias::new(table))
+            .order_by(Alias::new("id"), sea_query::Order::Asc)
+            .limit(1)
+            .to_owned(),
+    );
+    bind_values(sqlx::query(&sql), values)
+        .fetch_one(&db.pool)
+        .await
+        .unwrap()
+        .get_text(column)
+        .unwrap_or_default()
+}
+
+#[tokio::test]
+async fn a_repeater_of_groups_keeps_each_rows_kind_and_fields() {
+    let (db, _guard) = test_db().await;
+    let app = app(&db);
+    let session = seeded(&app, &db).await;
+    let (_, _, body) = send(&app, get("/admin/shelves/1/edit", &session)).await;
+    assert!(
+        body.contains(r#"data-repeater-group="text">Passage</button>"#)
+            && body.contains(r#"data-repeater-group="quote">Quote</button>"#),
+        "Add offers the kinds: {body}"
+    );
+    assert!(
+        body.contains(r#"<template class="lat-repeater__blank" data-group="quote">"#)
+            && body.contains(r#"name="blocks[__index__][_group]" value="quote""#)
+            && body.contains(r#"name="blocks[__index__][by]""#),
+        "a blank row per kind: {body}"
+    );
+    // A quote, a passage, a row of a kind not offered, and an empty passage.
+    let (status, _, _) = send(
+        &app,
+        post(
+            "/admin/shelves/1/edit",
+            &session,
+            "name=Fiction&blocks%5B0%5D%5B_group%5D=quote&blocks%5B0%5D%5Bwords%5D=Hello&blocks%5B0%5D%5Bby%5D=Ada\
+&blocks%5B1%5D%5B_group%5D=text&blocks%5B1%5D%5Bbody%5D=A%20passage&blocks%5B1%5D%5Bwords%5D=stray\
+&blocks%5B2%5D%5B_group%5D=bogus&blocks%5B2%5D%5Bbody%5D=x\
+&blocks%5B3%5D%5B_group%5D=text&blocks%5B3%5D%5Bbody%5D=",
+        ),
+    )
+    .await;
+    assert_eq!(status, StatusCode::SEE_OTHER);
+    let stored: serde_json::Value =
+        serde_json::from_str(&text_of(&db, "shelves", "blocks").await).unwrap();
+    assert_eq!(
+        stored,
+        serde_json::json!([
+            { "words": "Hello", "by": "Ada", "_group": "quote" },
+            { "body": "A passage", "_group": "text" },
+        ]),
+        "each row holds its kind and its kind's fields alone"
+    );
+    let (_, _, body) = send(&app, get("/admin/shelves/1/edit", &session)).await;
+    assert!(
+        body.contains(r#"name="blocks[0][_group]" value="quote""#)
+            && body.contains(r#"<span class="lat-repeater__kind">Quote</span>"#)
+            && body.contains(r#"name="blocks[1][_group]" value="text""#)
+            && body.contains(r#"<span class="lat-repeater__kind">Passage</span>"#)
+            && body.contains(r#"name="blocks[1][body]""#)
+            && !body.contains(r#"name="blocks[1][words]""#),
+        "{body}"
+    );
 }

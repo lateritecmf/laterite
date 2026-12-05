@@ -2120,8 +2120,13 @@ window.lat.widget('repeater', function (root) {
     });
   }
 
-  function fresh(after) {
-    var row = blank.content.cloneNode(true).firstElementChild;
+  // A grouped list keeps a blank per kind of row.
+  function blankFor(group) {
+    var found = group && root.querySelector('.lat-repeater__blank[data-group="' + group + '"]');
+    return found || blank;
+  }
+  function fresh(after, group) {
+    var row = blankFor(group).content.cloneNode(true).firstElementChild;
     if (after) after.insertAdjacentElement('afterend', row); else rows.appendChild(row);
     renumber();
     reveal(row);
@@ -2129,10 +2134,10 @@ window.lat.widget('repeater', function (root) {
     return row;
   }
 
-  function addRow() {
+  function addRow(group) {
     if (full()) return null;
     if (!window.lat.emit(root, 'repeater:before-add', { count: all().length }, true)) return null;
-    var added = fresh(null);
+    var added = fresh(null, typeof group === 'string' ? group : null);
     // A details row is added open, so focus lands where the operator is looking.
     var first = added.querySelector('.lat-repeater__fields [name], [name]');
     if (first) first.focus();
@@ -2213,7 +2218,7 @@ window.lat.widget('repeater', function (root) {
     var source = list[index];
     if (!source || full()) return null;
     if (!window.lat.emit(root, 'repeater:before-add', { count: list.length }, true)) return null;
-    var row = fresh(source);
+    var row = fresh(source, source.getAttribute('data-group'));
     copyValues(source, row);
     if (row.tagName === 'DETAILS') {
       retitle(row);
@@ -2226,6 +2231,16 @@ window.lat.widget('repeater', function (root) {
   }
 
   add.addEventListener('click', addRow);
+  // A grouped list's Add is a menu of its kinds.
+  var menu = root.querySelector(':scope > .lat-repeater__menu');
+  if (menu) {
+    menu.addEventListener('click', function (e) {
+      var choice = e.target.closest('[data-repeater-group]');
+      if (!choice) return;
+      menu.open = false;
+      addRow(choice.getAttribute('data-repeater-group'));
+    });
+  }
 
   root.addEventListener('input', function (e) {
     var row = e.target.closest('.lat-repeater__row');
