@@ -2445,6 +2445,8 @@ pub struct ToolbarView {
     pub icon: String,
     /// Whether the button renders as the prominent action.
     pub primary: bool,
+    /// The button opens a wizard, in a dialog: its address is one.
+    pub wizard: bool,
 }
 
 /// The toolbar an operator sees: the framework's New (when the resource creates)
@@ -2470,6 +2472,7 @@ fn toolbar_views(
                 href: format!("{base}/new"),
                 icon: String::new(),
                 primary: true,
+                wizard: false,
             });
         }
     }
@@ -2485,6 +2488,7 @@ fn toolbar_views(
             button.href.clone()
         };
         out.push(ToolbarView {
+            wizard: button.href.starts_with("/wizards/"),
             label: shell.tt(&button.label),
             href,
             icon: crate::icons::svg(&shell.icon_set, &shell.sprite_url, button.icon.as_deref()),

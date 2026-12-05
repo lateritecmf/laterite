@@ -20,7 +20,7 @@
 <div class="lat-listbar">
   <div class="lat-listbar__actions">
     {% for b in toolbar %}
-    <a class="lat-btn lat-btn--sm {% if b.primary %}lat-btn--primary{% else %}lat-btn--secondary{% endif %}" href="{{ b.href }}">{% if !b.icon.is_empty() %}<span class="lat-btn__icon">{{ b.icon|safe }}</span>{% endif %}{{ b.label }}</a>
+    <a class="lat-btn lat-btn--sm {% if b.primary %}lat-btn--primary{% else %}lat-btn--secondary{% endif %}" href="{{ b.href }}"{% if b.wizard %} data-lat-wizard{% endif %}>{% if !b.icon.is_empty() %}<span class="lat-btn__icon">{{ b.icon|safe }}</span>{% endif %}{{ b.label }}</a>
     {% endfor %}
     {% if deletable %}
     {% if !toolbar.is_empty() %}<span class="lat-listbar__divider" aria-hidden="true"></span>{% endif %}

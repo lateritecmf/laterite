@@ -71,7 +71,7 @@ Key | Default | Description
 `search.condition` | none | A registered [filter condition](filters.md#narrow-by-your-own-condition) that matches the text in place of the searchable columns; `FilterCx::value` holds it.
 `show_total` | `true` | `false` skips counting the matching rows: the footer shows the page, and Next for as long as more rows follow.
 `toolbar[].label` | | The button's text. Required.
-`toolbar[].href` | | A path under the admin root, or an absolute URL. Required.
+`toolbar[].href` | | A path under the admin root, or an absolute URL. Required. A wizard's address (`/wizards/<key>`) opens it in its dialog.
 `toolbar[].icon` | none | An icon name from the [shared set](../reference/icons.md).
 `toolbar[].permission` | none | Hidden from a user who lacks it.
 `toolbar[].primary` | | `true` renders it as the prominent action. Required.
