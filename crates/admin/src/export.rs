@@ -90,7 +90,7 @@ pub(crate) async fn handle(
         raw.get("sort").map(String::as_str),
         raw.get("dir").map(String::as_str),
     );
-    let filters = list::resolve_filters(&config, raw);
+    let filters = list::resolve_filters_with(&config, raw, Some(&state.filter_conditions));
     let q = raw.get("q").map(String::as_str).unwrap_or("").trim();
 
     let mut rows: Vec<Vec<String>> = Vec::new();

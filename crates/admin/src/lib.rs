@@ -125,6 +125,8 @@ pub trait AdminRegistry {
     fn add_picker_source(&mut self, source: picker::PickerSourceReg);
     /// Adds an option source, nameable by a field's or a filter's `options`.
     fn add_option_source(&mut self, source: options::OptionSourceReg);
+    /// Adds a condition a list filter can narrow by, named by its `condition`.
+    fn add_filter_condition(&mut self, condition: list::FilterConditionReg);
     /// Adds a bulk action, nameable by a list's `bulk_actions` as its `handler`.
     fn add_bulk_action(&mut self, action: bulk::BulkActionReg);
     /// Adds a counter, nameable by a menu entry's or a settings item's `counter`.
@@ -196,6 +198,9 @@ impl AdminRegistry for laterite_core::Registry {
     }
     fn add_option_source(&mut self, source: options::OptionSourceReg) {
         self.add(source);
+    }
+    fn add_filter_condition(&mut self, condition: list::FilterConditionReg) {
+        self.add(condition);
     }
     fn add_counter(&mut self, counter: counter::CounterReg) {
         self.add(counter);
@@ -422,6 +427,9 @@ pub(crate) struct AdminState {
     /// The option-source registry: resolves the name a field's `options`
     /// gives to the service that lists its choices. See [`options`].
     pub(crate) option_sources: Arc<options::OptionRegistry>,
+    /// The filter-condition registry: resolves the name a filter's
+    /// `condition` gives. See [`list::FilterCondition`].
+    pub(crate) filter_conditions: Arc<list::FilterConditionRegistry>,
     /// Counters a menu entry or a settings item names.
     pub(crate) counters: Arc<counter::CounterRegistry>,
     pub(crate) wizards: Arc<wizard::Wizards>,
@@ -500,6 +508,7 @@ impl AdminState {
             asset_urls: Arc::new(asset_urls(&builtin_assets())),
             pickers: Arc::new(picker::PickerRegistry::new()),
             option_sources: Arc::new(options::OptionRegistry::new()),
+            filter_conditions: Arc::new(list::FilterConditionRegistry::new()),
             counters: Arc::new(counter::CounterRegistry::new()),
             bulk_actions: Arc::new(bulk::BulkRegistry::new()),
             wizards: Arc::default(),
@@ -2235,6 +2244,8 @@ pub struct Contributions {
     pub picker_sources: Vec<picker::PickerSourceReg>,
     /// Sources a field or a filter takes its choices from.
     pub option_sources: Vec<options::OptionSourceReg>,
+    /// Conditions a list filter narrows by, named by its `condition`.
+    pub filter_conditions: Vec<list::FilterConditionReg>,
     /// Numbers shown beside menu entries and settings items; see [`counter`].
     pub counters: Vec<counter::CounterReg>,
     /// Guided setups. See [`wizard::Wizard`].
@@ -2317,6 +2328,7 @@ pub fn router(
         permissions: app_permissions,
         picker_sources: app_picker_sources,
         option_sources: app_option_sources,
+        filter_conditions: app_filter_conditions,
         counters: app_counters,
         wizards: app_wizards,
         wizard_checks: app_wizard_checks,
@@ -2728,6 +2740,17 @@ pub fn router(
         }
     }
     let option_sources = Arc::new(option_sources);
+    let mut filter_conditions = list::FilterConditionRegistry::new();
+    for reg in app_filter_conditions {
+        let name = reg.name.clone();
+        if !field::is_name(&name, true) {
+            panic!("invalid filter condition name `{name}`");
+        }
+        if filter_conditions.insert(name.clone(), reg).is_some() {
+            panic!("duplicate filter condition `{name}`");
+        }
+    }
+    let filter_conditions = Arc::new(filter_conditions);
 
     // The reference field validates its `source` against the picker registry at
     // boot, so build the field registry here (over the arg-free built-ins) with
@@ -3105,6 +3128,7 @@ pub fn router(
         asset_urls: asset_urls_arc.clone(),
         pickers,
         option_sources,
+        filter_conditions,
         counters,
         wizards,
         bulk_actions,
@@ -3165,6 +3189,12 @@ pub fn router(
             panic!("admin resource `{}`: {e}", resource.base_path);
         }
         if let Err(e) = resource.list.check_filter_sources(&state.option_sources) {
+            panic!("admin resource `{}`: {e}", resource.base_path);
+        }
+        if let Err(e) = resource
+            .list
+            .check_filter_conditions(&state.filter_conditions)
+        {
             panic!("admin resource `{}`: {e}", resource.base_path);
         }
         if let Some(prepared) = prepared {
@@ -8436,6 +8466,7 @@ mod tests {
             asset_urls: Arc::new(asset_urls(&builtin_assets())),
             pickers: Arc::new(picker::PickerRegistry::new()),
             option_sources: Arc::new(options::OptionRegistry::new()),
+            filter_conditions: Arc::new(list::FilterConditionRegistry::new()),
             counters: Arc::new(counter::CounterRegistry::new()),
             bulk_actions: Arc::new(bulk::BulkRegistry::new()),
             wizards: Arc::default(),

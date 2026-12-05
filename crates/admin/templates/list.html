@@ -147,7 +147,7 @@
       <summary class="lat-input lat-select" aria-labelledby="lat-filter-{{ f.param }}-label" data-group-summary>{{ f.summary }}</summary>
       <div class="lat-groupfilter__menu">
         {% if f.options.len() > 7 %}<input class="lat-groupfilter__search" type="search" placeholder="{{ shell.t("Search") }}" aria-label="{{ shell.t("Search") }}" autocomplete="off" data-group-search>{% endif %}
-        <ul class="lat-groupfilter__list" role="group" aria-labelledby="lat-filter-{{ f.param }}-label">
+        <ul class="lat-groupfilter__list" id="lat-filter-{{ f.param }}-list" role="group" aria-labelledby="lat-filter-{{ f.param }}-label">
           {% for o in f.options %}
           <li><label class="lat-groupfilter__option"><input type="checkbox" value="{{ o.value }}" data-group-option{% if o.chosen %} checked{% endif %}><span>{{ o.label }}</span></label></li>
           {% endfor %}

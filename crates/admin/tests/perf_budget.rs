@@ -33,10 +33,11 @@ const SESSION_COOKIE: &str = "laterite_session";
 /// and for the group filter, the image column and filter conditions, which raised both and each
 /// screen's page weight. Re-recorded 2026-12-05 for the lookup dialog moving into the shared
 /// script with a several-at-once mode, which raised the script's ceiling and each screen's
-/// page weight.
+/// page weight, and for the buttons over a section's ticked rows, which raised the script's
+/// ceiling.
 const ASSETS: &[(&str, usize, usize)] = &[
     ("laterite.css", 112_720, 113_500),
-    ("laterite.js", 175_198, 177_000),
+    ("laterite.js", 177_095, 179_000),
     ("theme-boot.js", 1_973, 4_000),
     ("vendor/htmx.min.js", 51_238, 56_000),
 ];

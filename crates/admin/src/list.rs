@@ -1874,6 +1874,21 @@ impl ListFilter {
         self
     }
 
+    /// Narrows by a registered [`FilterCondition`] in place of comparing the
+    /// column. In a file: `condition: acme.overdue`.
+    pub fn condition(mut self, name: impl Into<String>) -> Self {
+        if !self.options.is_object() {
+            self.options = serde_json::json!({});
+        }
+        self.options["condition"] = serde_json::Value::String(name.into());
+        self
+    }
+
+    /// The registered condition this filter narrows by, when it names one.
+    pub(crate) fn condition_name(&self) -> Option<&str> {
+        self.options.get("condition").and_then(|v| v.as_str())
+    }
+
     /// The option source named in place of a list of choices.
     pub(crate) fn source(&self) -> Option<&str> {
         self.options.get("options").and_then(|v| v.as_str())
@@ -1893,9 +1908,28 @@ impl ListFilter {
 
     /// The choices a `select` offers, or none for any other type.
     pub(crate) fn choices(&self) -> Vec<FilterOption> {
+        // An option written without a label is offered under its value's
+        // own words, never dropped with the rest.
         self.options
             .get("options")
-            .and_then(|v| serde_json::from_value(v.clone()).ok())
+            .and_then(|v| v.as_array())
+            .map(|entries| {
+                entries
+                    .iter()
+                    .filter_map(|entry| {
+                        let value = entry.get("value")?;
+                        let value = match value {
+                            serde_json::Value::String(text) => text.clone(),
+                            other => other.to_string(),
+                        };
+                        let label = entry
+                            .get("label")
+                            .and_then(|l| serde_json::from_value::<Text>(l.clone()).ok())
+                            .unwrap_or_else(|| crate::descriptor::humanize(&value));
+                        Some(FilterOption { value, label })
+                    })
+                    .collect()
+            })
             .unwrap_or_default()
     }
 
@@ -3234,6 +3268,9 @@ pub(crate) struct ActiveFilter<'a> {
     /// How the accepted value matches. Owned and `Send`, because a built
     /// `sea_query` expression is neither and this is held across the query.
     matcher: FilterMatch,
+    /// The filter's registered condition and the bar's values, when it names
+    /// one: asked for the condition where the query is built.
+    custom: Option<BoundCondition>,
 }
 
 impl ActiveFilter<'_> {
@@ -3242,6 +3279,53 @@ impl ActiveFilter<'_> {
         self.filter.field == filter.field
     }
 }
+
+/// What a custom filter condition is told about the filter it narrows for.
+#[non_exhaustive]
+pub struct FilterCx<'a> {
+    /// The filter's name.
+    pub field: &'a str,
+    /// The filter's accepted value, as its control submits it.
+    pub value: &'a str,
+    /// Every value the filter bar holds, by filter name.
+    pub values: &'a HashMap<String, String>,
+    /// The table the list reads.
+    pub entity: &'a str,
+    /// The database the condition is built for.
+    pub backend: DbBackend,
+}
+
+/// A list filter's own way of narrowing the rows, in place of comparing one
+/// column: named by a filter's `condition` key.
+pub trait FilterCondition: Send + Sync {
+    /// The condition for the filter's value, over the list's table; `None`
+    /// narrows nothing.
+    fn condition(&self, cx: &FilterCx<'_>) -> Option<sea_query::Condition>;
+}
+
+/// A registered filter condition under its dotted `vendor.name` key.
+pub struct FilterConditionReg {
+    /// The condition's dotted `vendor.name` key.
+    pub name: String,
+    /// The condition being registered.
+    pub condition: Arc<dyn FilterCondition>,
+}
+
+impl FilterConditionReg {
+    /// Registers `condition` as `name`.
+    pub fn new(name: impl Into<String>, condition: Arc<dyn FilterCondition>) -> Self {
+        Self {
+            name: name.into(),
+            condition,
+        }
+    }
+}
+
+/// A registered condition with the filter bar's values it may read.
+type BoundCondition = (Arc<dyn FilterCondition>, Arc<HashMap<String, String>>);
+
+/// The filter-condition registry, keyed by name.
+pub(crate) type FilterConditionRegistry = HashMap<String, FilterConditionReg>;
 
 /// How an accepted filter value matches its column.
 pub(crate) enum FilterMatch {
@@ -3412,6 +3496,30 @@ pub(crate) fn resolve_filters<'a>(
     config: &'a ListConfig,
     params: &HashMap<String, String>,
 ) -> Vec<ActiveFilter<'a>> {
+    resolve_filters_with(config, params, None)
+}
+
+/// [`resolve_filters`], with each filter that names a `condition` bound to
+/// the registered one.
+pub(crate) fn resolve_filters_with<'a>(
+    config: &'a ListConfig,
+    params: &HashMap<String, String>,
+    conditions: Option<&FilterConditionRegistry>,
+) -> Vec<ActiveFilter<'a>> {
+    // What the bar holds, for a condition that reads other filters.
+    let held: Arc<HashMap<String, String>> = Arc::new(
+        config
+            .filters
+            .iter()
+            .filter_map(|filter| {
+                let value = match params.get(&filter.param()) {
+                    Some(value) => value.trim().to_string(),
+                    None => filter.default_value.clone().unwrap_or_default(),
+                };
+                (!value.is_empty()).then(|| (filter.field.clone(), value))
+            })
+            .collect(),
+    );
     let mut out = Vec::new();
     for filter in &config.filters {
         let submitted = params.get(&filter.param()).map(|v| v.trim());
@@ -3427,10 +3535,15 @@ pub(crate) fn resolve_filters<'a>(
         let Some(matcher) = filter_match(filter, raw) else {
             continue;
         };
+        let custom = filter
+            .condition_name()
+            .and_then(|name| conditions.and_then(|registry| registry.get(name)))
+            .map(|reg| (reg.condition.clone(), held.clone()));
         out.push(ActiveFilter {
             filter,
             raw: raw.to_string(),
             matcher,
+            custom,
         });
     }
     out
@@ -3440,6 +3553,7 @@ pub(crate) fn resolve_filters<'a>(
 fn filter_condition(
     config: &ListConfig,
     active: &[ActiveFilter<'_>],
+    backend: DbBackend,
 ) -> Option<sea_query::Condition> {
     if active.is_empty() {
         return None;
@@ -3451,33 +3565,47 @@ fn filter_condition(
     for f in active {
         let column = f.filter.target_column();
         let col = Expr::col(Alias::new(column));
-        let cond: sea_query::Condition = match &f.matcher {
-            FilterMatch::Equals(value) => col.eq(value.clone()).into_condition(),
-            // A term that folds away to nothing narrows nothing.
-            FilterMatch::Contains(term) => {
-                match SearchProfile::new().condition(&caps, column, term) {
-                    Some(cond) => cond,
-                    None => continue,
+        let own = f.custom.as_ref().map(|(condition, values)| {
+            condition.condition(&FilterCx {
+                field: &f.filter.field,
+                value: &f.raw,
+                values,
+                entity: &config.entity,
+                backend,
+            })
+        });
+        let cond: sea_query::Condition = match own {
+            Some(Some(cond)) => cond,
+            // The filter's own condition narrows nothing for this value.
+            Some(None) => continue,
+            None => match &f.matcher {
+                FilterMatch::Equals(value) => col.eq(value.clone()).into_condition(),
+                // A term that folds away to nothing narrows nothing.
+                FilterMatch::Contains(term) => {
+                    match SearchProfile::new().condition(&caps, column, term) {
+                        Some(cond) => cond,
+                        None => continue,
+                    }
                 }
-            }
-            FilterMatch::StartsWith(prefix) => col.like(format!("{prefix}%")).into_condition(),
-            FilterMatch::AtLeast(n) => col.gte(*n).into_condition(),
-            FilterMatch::AtMost(n) => col.lte(*n).into_condition(),
-            FilterMatch::Between(low, high) => col.between(*low, *high).into_condition(),
-            FilterMatch::TextRange { from, before } => {
-                let mut range = sea_query::Condition::all();
-                if let Some(from) = from {
-                    range = range.add(col.clone().gte(from.as_str()));
+                FilterMatch::StartsWith(prefix) => col.like(format!("{prefix}%")).into_condition(),
+                FilterMatch::AtLeast(n) => col.gte(*n).into_condition(),
+                FilterMatch::AtMost(n) => col.lte(*n).into_condition(),
+                FilterMatch::Between(low, high) => col.between(*low, *high).into_condition(),
+                FilterMatch::TextRange { from, before } => {
+                    let mut range = sea_query::Condition::all();
+                    if let Some(from) = from {
+                        range = range.add(col.clone().gte(from.as_str()));
+                    }
+                    if let Some(before) = before {
+                        range = range.add(col.lt(before.as_str()));
+                    }
+                    range
                 }
-                if let Some(before) = before {
-                    range = range.add(col.lt(before.as_str()));
-                }
-                range
-            }
-            FilterMatch::AnyOf(values) => col.is_in(values.clone()).into_condition(),
-            FilterMatch::NoneOf(values) => sea_query::Condition::any()
-                .add(col.clone().is_not_in(values.clone()))
-                .add(col.is_null()),
+                FilterMatch::AnyOf(values) => col.is_in(values.clone()).into_condition(),
+                FilterMatch::NoneOf(values) => sea_query::Condition::any()
+                    .add(col.clone().is_not_in(values.clone()))
+                    .add(col.is_null()),
+            },
         };
         // A filter naming a related record the list does not declare narrows
         // to nothing, so a misspelt name is seen at once.
@@ -4026,7 +4154,7 @@ pub(crate) async fn query(
         if let Some(cond) = search_condition(config, req.q) {
             select.cond_where(cond);
         }
-        if let Some(cond) = filter_condition(config, req.filters) {
+        if let Some(cond) = filter_condition(config, req.filters, db.backend) {
             select.cond_where(cond);
         }
         if let Some(scope) = &config.scope {
@@ -4054,7 +4182,7 @@ pub(crate) async fn query(
         if let Some(cond) = search_condition(config, req.q) {
             count.cond_where(cond);
         }
-        if let Some(cond) = filter_condition(config, req.filters) {
+        if let Some(cond) = filter_condition(config, req.filters, db.backend) {
             count.cond_where(cond);
         }
         if let Some(scope) = &config.scope {
@@ -4186,7 +4314,7 @@ pub(crate) async fn handle_remembering(
             }
             None => {}
             Some(_) => {
-                let active = resolve_filters(config, raw);
+                let active = resolve_filters_with(config, raw, Some(&state.filter_conditions));
                 let keep = query_to_remember(config, &params, &active);
                 session.remember_list(path, keep.as_deref());
             }
@@ -4297,6 +4425,24 @@ impl ListConfig {
 
     /// Refuses a filter naming an option source nobody registered, or
     /// following a filter the list lacks.
+    /// Refuses a filter naming a condition nobody registered.
+    pub(crate) fn check_filter_conditions(
+        &self,
+        conditions: &FilterConditionRegistry,
+    ) -> Result<(), String> {
+        for filter in &self.filters {
+            if let Some(name) = filter.condition_name() {
+                if !conditions.contains_key(name) {
+                    return Err(format!(
+                        "filter `{}` narrows by `{name}`, which no module registered",
+                        filter.field
+                    ));
+                }
+            }
+        }
+        Ok(())
+    }
+
     pub(crate) fn check_filter_sources(
         &self,
         sources: &crate::options::OptionRegistry,
@@ -4387,11 +4533,20 @@ impl ListConfig {
             };
             // A value the fresh choices lack is no longer held, so a filter
             // following this one is asked without it.
-            if values
-                .get(&filter.field)
-                .is_some_and(|held| !entries.iter().any(|e| !e.disabled && &e.value == held))
-            {
-                values.remove(&filter.field);
+            // A group holds several, comma-joined: those still offered stay.
+            let offered = |value: &str| entries.iter().any(|e| !e.disabled && e.value == value);
+            if let Some(held) = values.get(&filter.field).cloned() {
+                let kept: Vec<&str> = match filter.filter_type.as_str() {
+                    "group" => held.split(',').filter(|v| offered(v)).collect(),
+                    _ => Some(held.as_str())
+                        .into_iter()
+                        .filter(|v| offered(v))
+                        .collect(),
+                };
+                match kept.is_empty() {
+                    true => values.remove(&filter.field),
+                    false => values.insert(filter.field.clone(), kept.join(",")),
+                };
             }
             let choices: Vec<serde_json::Value> = entries
                 .into_iter()
@@ -4471,7 +4626,7 @@ async fn build_page(
     let per_page = stored_per_page(config, stored_size.as_deref());
     let (order_by, order_dir) = resolve_sort(config, params.sort.as_deref(), params.dir.as_deref());
     let q = params.q.unwrap_or_default();
-    let active = resolve_filters(config, raw);
+    let active = resolve_filters_with(config, raw, Some(&state.filter_conditions));
     // The list's own order, whole: what the grip and the tree both need. A
     // sorted, searched or filtered view is a flat result.
     let (natural, natural_dir) = natural_order(config);

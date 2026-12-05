@@ -50,6 +50,7 @@ Key | Default | Description
 --- | --- | ---
 `options` | | The choices: a list of `{ value, label }`, or the name of an [option source](../forms/field-dependencies.md#options-from-a-source). Required.
 `mode` | `include` | `include` keeps rows holding a ticked value; `exclude` keeps the rest, rows with no value among them.
+`depends_on` | none | With a source: the filters whose values it reads. The choices are asked for again when one changes, and a ticked value no longer offered is dropped.
 
 Offers | Matches
 --- | ---

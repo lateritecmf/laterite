@@ -891,6 +891,7 @@ impl Bootstrap {
         let permissions = contributions.take::<Permission>();
         let picker_sources = contributions.take::<crate::picker::PickerSourceReg>();
         let option_sources = contributions.take::<crate::options::OptionSourceReg>();
+        let filter_conditions = contributions.take::<crate::list::FilterConditionReg>();
         let site_sources = contributions.take::<crate::policy::SiteSource>();
         let counters = contributions.take::<crate::counter::CounterReg>();
         // A wizard's `{module}` is its owner's admin path, wherever the
@@ -1110,6 +1111,7 @@ impl Bootstrap {
                 permissions,
                 picker_sources,
                 option_sources,
+                filter_conditions,
                 site_sources,
                 counters,
                 wizards,

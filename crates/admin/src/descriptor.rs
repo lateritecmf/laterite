@@ -140,11 +140,18 @@ fn check_type_keys(list: &ListConfig, form: Option<&FormConfig>) -> Result<(), S
     }
     for filter in &list.filters {
         let declared: Option<&[&str]> = match filter.filter_type.as_str() {
-            "select" => Some(&["options", "column", "related", "depends_on"]),
-            "group" => Some(&["options", "column", "related", "mode"]),
-            "number" => Some(&["column", "related", "match", "conditions"]),
-            "date" => Some(&["column", "related", "conditions"]),
-            "boolean" | "text" => Some(&["column", "related"]),
+            "select" => Some(&["options", "column", "related", "depends_on", "condition"]),
+            "group" => Some(&[
+                "options",
+                "column",
+                "related",
+                "mode",
+                "depends_on",
+                "condition",
+            ]),
+            "number" => Some(&["column", "related", "match", "conditions", "condition"]),
+            "date" => Some(&["column", "related", "conditions", "condition"]),
+            "boolean" | "text" => Some(&["column", "related", "condition"]),
             _ => None,
         };
         if let Some(keys) = declared {

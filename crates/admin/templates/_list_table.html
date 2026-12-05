@@ -43,5 +43,5 @@
     </span>
   </div>
 </div>
-{% for f in refreshed %}<select id="lat-filter-{{ f.param }}" hx-swap-oob="innerHTML">{% include "_list_filter_options.html" %}</select>
+{% for f in refreshed %}{% if f.input_type == "group" %}<ul id="lat-filter-{{ f.param }}-list" hx-swap-oob="innerHTML">{% for o in f.options %}<li><label class="lat-groupfilter__option"><input type="checkbox" value="{{ o.value }}" data-group-option{% if o.chosen %} checked{% endif %}><span>{{ o.label }}</span></label></li>{% endfor %}</ul>{% else %}<select id="lat-filter-{{ f.param }}" hx-swap-oob="innerHTML">{% include "_list_filter_options.html" %}</select>{% endif %}
 {% endfor %}

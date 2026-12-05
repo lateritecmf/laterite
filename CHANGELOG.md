@@ -29,6 +29,7 @@ versions follow [Semantic Versioning](https://semver.org/) as Cargo reads it: be
 - `reorder` on a many-to-many relation's list orders its memberships by a pivot column, with the grip and arrows a has-many has.
 - `read_only` on a relation makes its section a list to read, `pivot: <column>` on a section column shows a pivot value, and a field with `depends_on: relations.<name>` is drawn again when that section changes.
 - `messages` on a list (`deleted`, `trashed`, `restored`, `confirm_delete`, `confirm_trash`), a form (`not_found`) and a relation (buttons, questions and flashes) replace the fixed words.
+- A list filter's `condition` names a registered `FilterCondition` that narrows the rows its own way and reads the other filters' values (`add_filter_condition`); a `group` filter takes `depends_on`.
 - A relation's `buttons` (`create`, `add`, `delete`, `remove`) choose what its section offers, and `lookup` lets Add tick several existing records in a resource's list, less those already joined (`add_unassigned` keeps it to records with no parent). A section's actions answer in place.
 - `lookup` on a `reference` field: a button opens a resource's list in a dialog to choose a record from, with the list's columns, search, filters and pages.
 - List column keys `column` (reads another stored column), `join` with `separator` (several columns as one) and `count` (rows of another table pointing at the row).
@@ -92,6 +93,7 @@ versions follow [Semantic Versioning](https://semver.org/) as Cargo reads it: be
 
 ### Fixed
 
+- A filter option written without a `label` is offered under its value; it used to switch the whole filter off.
 - A list column aligned right or centre now aligns its header too.
 - A value its field type refuses (a time outside its limits, an unreadable date and time) shows as that field's error; the save used to fail with no message.
 - A brand accent too dark or too pale for a mode is drawn readable there: a black accent no longer gives black links and buttons in dark mode.

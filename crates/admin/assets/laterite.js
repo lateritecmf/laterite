@@ -1500,6 +1500,9 @@ window.lat.widget('group-filter', function (root) {
     if (e.target === search) { e.stopPropagation(); return; }
     if (e.target.hasAttribute('data-group-option')) gather();
   }, true);
+  // Fresh choices came for a filter this one follows: what is still ticked
+  // is what it holds.
+  root.addEventListener('htmx:oobAfterSwap', gather);
   if (search) {
     search.addEventListener('input', function () {
       var term = search.value.trim().toLowerCase();

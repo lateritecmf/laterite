@@ -17,8 +17,9 @@ Key | Default | Description
 --- | --- | ---
 `label` | from the key | The control's label.
 `type` | `text` | `boolean`, `select`, `text`, `number` or `date`.
-`options` | | A `select` filter's choices: a list of `{ value, label }`, or the name of an option source. Required for `select`.
-`depends_on` | none | On a `select` with a source: the filters whose values the source reads. See [select](../elements/filter-scopes.md#select).
+`options` | | A `select` filter's choices: a list of `{ value, label }`, or the name of an option source. Required for `select`. `label` defaults to the value's words.
+`depends_on` | none | On a `select` or `group` with a source: the filters whose values the source reads. See [select](../elements/filter-scopes.md#select).
+`condition` | none | A registered condition that narrows the rows in place of comparing the column. See [Narrow by your own condition](#narrow-by-your-own-condition).
 `default_value` | none | Applied when the request names no value for this filter: the screen opens already narrowed. Clearing it is still "no filter".
 `permission` | none | A user without it does not see the filter, and its default is not applied.
 
@@ -55,6 +56,44 @@ Type | The value reaches the query as
 
 Each type, with its example, is on [Filter Scopes](../elements/filter-scopes.md).
 
+## Narrow by your own condition
+
+```yaml
+list:
+  filters:
+    overdue: { type: boolean, label: Overdue, condition: acme.overdue }
+```
+
+```rust
+use laterite_admin::list::{FilterCondition, FilterConditionReg, FilterCx};
+use sea_query::{Alias, Condition, Expr, IntoCondition};
+
+struct Overdue;
+
+impl FilterCondition for Overdue {
+    fn condition(&self, cx: &FilterCx<'_>) -> Option<Condition> {
+        let due = Expr::col((Alias::new(cx.entity), Alias::new("due_on")));
+        let today = chrono::Utc::now().date_naive().to_string();
+        Some(match cx.value {
+            "1" => due.lt(today).into_condition(),
+            _ => due.gte(today).into_condition(),
+        })
+    }
+}
+
+registry.add_filter_condition(FilterConditionReg::new("acme.overdue", Arc::new(Overdue)));
+```
+
+`FilterCx` field | Holds
+--- | ---
+`field` | The filter's name.
+`value` | The value its control submitted, already accepted by the filter's type.
+`values` | Every value the filter bar holds, by filter name.
+`entity` | The table the list reads.
+`backend` | The database the condition is built for.
+
+Returning `None` narrows nothing. With `related` on the filter, the condition is applied to the related record's table.
+
 ## Declare a filter from code
 
 ```rust
@@ -82,6 +121,8 @@ Method | Sets
 `.column(name)` | `column`
 `.at_least()`, `.at_most()` | `match`
 `.related(name)` | `related`
+`.condition(name)` | `condition`
+`.depends_on([..])` | `depends_on`
 `.default_value(value)` | `default_value`
 `.require(permission)` | `permission`
 

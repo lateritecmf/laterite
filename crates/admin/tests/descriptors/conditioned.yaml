@@ -1,0 +1,11 @@
+entity: teams
+path: /conditioned
+title: Teams
+permission: acme.manage_posts
+list:
+  columns:
+    code: {}
+  filters:
+    code: { type: select, options: [{ value: abc }, { value: xyz }] }
+    topics: { type: group, options: acme.names, depends_on: code }
+    lone: { type: boolean, label: Unnamed, condition: acme.unnamed }

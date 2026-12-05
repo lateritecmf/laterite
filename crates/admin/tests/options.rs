@@ -4,6 +4,7 @@
 use axum::body::Body;
 use axum::http::{Request, StatusCode};
 use axum::Router;
+use laterite_admin::list::{FilterCondition, FilterConditionReg, FilterCx};
 use laterite_admin::options::{OptionCx, OptionEntry, OptionError, OptionSource, OptionSourceReg};
 use laterite_admin::{resource, router, AdminConfig, Contributions, Permission, Resource};
 use laterite_auth::{AuthConfig, AuthService, NewOperator, RequestContext};
@@ -333,4 +334,131 @@ async fn a_source_nobody_registered_aborts_boot() {
         vec![resource!("tests/descriptors/sourced.yaml")],
         Vec::new(),
     );
+}
+
+/// Teams with no name, or with one; says nothing while `code` holds `xyz`.
+struct Unnamed;
+
+impl FilterCondition for Unnamed {
+    fn condition(&self, cx: &FilterCx<'_>) -> Option<sea_query::Condition> {
+        use sea_query::IntoCondition;
+        if cx.values.get("code").is_some_and(|code| code == "xyz") {
+            return None;
+        }
+        let name = Expr::col((Alias::new(cx.entity), Alias::new("name")));
+        Some(match cx.value {
+            "1" => name.is_null().into_condition(),
+            _ => name.is_not_null().into_condition(),
+        })
+    }
+}
+
+fn conditioned(db: &Db, conditions: Vec<FilterConditionReg>) -> Router {
+    router(
+        AuthService::new(db.clone(), AuthConfig::default()),
+        db.clone(),
+        Contributions {
+            resources: vec![resource!("tests/descriptors/conditioned.yaml")],
+            option_sources: vec![OptionSourceReg::new("acme.names", Arc::new(Names))],
+            filter_conditions: conditions,
+            permissions: vec![Permission::new(
+                "acme.manage_posts",
+                t!("Manage posts"),
+                t!("Acme"),
+            )],
+            ..Default::default()
+        },
+        AdminConfig::default(),
+        Arc::new(CatalogStore::default()),
+    )
+}
+
+async fn fetch(app: &Router, token: &str, path: &str, htmx: bool) -> String {
+    let mut request = Request::builder()
+        .uri(path)
+        .header("cookie", format!("laterite_session={token}"));
+    if htmx {
+        request = request.header("hx-request", "true");
+    }
+    let resp = app
+        .clone()
+        .oneshot(request.body(Body::empty()).unwrap())
+        .await
+        .unwrap();
+    let bytes = axum::body::to_bytes(resp.into_body(), usize::MAX)
+        .await
+        .unwrap();
+    String::from_utf8(bytes.to_vec()).unwrap()
+}
+
+#[tokio::test]
+async fn a_filter_narrows_by_its_registered_condition_and_sees_the_others() {
+    let (db, _guard) = test_db().await;
+    let token = superuser(&db).await;
+    for (code, name) in [("abc", Some("alpha")), ("xyz", None)] {
+        let (sql, values) = build(
+            db.backend,
+            Query::insert()
+                .into_table(Alias::new("teams"))
+                .columns([Alias::new("code"), Alias::new("name")])
+                .values_panic([code.into(), name.map(str::to_string).into()])
+                .to_owned(),
+        );
+        bind_values(sqlx::query(&sql), values)
+            .execute(&db.pool)
+            .await
+            .unwrap();
+    }
+    let app = conditioned(
+        &db,
+        vec![FilterConditionReg::new("acme.unnamed", Arc::new(Unnamed))],
+    );
+    let rows = |page: &str| {
+        let body = page.split("<tbody").nth(1).unwrap_or_default().to_string();
+        (body.contains(">abc<"), body.contains(">xyz<"))
+    };
+    let page = fetch(&app, &token, "/admin/conditioned?f_lone=1", true).await;
+    assert_eq!(rows(&page), (false, true), "{page}");
+    let page = fetch(&app, &token, "/admin/conditioned?f_lone=0", true).await;
+    assert_eq!(rows(&page), (true, false), "{page}");
+    let page = fetch(&app, &token, "/admin/conditioned?f_code=xyz", true).await;
+    assert_eq!(rows(&page), (false, true), "code alone: {page}");
+    // It reads the other filters: with `code` on xyz it says nothing.
+    let page = fetch(&app, &token, "/admin/conditioned?f_lone=0&f_code=xyz", true).await;
+    assert_eq!(rows(&page), (false, true), "{page}");
+}
+
+#[tokio::test]
+async fn a_group_filter_follows_another_and_keeps_what_is_still_offered() {
+    let (db, _guard) = test_db().await;
+    let token = superuser(&db).await;
+    let app = conditioned(
+        &db,
+        vec![FilterConditionReg::new("acme.unnamed", Arc::new(Unnamed))],
+    );
+    let body = fetch(&app, &token, "/admin/conditioned?f_code=abc", true).await;
+    let fresh = body
+        .split(r#"<ul id="lat-filter-f_topics-list" hx-swap-oob="innerHTML">"#)
+        .nth(1)
+        .expect("the following group's choices");
+    assert!(fresh.contains("<span>Alpha</span>"), "{fresh}");
+    let page = fetch(
+        &app,
+        &token,
+        "/admin/conditioned?f_code=abc&f_topics=alpha,other",
+        false,
+    )
+    .await;
+    assert!(
+        page.contains(r#"value="alpha" data-group-option checked"#)
+            && !page.contains(r#"value="other""#),
+        "{page}"
+    );
+}
+
+#[tokio::test]
+#[should_panic(expected = "narrows by `acme.unnamed`, which no module registered")]
+async fn a_condition_nobody_registered_aborts_boot() {
+    let (db, _guard) = test_db().await;
+    let _ = conditioned(&db, Vec::new());
 }
