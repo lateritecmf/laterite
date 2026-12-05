@@ -24,8 +24,9 @@ versions follow [Semantic Versioning](https://semver.org/) as Cargo reads it: be
 
 ### Added
 
+- `read_only` on a relation makes its section a list to read, `pivot: <column>` on a section column shows a pivot value, and a field with `depends_on: relations.<name>` is drawn again when that section changes.
 - `messages` on a list (`deleted`, `trashed`, `restored`, `confirm_delete`, `confirm_trash`), a form (`not_found`) and a relation (buttons, questions and flashes) replace the fixed words.
-- A relation's `buttons` (`create`, `add`, `delete`, `remove`) choose what its section offers, and `lookup` lets Add tick several existing records in a resource's list. A section's actions answer in place.
+- A relation's `buttons` (`create`, `add`, `delete`, `remove`) choose what its section offers, and `lookup` lets Add tick several existing records in a resource's list, less those already joined (`add_unassigned` keeps it to records with no parent). A section's actions answer in place.
 - `lookup` on a `reference` field: a button opens a resource's list in a dialog to choose a record from, with the list's columns, search, filters and pages.
 - List column keys `column` (reads another stored column), `join` with `separator` (several columns as one) and `count` (rows of another table pointing at the row).
 - A `time` form field, `min` and `max` on `date`, `datetime` and `time` fields (with `today` and `now`), and `timezone: utc` on `datetime`.

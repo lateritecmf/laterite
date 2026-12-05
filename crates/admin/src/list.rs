@@ -146,6 +146,9 @@ pub enum ColumnSource {
         /// Its column holding this list's row id.
         foreign_key: String,
     },
+    /// A column of the pivot row joining this row to the parent, in a
+    /// many-to-many relation's section. In a file: `pivot: note`.
+    Pivot(String),
 }
 
 /// A count column as a file writes it.
@@ -167,6 +170,7 @@ impl ColumnSource {
                 entity,
                 foreign_key,
             } => valid_ident(entity) && valid_ident(foreign_key),
+            ColumnSource::Pivot(column) => valid_ident(column),
         }
     }
 }
@@ -220,6 +224,12 @@ impl ListColumn {
         self
     }
 
+    /// Shows the pivot row's `column`, in a many-to-many relation's section.
+    pub fn pivot(mut self, column: impl Into<String>) -> Self {
+        self.source = Some(ColumnSource::Pivot(column.into()));
+        self
+    }
+
     /// The stored columns of the row's own table (or of its related record)
     /// that the cell is read from: what a search looks in.
     fn stored_columns(&self) -> Vec<&str> {
@@ -229,7 +239,7 @@ impl ListColumn {
             Some(ColumnSource::Join { columns, .. }) => {
                 columns.iter().map(String::as_str).collect()
             }
-            Some(ColumnSource::Count { .. }) => Vec::new(),
+            Some(ColumnSource::Count { .. } | ColumnSource::Pivot(_)) => Vec::new(),
         }
     }
 
@@ -326,7 +336,10 @@ impl ListColumn {
     pub(crate) fn is_searchable(&self) -> bool {
         self.searchable
             .unwrap_or(matches!(self.column_type.as_str(), "text" | "summary"))
-            && !matches!(self.source, Some(ColumnSource::Count { .. }))
+            && !matches!(
+                self.source,
+                Some(ColumnSource::Count { .. } | ColumnSource::Pivot(_))
+            )
     }
 }
 
@@ -1478,6 +1491,8 @@ impl ListConfig {
         list.preview_only = false;
         list.remember = false;
         list.picking = true;
+        list.scope = None;
+        list.without = None;
         for column in &mut list.columns {
             column.editable = false;
         }
@@ -1566,6 +1581,10 @@ impl<'de> Deserialize<'de> for ListColumn {
                             });
                             sources += 1;
                         }
+                        "pivot" => {
+                            column.source = Some(ColumnSource::Pivot(map.next_value()?));
+                            sources += 1;
+                        }
                         "label" => column.label = map.next_value()?,
                         "type" => column.column_type = map.next_value()?,
                         "sortable" => column.sortable = map.next_value()?,
@@ -1583,7 +1602,7 @@ impl<'de> Deserialize<'de> for ListColumn {
                 })?;
                 if sources > 1 {
                     return Err(serde::de::Error::custom(
-                        "a column takes one of `column`, `join` and `count`",
+                        "a column takes one of `column`, `join`, `count` and `pivot`",
                     ));
                 }
                 match (join, separator) {
@@ -1644,6 +1663,7 @@ impl Serialize for ListColumn {
                 "count",
                 &serde_json::json!({ "entity": entity, "foreign_key": foreign_key }),
             )?,
+            Some(ColumnSource::Pivot(column)) => map.serialize_entry("pivot", column)?,
         }
         crate::keyed::serialize_theirs(&mut map, &self.options)?;
         map.end()
@@ -2726,6 +2746,10 @@ pub struct ListConfig {
     /// section, never by a descriptor.
     #[serde(skip)]
     pub(crate) scope: Option<Scope>,
+    /// Rows a parent already holds, left out: set per request by a relation's
+    /// lookup, never by a descriptor.
+    #[serde(skip)]
+    pub(crate) without: Option<Scope>,
     /// Rows kept in an order of their own, held in an integer column. Off by
     /// default; `reorder: true` in a file orders by `sort_order`.
     #[serde(deserialize_with = "deserialize_reorder")]
@@ -3040,6 +3064,7 @@ impl Default for ListConfig {
             exportable: false,
             import: None,
             scope: None,
+            without: None,
             reorder: None,
             tree: None,
             editor: None,
@@ -3616,6 +3641,9 @@ fn join_expr(parts: Vec<SimpleExpr>, separator: &str, backend: DbBackend) -> Sim
 
 /// A count column's number: the rows of its table pointing at this row.
 fn count_expr(config: &ListConfig, column: &ListColumn) -> Option<SimpleExpr> {
+    if let Some(ColumnSource::Pivot(name)) = &column.source {
+        return Some(pivot_expr(config, name));
+    }
     let Some(ColumnSource::Count {
         entity,
         foreign_key,
@@ -3638,6 +3666,39 @@ fn count_expr(config: &ListConfig, column: &ListColumn) -> Option<SimpleExpr> {
                 .into_sub_query_statement(),
         ),
     ))
+}
+
+/// A pivot column's value for the row: read from the membership joining it to
+/// the parent the list is scoped to, and null on a list with no such scope.
+fn pivot_expr(config: &ListConfig, name: &str) -> SimpleExpr {
+    let Some(Scope::Pivot {
+        table,
+        parent_key,
+        related_key,
+        value,
+        also,
+        ..
+    }) = &config.scope
+    else {
+        return Expr::cust("NULL");
+    };
+    let pivot = Alias::new("lat_pivot_value");
+    let mut sub = Query::select();
+    sub.column((pivot.clone(), Alias::new(name)))
+        .from_as(Alias::new(table), pivot.clone())
+        .and_where(
+            Expr::col((pivot.clone(), Alias::new(related_key)))
+                .equals((Alias::new(&config.entity), Alias::new(&config.id_field))),
+        )
+        .and_where(
+            Expr::col((pivot.clone(), Alias::new(parent_key)))
+                .eq(Expr::val(value.parse::<i64>().unwrap_or_default())),
+        )
+        .limit(1);
+    for (c, v) in also {
+        sub.and_where(Expr::col((pivot.clone(), Alias::new(c))).eq(v.clone()));
+    }
+    SimpleExpr::SubQuery(None, Box::new(sub.into_sub_query_statement()))
 }
 
 /// What a list sorts `field` by: the table's own column, named with its
@@ -3770,6 +3831,20 @@ impl Scope {
         }
     }
 
+    /// The rows outside the scope, a row with no value in the column among
+    /// them: what a parent does not hold yet.
+    fn exclusion(&self, backend: DbBackend, entity_id: &str) -> SimpleExpr {
+        let held = self.condition(backend, entity_id);
+        match self {
+            Scope::Column {
+                column,
+                value: Some(_),
+                ..
+            } => Expr::col(Alias::new(column)).is_null().or(held.not()),
+            _ => held.not(),
+        }
+    }
+
     /// The expression identifying each row, when the scope changes it: the
     /// pivot row's id, found by a scalar subquery on the entity's own id.
     fn row_id(&self, backend: DbBackend, entity: &str, entity_id: &str) -> Option<SimpleExpr> {
@@ -3829,6 +3904,7 @@ pub(crate) async fn query(
         || !config.related.values().all(|r| r.idents_valid())
         || !config.filters.iter().all(|f| valid_ident(&f.field))
         || !config.scope.iter().all(Scope::idents_valid)
+        || !config.without.iter().all(Scope::idents_valid)
         || !config.only.keys().all(|c| valid_ident(c))
     {
         anyhow::bail!("invalid identifier in list config for '{}'", config.entity);
@@ -3912,6 +3988,9 @@ pub(crate) async fn query(
         if let Some(scope) = &config.scope {
             select.and_where(scope.condition(db.backend, &config.id_field));
         }
+        if let Some(scope) = &config.without {
+            select.and_where(scope.exclusion(db.backend, &config.id_field));
+        }
         for cond in only_conditions(config, db.backend) {
             select.and_where(cond);
         }
@@ -3936,6 +4015,9 @@ pub(crate) async fn query(
         }
         if let Some(scope) = &config.scope {
             count.and_where(scope.condition(db.backend, &config.id_field));
+        }
+        if let Some(scope) = &config.without {
+            count.and_where(scope.exclusion(db.backend, &config.id_field));
         }
         for cond in only_conditions(config, db.backend) {
             count.and_where(cond);

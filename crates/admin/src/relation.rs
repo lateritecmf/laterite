@@ -85,6 +85,12 @@ pub struct RelationConfig {
     /// A resource's path under the admin root, over the related table: Add
     /// opens its list in a dialog to choose existing records from.
     pub lookup: Option<String>,
+    /// The section lists and nothing more: no button, no Edit, no row action,
+    /// and none of their pages answers.
+    pub read_only: bool,
+    /// Has-many: Add offers only records no parent holds, and takes none from
+    /// another parent. Default `false`: any record not already here.
+    pub add_unassigned: bool,
     /// What the section's buttons, questions and messages say in place of
     /// their own words. See [`RelationMessages`].
     pub messages: RelationMessages,
@@ -274,6 +280,8 @@ impl RelationConfig {
             section: true,
             buttons: None,
             lookup: None,
+            add_unassigned: false,
+            read_only: false,
             messages: RelationMessages::default(),
         }
     }
@@ -306,6 +314,8 @@ impl RelationConfig {
             section: true,
             buttons: None,
             lookup: None,
+            add_unassigned: false,
+            read_only: false,
             messages: RelationMessages::default(),
         }
     }
@@ -339,6 +349,18 @@ impl RelationConfig {
         self.lookup = Some(resource.into());
         self
     }
+
+    /// Makes the section a list to read.
+    pub fn read_only(mut self) -> Self {
+        self.read_only = true;
+        self
+    }
+
+    /// Has-many: Add offers and takes only records no parent holds.
+    pub fn add_unassigned(mut self) -> Self {
+        self.add_unassigned = true;
+        self
+    }
 }
 
 impl Default for RelationConfig {
@@ -359,6 +381,8 @@ impl Default for RelationConfig {
             section: true,
             buttons: None,
             lookup: None,
+            add_unassigned: false,
+            read_only: false,
             messages: RelationMessages::default(),
         }
     }
@@ -416,6 +440,8 @@ pub(crate) struct PreparedRelation {
     lookup: Option<String>,
     /// Whether a membership or record form declares a field of its own.
     carries: bool,
+    /// The lookup resource's list as Add shows it, before a parent narrows it.
+    pick: Option<ListConfig>,
 }
 
 /// Keeps a text column of this name out of sight and in the submission: a
@@ -462,6 +488,7 @@ impl PreparedRelation {
         persisters: &crate::persist::PersisterRegistry,
         listeners: &[laterite_core::ModelListenerReg],
         rules: &Arc<laterite_core::validation::RuleRegistry>,
+        lookups: &HashMap<String, ListConfig>,
     ) -> Result<Self, String> {
         let name = config.name.clone();
         let fail = |message: String| format!("relation `{name}`: {message}");
@@ -580,6 +607,7 @@ impl PreparedRelation {
         };
         let many = matches!(kind, Kind::ManyToMany { .. });
         let buttons = match &config.buttons {
+            _ if config.read_only => Vec::new(),
             Some(buttons) => buttons.clone(),
             None if many => vec![RelationButton::Add, RelationButton::Remove],
             None => vec![RelationButton::Create, RelationButton::Delete],
@@ -598,6 +626,23 @@ impl PreparedRelation {
         // A membership that carries fields is attached one at a time, through
         // its form; the reference field there holds the lookup.
         let lookup = lookup.filter(|_| !(many && carries));
+        if config.add_unassigned && many {
+            return Err(fail("`add_unassigned` is a has-many relation's".into()));
+        }
+        // The list Add ticks from: the named resource's, over the same table.
+        let pick = match &lookup {
+            None => None,
+            Some(path) => match lookups.get(path) {
+                Some(list) if list.entity == config.entity => Some(list.clone()),
+                Some(list) => {
+                    return Err(fail(format!(
+                        "`lookup: {path}` lists `{}`, not `{}`",
+                        list.entity, config.entity
+                    )))
+                }
+                None => return Err(fail(format!("`lookup: {path}` names no resource"))),
+            },
+        };
         let persister = form.persister();
         let entity = form.config.entity.clone();
         let bulk = Arc::new(BulkContext {
@@ -629,6 +674,7 @@ impl PreparedRelation {
             buttons,
             lookup,
             carries,
+            pick,
         })
     }
 
@@ -665,6 +711,14 @@ impl PreparedRelation {
 
     /// The section's list scoped to this parent.
     fn list_for(&self, parent_id: &str) -> ListConfig {
+        match self.config.read_only {
+            true => self.list_to_read(parent_id),
+            false => self.list_to_change(parent_id),
+        }
+    }
+
+    /// The section's list with what its buttons allow.
+    fn list_to_change(&self, parent_id: &str) -> ListConfig {
         let mut list = self.config.list.clone();
         list.remember = false;
         // Without the parent's update grant, rows cannot be deleted either.
@@ -791,7 +845,7 @@ impl PreparedRelation {
                 crate::ui::Button::link(self.new_label(shell), format!("{path}/new")).small(),
             );
         }
-        if let (true, Some(lookup)) = (self.offers(RelationButton::Add), &self.lookup) {
+        if self.offers(RelationButton::Add) && self.pick.is_some() {
             let label = shell.tt(&self.config.label);
             buttons.push(
                 crate::ui::Button::lookup(
@@ -800,7 +854,7 @@ impl PreparedRelation {
                         shell,
                         t!("Add {label}", label = label),
                     ),
-                    format!("{}/{lookup}/pick/many", shell.base),
+                    format!("{path}/pick"),
                     format!("{path}/add"),
                     format!("lat-rel-{}", self.config.name),
                 )
@@ -808,6 +862,45 @@ impl PreparedRelation {
             );
         }
         buttons
+    }
+
+    /// What ties a row to this parent, as a scope over the related table.
+    fn held(&self, parent_id: &str) -> list::Scope {
+        match &self.kind {
+            Kind::HasMany { foreign_key } => list::Scope::Column {
+                column: foreign_key.clone(),
+                value: Some(parent_id.to_string()),
+                also: self.also.clone(),
+            },
+            Kind::ManyToMany { pivot, .. } => list::Scope::Pivot {
+                table: pivot.table.clone(),
+                parent_key: pivot.parent_key.clone(),
+                related_key: pivot.related_key.clone(),
+                id_field: pivot.id_field.clone(),
+                value: parent_id.to_string(),
+                also: self.also.clone(),
+            },
+        }
+    }
+
+    /// The list Add ticks from under this parent: the lookup resource's list
+    /// without what the parent already holds, and for `add_unassigned`
+    /// without what any parent holds.
+    fn pick_for(&self, parent_id: &str) -> Option<ListConfig> {
+        let path = format!("{}/pick", self.path(parent_id));
+        let mut list = self.pick.as_ref()?.for_picking(&path);
+        list.checkboxes = true;
+        match (&self.kind, self.config.add_unassigned) {
+            (Kind::HasMany { foreign_key }, true) => {
+                list.scope = Some(list::Scope::Column {
+                    column: foreign_key.clone(),
+                    value: None,
+                    also: Vec::new(),
+                });
+            }
+            _ => list.without = Some(self.held(parent_id)),
+        }
+        Some(list)
     }
 
     /// The section's list region as it stands, for an action answered in place.
@@ -853,6 +946,27 @@ impl PreparedRelation {
             }
             build(db.backend, select)
         };
+        let (n,): (i64,) = laterite_core::query::bind_values_as(sqlx::query_as(&sql), values)
+            .fetch_one(&db.pool)
+            .await?;
+        Ok(n > 0)
+    }
+
+    /// Whether the related record `id` has no parent in `foreign_key`.
+    async fn unassigned(&self, db: &Db, foreign_key: &str, id: &str) -> Result<bool, sqlx::Error> {
+        let (sql, values) = build(
+            db.backend,
+            Sql::select()
+                .expr(Expr::val(1).count())
+                .from(Alias::new(&self.config.entity))
+                .and_where(
+                    Expr::col(Alias::new(&self.config.list.id_field))
+                        .cast_as(Alias::new(text_cast(db.backend)))
+                        .eq(id.to_string()),
+                )
+                .and_where(Expr::col(Alias::new(foreign_key)).is_null())
+                .to_owned(),
+        );
         let (n,): (i64,) = laterite_core::query::bind_values_as(sqlx::query_as(&sql), values)
             .fetch_one(&db.pool)
             .await?;
@@ -969,7 +1083,7 @@ impl PreparedRelation {
     /// The relation's rows under `parent_id` to read: no New, no Edit, no
     /// Delete, and sorting or paging stays that way.
     fn list_to_read(&self, parent_id: &str) -> ListConfig {
-        let mut list = self.list_for(parent_id);
+        let mut list = self.list_to_change(parent_id);
         list.edit_base = None;
         list.creatable = false;
         list.deletable = false;
@@ -1258,6 +1372,9 @@ pub(crate) async fn edit_form(
     Path((parent_id, child_id)): Path<(String, String)>,
     rel: Arc<PreparedRelation>,
 ) -> Response {
+    if rel.config.read_only {
+        return not_found();
+    }
     match rel.owned(&state.db, &parent_id, &child_id).await {
         Ok(true) => {}
         Ok(false) => return not_found(),
@@ -1286,6 +1403,9 @@ pub(crate) async fn update(
     Form(mut data): Form<HashMap<String, String>>,
     rel: Arc<PreparedRelation>,
 ) -> Response {
+    if rel.config.read_only {
+        return not_found();
+    }
     // The parent is the URL's and the membership is the row's, whatever the
     // submission said.
     match &rel.kind {
@@ -1360,6 +1480,37 @@ pub(crate) async fn reorder(
     .await
 }
 
+/// The list Add ticks from, for the lookup dialog: the named resource's list
+/// with its search, filters, sorting and pages, less what cannot be added.
+#[allow(clippy::too_many_arguments)]
+pub(crate) async fn pick(
+    State(state): State<AdminState>,
+    Extension(shell): Extension<Shell>,
+    Extension(user): Extension<AuthenticatedUser>,
+    Path(parent_id): Path<String>,
+    Query(params): Query<ListParams>,
+    Query(raw): Query<HashMap<String, String>>,
+    headers: axum::http::HeaderMap,
+    rel: Arc<PreparedRelation>,
+) -> Response {
+    if !rel.offers(RelationButton::Add) {
+        return not_found();
+    }
+    let Some(list) = rel.pick_for(&parent_id) else {
+        return not_found();
+    };
+    match rel.parent_exists(&state.db, &parent_id).await {
+        Ok(true) => {}
+        Ok(false) => return not_found(),
+        Err(_) => return render_error(),
+    }
+    let path = format!("{}/pick", rel.path(&parent_id));
+    list::handle_remembering(
+        &state, &list, &path, params, &raw, &user, shell, &headers, None, None,
+    )
+    .await
+}
+
 /// The ids a section's action was posted with.
 fn posted_ids(pairs: &[(String, String)]) -> Vec<String> {
     let mut ids: Vec<String> = Vec::new();
@@ -1423,7 +1574,7 @@ async fn answered(
         return render_error();
     };
     let mut response = axum::response::Html(html.into_string()).into_response();
-    if !told.0.is_empty() {
+    {
         let items: Vec<serde_json::Value> = told
             .0
             .iter()
@@ -1438,9 +1589,12 @@ async fn answered(
             .collect();
         // A header holds ASCII, so anything past it goes as a JSON escape.
         let mut value = String::new();
-        for c in serde_json::json!({ "lat:flash": { "items": items } })
-            .to_string()
-            .chars()
+        for c in serde_json::json!({
+            "lat:flash": { "items": items },
+            "lat:relation-changed": { "relation": rel.config.name },
+        })
+        .to_string()
+        .chars()
         {
             if c.is_ascii() {
                 value.push(c);
@@ -1492,6 +1646,13 @@ pub(crate) async fn add(
                     Ok(false) => {}
                     Ok(true) => continue,
                     Err(_) => return render_error(),
+                }
+                if rel.config.add_unassigned {
+                    match rel.unassigned(&state.db, foreign_key, &id).await {
+                        Ok(true) => {}
+                        Ok(false) => continue,
+                        Err(_) => return render_error(),
+                    }
                 }
                 let handle =
                     form::FormHandle::new(state.db.clone(), state.cache.clone(), rel.form.clone());

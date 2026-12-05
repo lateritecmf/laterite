@@ -661,3 +661,36 @@ async fn a_preview_shows_its_own_fields_and_the_sections_to_read() {
     assert_eq!(status, StatusCode::OK);
     assert!(rows.contains("First") && !rows.contains("/edit"), "{rows}");
 }
+
+#[tokio::test]
+async fn a_section_shows_and_sorts_by_what_the_membership_carries() {
+    let (db, _guard) = test_db().await;
+    let app = app(&db);
+    let session = two_posts(&app, &db).await;
+    two_tags(&db).await;
+    for (post_id, tag, note) in [(1, 1, "alpha"), (1, 2, "zeta"), (2, 1, "other")] {
+        send(
+            &app,
+            post(
+                &format!("/admin/posts/{post_id}/tags/new"),
+                &session,
+                &format!("tag_id={tag}&note={note}"),
+            ),
+        )
+        .await;
+    }
+    let (status, _, body) = send(
+        &app,
+        get_htmx("/admin/posts/1/tags?sort=note&dir=desc", &session),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    assert!(
+        body.contains("alpha") && body.contains("zeta") && !body.contains("other"),
+        "this parent's memberships alone: {body}"
+    );
+    assert!(
+        body.find("zeta").unwrap() < body.find("alpha").unwrap(),
+        "sorted by the pivot value"
+    );
+}

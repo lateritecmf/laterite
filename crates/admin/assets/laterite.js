@@ -3293,6 +3293,16 @@ window.lat.widget('taglist', function (root) {
         wrappers.forEach(function (w) { w.removeAttribute('aria-busy'); });
       });
   }
+  // A relation's section changed: the fields following `relations.<name>`
+  // are asked again.
+  document.addEventListener('lat:relation-changed', function (e) {
+    var name = e.detail && e.detail.relation;
+    if (!name) return;
+    Array.prototype.forEach.call(document.querySelectorAll('form[data-lat-widget="form"]'), function (form) {
+      var found = followers(form, 'relations.' + name);
+      if (found.length) refresh(form, found);
+    });
+  });
   document.addEventListener('change', function (e) {
     var t = e.target;
     if (!t || !t.closest) return;

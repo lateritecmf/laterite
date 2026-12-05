@@ -3128,6 +3128,18 @@ pub fn router(
     // the admin root, which is how a screen names a resource.
     let mut forms: HashMap<String, Arc<form::PreparedForm>> = HashMap::new();
     let mut deletes: HashMap<String, Arc<bulk::BulkContext>> = HashMap::new();
+    // Each resource's list by its path under the admin root, for a relation
+    // whose Add ticks from one.
+    let lookups: HashMap<String, list::ListConfig> = resources
+        .iter()
+        .map(|resource| {
+            let path = resource
+                .base_path
+                .strip_prefix(&*state.admin_path)
+                .unwrap_or(&resource.base_path);
+            (path.trim_matches('/').to_string(), resource.list.clone())
+        })
+        .collect();
     for resource in &resources {
         let (mounted, prepared, delete) = mount_resource(
             &validation_rules,
@@ -3137,6 +3149,7 @@ pub fn router(
             &permission_codes,
             &persisters,
             &app_listeners,
+            &lookups,
         );
         protected = protected.merge(mounted);
         if let Some(delete) = delete {
@@ -4620,6 +4633,7 @@ async fn serve_asset(
 /// carry the resource's descriptors. When the resource sets a `permission`, every
 /// route it mounts is wrapped in a guard that answers `403 Forbidden` for an
 /// operator who lacks it; the caller merges the result into the protected router.
+#[allow(clippy::too_many_arguments)]
 fn mount_resource(
     rules: &Arc<laterite_core::validation::RuleRegistry>,
     resource: &Resource,
@@ -4628,6 +4642,7 @@ fn mount_resource(
     permission_codes: &std::collections::HashSet<String>,
     persisters: &persist::PersisterRegistry,
     listeners: &[laterite_core::ModelListenerReg],
+    lookups: &HashMap<String, list::ListConfig>,
 ) -> (
     Router<AdminState>,
     Option<Arc<form::PreparedForm>>,
@@ -4753,13 +4768,8 @@ fn mount_resource(
 
     // The list as a lookup shows it: one record for a reference field, or
     // several ticked for a relation's Add.
-    for several in [false, true] {
-        let mut cfg = cell_cfg.for_picking(&base);
-        cfg.checkboxes = several;
-        let pick_path = match several {
-            true => format!("{base}/pick/many"),
-            false => format!("{base}/pick"),
-        };
+    {
+        let (cfg, pick_path) = (cell_cfg.for_picking(&base), format!("{base}/pick"));
         router = router.route(
             &pick_path.clone(),
             get(
@@ -5071,6 +5081,24 @@ fn mount_resource(
             resource.base_path
         );
     }
+    // A field following `relations.<name>` names a section of this resource.
+    for field in resource.form.iter().flat_map(|form| &form.fields) {
+        for followed in &field.depends_on {
+            let Some(name) = followed.strip_prefix("relations.") else {
+                continue;
+            };
+            if !resource
+                .relations
+                .iter()
+                .any(|r| r.section && r.name == name)
+            {
+                panic!(
+                    "admin resource `{}`: field `{}` depends on `{followed}`, which is not a relation section here",
+                    resource.base_path, field.name
+                );
+            }
+        }
+    }
     let mut relations: Vec<Arc<relation::PreparedRelation>> = Vec::new();
     for rel in resource.relations.iter().filter(|r| r.section) {
         let prepared = relation::PreparedRelation::prepare(
@@ -5082,6 +5110,7 @@ fn mount_resource(
             persisters,
             listeners,
             rules,
+            lookups,
         )
         .unwrap_or_else(|e| panic!("admin resource `{}`: {e}", resource.base_path));
         relations.push(Arc::new(prepared));
@@ -5522,6 +5551,25 @@ fn mount_resource(
                 },
             ),
         );
+        let r_pick = rel.clone();
+        routes =
+            routes.route(
+                &format!("{base}/{{id}}/{name}/pick"),
+                get(
+                    move |state: State<AdminState>,
+                          shell: Extension<Shell>,
+                          user: Extension<AuthenticatedUser>,
+                          id: Path<String>,
+                          params: Query<list::ListParams>,
+                          raw: Query<HashMap<String, String>>,
+                          headers: axum::http::HeaderMap| {
+                        let r = r_pick.clone();
+                        async move {
+                            relation::pick(state, shell, user, id, params, raw, headers, r).await
+                        }
+                    },
+                ),
+            );
         let r_add = rel.clone();
         routes = routes.route(
             &format!("{base}/{{id}}/{name}/add"),
@@ -7967,6 +8015,7 @@ mod tests {
             &std::collections::HashSet::new(),
             &persist::PersisterRegistry::new(),
             &[],
+            &HashMap::new(),
         );
     }
 
@@ -8051,6 +8100,7 @@ mod tests {
             &std::collections::HashSet::new(),
             &persist::PersisterRegistry::new(),
             &[],
+            &HashMap::new(),
         );
     }
 
@@ -8066,6 +8116,7 @@ mod tests {
             &std::collections::HashSet::new(),
             &persist::PersisterRegistry::new(),
             &[],
+            &HashMap::new(),
         );
     }
 

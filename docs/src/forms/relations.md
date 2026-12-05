@@ -46,6 +46,7 @@ relations:
     list:
       columns:
         name: {}
+        note: { label: Note, pivot: note }
     form:
       fields:
         note: {}
@@ -133,6 +134,39 @@ Many-to-many `add` | Opens
 no `lookup` | The Attach page, with the picker over `source`
 `lookup`, no `form` fields | The resource's list in a dialog, several rows ticked at once
 `lookup` and `form` fields | The Attach page, its picker carrying a Look up button
+
+## Show a section to read
+
+```yaml
+relations:
+  history:
+    label: Entry
+    entity: shelf_history
+    foreign_key: shelf_id
+    read_only: true
+    list:
+      columns:
+        happened_at: { type: datetime }
+        summary: {}
+```
+
+```rust
+RelationConfig::has_many("history", "Entry", "shelf_history", "shelf_id", list, FormConfig::default())
+    .read_only();
+```
+
+## Follow a section from a field
+
+```yaml
+form:
+  fields:
+    cover_book:
+      type: select
+      options: acme.shelf_books
+      depends_on: relations.books
+```
+
+A field with `depends_on: relations.<name>` is drawn again after that section adds, removes or deletes a record. The page also receives the event `lat:relation-changed`, its `detail.relation` holding the name.
 
 ## Change the words
 
@@ -312,7 +346,9 @@ Key | Default | Does
 `permission` | the parent's | A permission the user must also hold.
 `messages` | the section's own | Its buttons, questions and flashes in other words. See [Change the words](#change-the-words).
 `buttons` | by kind | The section's buttons. See [Choose the buttons](#choose-the-buttons).
-`lookup` | none | A resource's path under the admin root, over the related table. Required by a has-many's `add`; the foreign key column takes nulls for `remove`.
+`lookup` | none | A resource's path under the admin root, over the related table. Add shows its list, less the records the parent already holds. Required by a has-many's `add`; the foreign key column takes nulls for `remove`.
+`read_only` | `false` | The section lists and offers nothing else. See [Show a section to read](#show-a-section-to-read).
+`add_unassigned` | `false` | Has-many: Add shows and takes only records with no parent.
 
 Pivot key | Default | Does
 --- | --- | ---
@@ -322,6 +358,10 @@ Pivot key | Default | Does
 `source` | required | The registered picker source Attach searches.
 `id_field` | `id` | The pivot row's id column.
 `parent_type` | none | Polymorphic: the pivot column holding the parent's entity.
+
+Column key | In | Does
+--- | --- | ---
+`pivot` | a many-to-many section's `list` | Shows that column of the pivot row, and sorts by it.
 
 ## Reach the section
 

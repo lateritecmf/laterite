@@ -38,6 +38,7 @@ impl Migration for CreateTables {
                         .primary_key(),
                 )
                 .col(ColumnDef::new(Alias::new("name")).text().not_null())
+                .col(ColumnDef::new(Alias::new("note")).text().null())
                 .to_owned(),
         )
         .await?;
@@ -262,7 +263,7 @@ async fn a_section_offers_the_buttons_it_declares() {
     let (status, _, body) = send(&app, get("/admin/shelves/1/edit", &session)).await;
     assert_eq!(status, StatusCode::OK);
     assert!(
-        body.contains(r#"data-lookup="/admin/books/pick/many""#)
+        body.contains(r#"data-lookup="/admin/shelves/1/books/pick""#)
             && body.contains(r#"data-post="/admin/shelves/1/books/add""#),
         "Add opens the books list: {body}"
     );
@@ -271,7 +272,7 @@ async fn a_section_offers_the_buttons_it_declares() {
         "no New without `create`"
     );
     assert!(
-        body.contains(r#"data-lookup="/admin/labels/pick/many""#),
+        body.contains(r#"data-lookup="/admin/shelves/1/labels/pick""#),
         "a membership with no fields is added through the lookup"
     );
     // What is not offered is not served either.
@@ -297,7 +298,7 @@ async fn the_lookup_list_ticks_several_and_changes_nothing() {
     let (db, _guard) = test_db().await;
     let app = app(&db);
     let session = seeded(&app, &db).await;
-    let (status, _, body) = send(&app, get("/admin/books/pick/many", &session)).await;
+    let (status, _, body) = send(&app, get("/admin/shelves/1/books/pick", &session)).await;
     assert_eq!(status, StatusCode::OK);
     assert!(
         body.contains(r#"type="checkbox" name="id" value="2""#),
@@ -333,7 +334,9 @@ async fn existing_records_are_added_to_a_has_many_and_removed_again() {
         .unwrap_or_default()
         .to_string();
     assert!(
-        raised.contains("lat:flash") && raised.contains("Shelved 2."),
+        raised.contains("lat:flash")
+            && raised.contains("Shelved 2.")
+            && raised.contains(r#""lat:relation-changed":{"relation":"books"}"#),
         "{raised}"
     );
     let bytes = axum::body::to_bytes(response.into_body(), usize::MAX)
@@ -434,4 +437,79 @@ async fn a_list_a_form_and_a_section_speak_in_their_own_words() {
     send(&app, post("/admin/books/delete", &session, "id=1&id=2")).await;
     let (_, _, body) = send(&app, get("/admin/books", &session)).await;
     assert!(body.contains("Pulped 2."), "{body}");
+}
+
+#[tokio::test]
+async fn add_lists_only_what_can_be_added() {
+    let (db, _guard) = test_db().await;
+    let app = app(&db);
+    let session = seeded(&app, &db).await;
+    send(&app, post("/admin/shelves/1/books/add", &session, "id=1")).await;
+    send(&app, post("/admin/shelves/1/labels/add", &session, "id=2")).await;
+    // What the shelf holds is left out; the rest is offered, another shelf's too.
+    let (_, _, body) = send(&app, get("/admin/shelves/1/books/pick", &session)).await;
+    assert!(!body.contains("Dune") && body.contains("Emma"), "{body}");
+    let (_, _, body) = send(&app, get("/admin/shelves/2/books/pick", &session)).await;
+    assert!(body.contains("Dune") && body.contains("Emma"), "{body}");
+    let (_, _, body) = send(&app, get("/admin/shelves/1/labels/pick", &session)).await;
+    assert!(!body.contains("Rare") && body.contains("Signed"), "{body}");
+    let (_, _, body) = send(
+        &app,
+        get_htmx("/admin/shelves/1/books/pick?sort=title&dir=desc", &session),
+    )
+    .await;
+    assert!(
+        body.contains(r#"hx-get="/admin/shelves/1/books/pick?sort="#) && !body.contains("Dune"),
+        "sorting stays on the narrowed list: {body}"
+    );
+    // `add_unassigned`: only records no shelf holds, and none is taken away.
+    let (_, _, body) = send(&app, get("/admin/shelves/2/spare/pick", &session)).await;
+    assert!(!body.contains("Dune") && body.contains("Emma"), "{body}");
+    send(
+        &app,
+        post("/admin/shelves/2/spare/add", &session, "id=1&id=2"),
+    )
+    .await;
+    assert_eq!(column(&db, "books", "shelf_id").await, ["1", "2", "-"]);
+    // A parent that is not there has no list to tick from.
+    let (status, _, _) = send(&app, get("/admin/shelves/9/books/pick", &session)).await;
+    assert_eq!(status, StatusCode::NOT_FOUND);
+}
+
+#[tokio::test]
+async fn a_read_only_section_lists_and_answers_nothing_else() {
+    let (db, _guard) = test_db().await;
+    let app = app(&db);
+    let session = seeded(&app, &db).await;
+    send(&app, post("/admin/shelves/1/books/add", &session, "id=1")).await;
+    let (status, _, body) = send(&app, get_htmx("/admin/shelves/1/catalogue", &session)).await;
+    assert_eq!(status, StatusCode::OK);
+    assert!(
+        body.contains("Dune") && !body.contains("/catalogue/1/edit") && !body.contains("<form"),
+        "rows to read alone: {body}"
+    );
+    for path in [
+        "/admin/shelves/1/catalogue/new",
+        "/admin/shelves/1/catalogue/1/edit",
+    ] {
+        let (status, _, _) = send(&app, get(path, &session)).await;
+        assert_eq!(status, StatusCode::NOT_FOUND, "{path}");
+    }
+    for (path, body) in [
+        ("/admin/shelves/1/catalogue/new", "title=Sneaked"),
+        ("/admin/shelves/1/catalogue/1/edit", "title=Changed"),
+        ("/admin/shelves/1/catalogue/delete", "id=1"),
+        ("/admin/shelves/1/catalogue/remove", "id=1"),
+        ("/admin/shelves/1/catalogue/add", "id=2"),
+    ] {
+        let (status, _, _) = send(&app, post(path, &session, body)).await;
+        assert_eq!(status, StatusCode::NOT_FOUND, "{path}");
+    }
+    assert_eq!(column(&db, "books", "shelf_id").await, ["1", "-", "-"]);
+    // The parent's field that follows the Books section says so.
+    let (_, _, body) = send(&app, get("/admin/shelves/1/edit", &session)).await;
+    assert!(
+        body.contains(r#"data-lat-depends="relations.books""#),
+        "{body}"
+    );
 }

@@ -1708,6 +1708,11 @@ fn check_dependencies(fields: &[FormField]) -> Result<(), String> {
             if followed == &field.name {
                 return Err(format!("field `{}` depends on itself", field.name));
             }
+            // A relation's section is followed by its name, checked where the
+            // resource's relations are known.
+            if followed.starts_with("relations.") {
+                continue;
+            }
             if !fields.iter().any(|other| &other.name == followed) {
                 return Err(format!(
                     "field `{}` depends on `{followed}`, which is not in this form",

@@ -11,7 +11,19 @@ form:
     not_found: 'There is no shelf {id}.'
   fields:
     name: { rules: [required] }
+    note: { depends_on: relations.books }
 relations:
+  catalogue:
+    label: Book
+    entity: books
+    foreign_key: shelf_id
+    read_only: true
+    list:
+      columns:
+        title: {}
+    form:
+      fields:
+        title: { rules: [required] }
   books:
     label: Book
     entity: books
@@ -30,6 +42,16 @@ relations:
     form:
       fields:
         title: { rules: [required] }
+  spare:
+    label: Spare book
+    entity: books
+    foreign_key: shelf_id
+    buttons: add
+    lookup: books
+    add_unassigned: true
+    list:
+      columns:
+        title: {}
   labels:
     label: Label
     entity: labels
