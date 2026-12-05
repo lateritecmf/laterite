@@ -143,6 +143,29 @@ impl Migration for CreateTables {
                 .to_owned(),
         )
         .await?;
+        s.exec(
+            Table::create()
+                .table(Alias::new("shelf_topics"))
+                .col(
+                    ColumnDef::new(Alias::new("id"))
+                        .big_integer()
+                        .not_null()
+                        .auto_increment()
+                        .primary_key(),
+                )
+                .col(
+                    ColumnDef::new(Alias::new("shelf_id"))
+                        .big_integer()
+                        .not_null(),
+                )
+                .col(
+                    ColumnDef::new(Alias::new("label_id"))
+                        .big_integer()
+                        .not_null(),
+                )
+                .to_owned(),
+        )
+        .await?;
         Ok(())
     }
 }
@@ -992,5 +1015,90 @@ async fn a_relation_field_places_its_section_among_the_fields() {
     assert!(
         new.contains("shown once the record is saved") && !new.contains(r#"id="lat-rel-labels""#),
         "{new}"
+    );
+}
+
+/// The (shelf, label) pairs a shelf's topics hold, sorted.
+async fn topics(db: &Db) -> Vec<(String, String)> {
+    let shelves = column(db, "shelf_topics", "shelf_id").await;
+    let labels = column(db, "shelf_topics", "label_id").await;
+    let mut pairs: Vec<(String, String)> = shelves.into_iter().zip(labels).collect();
+    pairs.sort();
+    pairs
+}
+
+#[tokio::test]
+async fn a_relation_shown_as_ticks_is_saved_with_the_record() {
+    let (db, _guard) = test_db().await;
+    let app = app(&db);
+    let session = seeded(&app, &db).await;
+    let (_, _, body) = send(&app, get("/admin/shelves/1/edit", &session)).await;
+    assert!(
+        body.contains(r#"name="topics[_seen]" value="1""#)
+            && body.contains(r#"name="topics[1]""#)
+            && body.contains(r#"name="topics[3]""#)
+            && body.contains("Loaned"),
+        "a box for every label: {body}"
+    );
+    assert!(
+        !body.contains(r#"id="lat-rel-topics""#),
+        "the ticks stand in for the section"
+    );
+    let pair = |a: &str, b: &str| (a.to_string(), b.to_string());
+    // Ticked ids become memberships; one the labels do not hold is passed over.
+    send(
+        &app,
+        post(
+            "/admin/shelves/1/edit",
+            &session,
+            "name=Fiction&topics%5B_seen%5D=1&topics%5B1%5D=1&topics%5B3%5D=1&topics%5B99%5D=1",
+        ),
+    )
+    .await;
+    assert_eq!(topics(&db).await, [pair("1", "1"), pair("1", "3")]);
+    let (_, _, body) = send(&app, get("/admin/shelves/1/edit", &session)).await;
+    assert_eq!(body.matches(r#"value="1" checked"#).count(), 2, "{body}");
+    // Unticking removes one, ticking adds one, the rest stay.
+    send(
+        &app,
+        post(
+            "/admin/shelves/1/edit",
+            &session,
+            "name=Fiction&topics%5B_seen%5D=1&topics%5B3%5D=1&topics%5B2%5D=1",
+        ),
+    )
+    .await;
+    assert_eq!(topics(&db).await, [pair("1", "2"), pair("1", "3")]);
+    // A write that never showed the boxes changes no membership.
+    send(&app, post("/admin/shelves/1/edit", &session, "name=Novels")).await;
+    assert_eq!(topics(&db).await.len(), 2);
+    // A refused save draws the boxes as submitted, and writes nothing.
+    let (status, _, body) = send(
+        &app,
+        post(
+            "/admin/shelves/1/edit",
+            &session,
+            "name=&topics%5B_seen%5D=1&topics%5B1%5D=1",
+        ),
+    )
+    .await;
+    assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY);
+    assert_eq!(body.matches(r#"value="1" checked"#).count(), 1, "{body}");
+    assert_eq!(topics(&db).await, [pair("1", "2"), pair("1", "3")]);
+    // A new record takes its ticks with it.
+    let (_, _, body) = send(&app, get("/admin/shelves/new", &session)).await;
+    assert!(body.contains(r#"name="topics[2]""#), "{body}");
+    send(
+        &app,
+        post(
+            "/admin/shelves/new",
+            &session,
+            "name=Poetry&topics%5B_seen%5D=1&topics%5B2%5D=1",
+        ),
+    )
+    .await;
+    assert_eq!(
+        topics(&db).await,
+        [pair("1", "2"), pair("1", "3"), pair("3", "2")]
     );
 }

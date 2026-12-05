@@ -4673,6 +4673,68 @@ async fn serve_asset(
     http_cache::conditional(&headers, asset.mime, policy, asset.bytes.to_vec())
 }
 
+/// What a form needs for each relation it shows as ticks (`type: relation`,
+/// `display: checklist`): a many-to-many whose memberships carry nothing of
+/// their own. Anything else aborts boot, naming the field.
+fn relation_ticks(form: &form::FormConfig, resource: &Resource) -> Vec<form::Ticks> {
+    form.fields
+        .iter()
+        .filter(|field| field.field_type == "relation" && form::ticks_display(field))
+        .map(|field| {
+            let name = form::relation_named(field);
+            let fail = |why: &str| -> ! {
+                panic!(
+                    "admin resource `{}`: field `{}` shows `{name}` as a checklist, {why}",
+                    resource.base_path, field.name
+                )
+            };
+            let Some(relation) = resource.relations.iter().find(|r| r.name == name) else {
+                fail("which is not a relation here")
+            };
+            let Some(pivot) = &relation.pivot else {
+                fail("which is for a many-to-many relation")
+            };
+            if relation.form.fields.iter().any(|f| !f.hidden) {
+                fail("but its memberships carry fields of their own: use a section")
+            }
+            let label_column = field
+                .options
+                .get("label_column")
+                .and_then(|v| v.as_str())
+                .map(str::to_string)
+                .or_else(|| relation.list.columns.first().map(|c| c.field.clone()))
+                .unwrap_or_else(|| relation.list.id_field.clone());
+            let idents = [
+                &relation.entity,
+                &relation.list.id_field,
+                &label_column,
+                &pivot.table,
+                &pivot.parent_key,
+                &pivot.related_key,
+            ];
+            if !idents.iter().all(|ident| sql::valid_ident(ident)) {
+                fail("but it names an invalid identifier")
+            }
+            form::Ticks {
+                field: field.name.clone(),
+                relation: name.to_string(),
+                entity: relation.entity.clone(),
+                id_field: relation.list.id_field.clone(),
+                label_column,
+                table: pivot.table.clone(),
+                parent_key: pivot.parent_key.clone(),
+                related_key: pivot.related_key.clone(),
+                also: pivot
+                    .parent_type
+                    .iter()
+                    .map(|column| (column.clone(), resource.list.entity.clone()))
+                    .collect(),
+                order: relation.list.reorder.as_ref().map(|r| r.column.clone()),
+            }
+        })
+        .collect()
+}
+
 /// Builds a resource's list, create, and edit routes as generic handlers that
 /// carry the resource's descriptors. When the resource sets a `permission`, every
 /// route it mounts is wrapped in a guard that answers `403 Forbidden` for an
@@ -5183,9 +5245,11 @@ fn mount_resource(
         // Resolve the form's field options once, here at router build. A malformed
         // option or unregistered type aborts boot naming the resource.
         let prepare = |cfg: form::FormConfig| {
+            let ticks = relation_ticks(&cfg, resource);
             let mut prepared = form::PreparedForm::prepare(cfg, field_types, persisters, listeners)
                 .unwrap_or_else(|e| panic!("admin resource `{}`: {e}", resource.base_path))
-                .with_rules(rules.clone());
+                .with_rules(rules.clone())
+                .with_ticks(ticks);
             // Sections live on the edit page, so a form with them offers to stay there.
             prepared.stay = !relations.is_empty();
             prepared.update_permission = resource.permissions.update.clone();

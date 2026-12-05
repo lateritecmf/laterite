@@ -162,6 +162,35 @@ Field key | Default | Does
 
 A `relation` field takes the keys every field takes: `tab`, `span`, `trigger`, `context`. The section is drawn there on the edit page and not again beneath the form. Its row buttons need scripting.
 
+## Show a relation as ticks
+
+```yaml
+form:
+  fields:
+    name: {}
+    tags: { type: relation, display: checklist, label_column: name }
+relations:
+  tags:
+    label: Tag
+    entity: tags
+    pivot:
+      table: product_tags
+      parent_key: product_id
+      related_key: tag_id
+      source: acme.tags
+    list:
+      columns:
+        name: {}
+```
+
+Field key | Default | Does
+--- | --- | ---
+`display` | `section` | `checklist` draws a box for each related record, ticked where the record holds it.
+`label_column` | the relation's first list column | The related table's column that names a box.
+`relation` | the field's key | The relation shown.
+
+The ticks are saved with the record, on the New page too: a pivot row is made for each box newly ticked and removed for each cleared. A many-to-many whose `form` has no fields can be shown this way, up to 500 related records. The ticks stand in for the section.
+
 ## Show a section to read
 
 ```yaml

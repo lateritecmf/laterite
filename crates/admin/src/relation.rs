@@ -477,6 +477,9 @@ pub(crate) struct PreparedRelation {
     /// A `relation` field places the section among the parent's fields, so
     /// its list is drawn inside the parent's form.
     embedded: bool,
+    /// The parent's form shows the relation as ticks, which stand in for the
+    /// section on its pages.
+    ticked: bool,
 }
 
 /// Keeps a text column of this name out of sight and in the submission: a
@@ -754,6 +757,10 @@ impl PreparedRelation {
             pick,
             record,
             embedded: crate::form::placed_relations(
+                parent.form.as_ref().unwrap_or(&FormConfig::default()),
+            )
+            .contains(&name),
+            ticked: crate::form::ticked_relations(
                 parent.form.as_ref().unwrap_or(&FormConfig::default()),
             )
             .contains(&name),
@@ -1312,6 +1319,9 @@ impl PreparedRelation {
         user: &AuthenticatedUser,
         shell: &Shell,
     ) -> Option<RelationSection> {
+        if self.ticked {
+            return None;
+        }
         if let Some(code) = &self.config.permission {
             if !user.permissions.allows(code) {
                 return None;

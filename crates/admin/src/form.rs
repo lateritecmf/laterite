@@ -1652,9 +1652,181 @@ pub(crate) struct PreparedForm {
     pub(crate) editable: bool,
     /// The registered validation rules a field may name.
     rules: Arc<laterite_core::validation::RuleRegistry>,
+    /// The many-to-many relations ticked among the fields, set where the
+    /// resource's relations are known.
+    pub(crate) ticks: Vec<Ticks>,
+    /// Each ticked relation's boxes as a page shows them, by relation name:
+    /// filled when the form is loaded for a request.
+    tick_slots: HashMap<String, String>,
+}
+
+/// A many-to-many relation ticked among the fields: what the form needs to
+/// list the choices and to keep the pivot rows in step with the ticks.
+#[derive(Clone, Debug)]
+pub(crate) struct Ticks {
+    /// The `relation` field's name: the boxes submit under it.
+    pub field: String,
+    /// The relation's name.
+    pub relation: String,
+    /// The related table, its id column and the column that names a row.
+    pub entity: String,
+    pub id_field: String,
+    pub label_column: String,
+    /// The pivot table and its two keys.
+    pub table: String,
+    pub parent_key: String,
+    pub related_key: String,
+    /// Further pivot columns holding constant values.
+    pub also: Vec<(String, String)>,
+    /// The pivot column keeping an order, when the relation keeps one.
+    pub order: Option<String>,
+}
+
+/// The most choices a ticked relation lists; past it, use a section.
+const TICKS_LIMIT: u64 = 500;
+
+impl Ticks {
+    /// The key that says the boxes were on the submitted page, so that none
+    /// ticked reads as "none" and a write that never showed them changes
+    /// nothing.
+    fn seen_key(&self) -> String {
+        format!("{}[_seen]", self.field)
+    }
+
+    /// The ids ticked in `data`.
+    fn ticked(&self, data: &HashMap<String, String>) -> Vec<i64> {
+        let prefix = format!("{}[", self.field);
+        let mut ids: Vec<i64> = data
+            .keys()
+            .filter_map(|key| key.strip_prefix(&prefix)?.strip_suffix(']')?.parse().ok())
+            .collect();
+        ids.sort_unstable();
+        ids.dedup();
+        ids
+    }
 }
 
 impl PreparedForm {
+    /// The form with the relations it shows as ticks.
+    pub(crate) fn with_ticks(mut self, ticks: Vec<Ticks>) -> Self {
+        self.ticks = ticks;
+        self
+    }
+
+    /// Each ticked relation's boxes: every related row, ticked where the
+    /// submission says so, else where the record already holds it.
+    async fn tick_markup(
+        &self,
+        state: &AdminState,
+        values: &HashMap<String, String>,
+        id: Option<&str>,
+        shell: &crate::Shell,
+    ) -> HashMap<String, String> {
+        let db = &state.db;
+        let mut slots = HashMap::new();
+        for ticks in &self.ticks {
+            // Built and dropped before the query is awaited: a statement is
+            // not something to hold across one.
+            let (sql, bound) = {
+                let cast = Alias::new(text_cast(db.backend));
+                to_sql(
+                    db.backend,
+                    Query::select()
+                        .expr_as(
+                            Expr::col(Alias::new(&ticks.id_field)).cast_as(cast.clone()),
+                            Alias::new("lat_id"),
+                        )
+                        .expr_as(
+                            Expr::col(Alias::new(&ticks.label_column)).cast_as(cast),
+                            Alias::new("lat_label"),
+                        )
+                        .from(Alias::new(&ticks.entity))
+                        .order_by(Alias::new(&ticks.label_column), sea_query::Order::Asc)
+                        .limit(TICKS_LIMIT)
+                        .to_owned(),
+                )
+            };
+            let rows = match bind_values(sqlx::query(&sql), bound)
+                .fetch_all(&db.pool)
+                .await
+            {
+                Ok(rows) => rows,
+                Err(error) => {
+                    tracing::error!(relation = %ticks.relation, %error, "a ticked relation's choices could not be read");
+                    continue;
+                }
+            };
+            let held: Vec<i64> = match (values.contains_key(&ticks.seen_key()), id) {
+                (true, _) => ticks.ticked(values),
+                (false, Some(id)) => {
+                    let (sql, bound) = {
+                        let cast = Alias::new(text_cast(db.backend));
+                        let mut select = Query::select();
+                        select
+                            .expr_as(
+                                Expr::col(Alias::new(&ticks.related_key)).cast_as(cast.clone()),
+                                Alias::new("lat_id"),
+                            )
+                            .from(Alias::new(&ticks.table))
+                            .and_where(
+                                Expr::col(Alias::new(&ticks.parent_key))
+                                    .cast_as(cast)
+                                    .eq(id.to_string()),
+                            );
+                        for (column, value) in &ticks.also {
+                            select.and_where(Expr::col(Alias::new(column)).eq(value.clone()));
+                        }
+                        to_sql(db.backend, select)
+                    };
+                    bind_values(sqlx::query(&sql), bound)
+                        .fetch_all(&db.pool)
+                        .await
+                        .map(|rows| {
+                            rows.iter()
+                                .filter_map(|row| row.get_text("lat_id").ok()?.trim().parse().ok())
+                                .collect()
+                        })
+                        .unwrap_or_default()
+                }
+                (false, None) => Vec::new(),
+            };
+            let label = self
+                .config
+                .fields
+                .iter()
+                .find(|f| f.name == ticks.field)
+                .map(|f| shell.tt(&f.label))
+                .unwrap_or_default();
+            let mut list = crate::checklist::Checklist::new(label);
+            for row in &rows {
+                let Some(id) = row
+                    .get_text("lat_id")
+                    .ok()
+                    .and_then(|id| id.trim().parse::<i64>().ok())
+                else {
+                    continue;
+                };
+                list = list.choice(
+                    crate::checklist::Choice::new(
+                        format!("{}[{id}]", ticks.field),
+                        "1",
+                        row.get_text("lat_label").unwrap_or_default(),
+                    )
+                    .checked(held.contains(&id)),
+                );
+            }
+            slots.insert(
+                ticks.relation.clone(),
+                format!(
+                    r#"<input type="hidden" name="{}" value="1">{}"#,
+                    escape_attr(&ticks.seen_key()),
+                    list.render(shell.i18n()).into_string()
+                ),
+            );
+        }
+        slots
+    }
+
     /// What a new record's form opens with: each field's `default`, as its
     /// control shows it, then each `default_from` from the field it names.
     /// Text is translated, since a default may be a phrase.
@@ -1847,9 +2019,15 @@ impl PreparedForm {
         shell: &crate::Shell,
     ) -> std::borrow::Cow<'a, PreparedForm> {
         if self.fields.iter().all(|pf| pf.source.is_none()) {
-            return std::borrow::Cow::Borrowed(self);
+            if self.ticks.is_empty() {
+                return std::borrow::Cow::Borrowed(self);
+            }
+            let mut form = self.clone();
+            form.tick_slots = self.tick_markup(state, values, id, shell).await;
+            return std::borrow::Cow::Owned(form);
         }
         let mut form = self.clone();
+        form.tick_slots = self.tick_markup(state, values, id, shell).await;
         // What each control shows, which is what a source is asked with: a
         // dropdown holding nothing shows its first choice.
         let mut values = values.clone();
@@ -2110,6 +2288,8 @@ impl PreparedForm {
             update_permission: None,
             editable: true,
             rules: Arc::new(Default::default()),
+            ticks: Vec::new(),
+            tick_slots: HashMap::new(),
         })
     }
 }
@@ -2453,8 +2633,165 @@ impl persist::InTx for Graph<'_> {
                 .await
                 .map_err(|e| SaveError::Failed(format!("media links: {e}")))?;
         }
+        // A relation shown as ticks: its pivot rows follow the boxes, when
+        // the boxes were on the page that submitted.
+        for ticks in &self.form.ticks {
+            if !self.data.contains_key(&ticks.seen_key()) {
+                continue;
+            }
+            sync_ticks(cx, ticks, owner_id, &ticks.ticked(self.data)).await?;
+        }
         Ok(())
     }
+}
+
+/// Makes a record's pivot rows match `wanted`: the rows of ids no longer
+/// ticked go, a row is made for each id newly ticked that the related table
+/// holds, and the rest are left as they are.
+async fn sync_ticks(
+    cx: &mut laterite_core::SaveCx<'_>,
+    ticks: &Ticks,
+    owner_id: i64,
+    wanted: &[i64],
+) -> Result<(), SaveError> {
+    let backend = cx.backend();
+    let failed = |e: sqlx::Error| SaveError::Failed(format!("relation `{}`: {e}", ticks.relation));
+    let numbers = |rows: Vec<sqlx::any::AnyRow>| -> Vec<i64> {
+        rows.iter()
+            .filter_map(|row| row.get_text("lat_id").ok()?.trim().parse().ok())
+            .collect()
+    };
+    let cast = || Alias::new(text_cast(backend));
+    // This record's memberships, among the pivot's rows.
+    let mine = || {
+        ticks.also.iter().fold(
+            sea_query::Condition::all().add(Expr::col(Alias::new(&ticks.parent_key)).eq(owner_id)),
+            |all, (column, value)| all.add(Expr::col(Alias::new(column)).eq(value.clone())),
+        )
+    };
+    let (sql, bound) = {
+        let mut select = Query::select();
+        select
+            .expr_as(
+                Expr::col(Alias::new(&ticks.related_key)).cast_as(cast()),
+                Alias::new("lat_id"),
+            )
+            .from(Alias::new(&ticks.table))
+            .cond_where(mine());
+        to_sql(backend, select)
+    };
+    let held = numbers(
+        bind_values(sqlx::query(&sql), bound)
+            .fetch_all(cx.conn())
+            .await
+            .map_err(failed)?,
+    );
+    let gone: Vec<i64> = held
+        .iter()
+        .copied()
+        .filter(|id| !wanted.contains(id))
+        .collect();
+    if !gone.is_empty() {
+        let (sql, bound) = {
+            let mut delete = Query::delete();
+            delete
+                .from_table(Alias::new(&ticks.table))
+                .and_where(Expr::col(Alias::new(&ticks.related_key)).is_in(gone))
+                .cond_where(mine());
+            to_sql(backend, delete)
+        };
+        bind_values(sqlx::query(&sql), bound)
+            .execute(cx.conn())
+            .await
+            .map_err(failed)?;
+    }
+    let fresh: Vec<i64> = wanted
+        .iter()
+        .copied()
+        .filter(|id| !held.contains(id))
+        .collect();
+    if fresh.is_empty() {
+        return Ok(());
+    }
+    // Only ids the related table holds are joined.
+    let (sql, bound) = to_sql(
+        backend,
+        Query::select()
+            .expr_as(
+                Expr::col(Alias::new(&ticks.id_field)).cast_as(cast()),
+                Alias::new("lat_id"),
+            )
+            .from(Alias::new(&ticks.entity))
+            .and_where(Expr::col(Alias::new(&ticks.id_field)).is_in(fresh))
+            .order_by(Alias::new(&ticks.id_field), sea_query::Order::Asc)
+            .to_owned(),
+    );
+    let fresh = numbers(
+        bind_values(sqlx::query(&sql), bound)
+            .fetch_all(cx.conn())
+            .await
+            .map_err(failed)?,
+    );
+    // Where the relation keeps an order, each new membership goes last.
+    let mut place = match &ticks.order {
+        None => 0,
+        Some(order) => {
+            let (sql, bound) = {
+                let mut select = Query::select();
+                select
+                    .expr_as(
+                        Expr::col(Alias::new(order)).max().cast_as(cast()),
+                        Alias::new("lat_id"),
+                    )
+                    .from(Alias::new(&ticks.table))
+                    .cond_where(mine());
+                to_sql(backend, select)
+            };
+            numbers(
+                bind_values(sqlx::query(&sql), bound)
+                    .fetch_all(cx.conn())
+                    .await
+                    .map_err(failed)?,
+            )
+            .first()
+            .copied()
+            .unwrap_or(0)
+        }
+    };
+    for id in fresh {
+        if ticks.order.is_some() {
+            place += crate::list::REORDER_STEP;
+        }
+        // Built and dropped before the insert is awaited.
+        let (sql, bound) = {
+            let mut columns = vec![
+                Alias::new(&ticks.parent_key),
+                Alias::new(&ticks.related_key),
+            ];
+            let mut values: Vec<sea_query::SimpleExpr> = vec![owner_id.into(), id.into()];
+            for (column, value) in &ticks.also {
+                columns.push(Alias::new(column));
+                values.push(value.clone().into());
+            }
+            if let Some(order) = &ticks.order {
+                columns.push(Alias::new(order));
+                values.push(place.into());
+            }
+            to_sql(
+                backend,
+                Query::insert()
+                    .into_table(Alias::new(&ticks.table))
+                    .columns(columns)
+                    .values_panic(values)
+                    .to_owned(),
+            )
+        };
+        bind_values(sqlx::query(&sql), bound)
+            .execute(cx.conn())
+            .await
+            .map_err(failed)?;
+    }
+    Ok(())
 }
 
 /// The write up to the point of writing: the data validated and shaped into
@@ -3765,6 +4102,21 @@ pub(crate) fn placed_relations(form: &FormConfig) -> Vec<String> {
         .collect()
 }
 
+/// The relations a form shows as ticks: `relation` fields with
+/// `display: checklist`.
+pub(crate) fn ticked_relations(form: &FormConfig) -> Vec<String> {
+    form.fields
+        .iter()
+        .filter(|f| f.field_type == "relation" && ticks_display(f))
+        .map(|f| relation_named(f).to_string())
+        .collect()
+}
+
+/// Whether a `relation` field shows its relation as ticks.
+pub(crate) fn ticks_display(field: &FormField) -> bool {
+    field.options.get("display").and_then(|v| v.as_str()) == Some("checklist")
+}
+
 /// A partial field's markup: its registered template given the form's
 /// values as `record` and the field's own options as `field`.
 fn partial_markup(
@@ -3902,8 +4254,10 @@ fn build(
                 "partial" => partial_markup(state, f, values),
                 // The section as the edit page built it; before the record
                 // exists there is nothing to list yet.
-                "relation" => values
-                    .get(&format!("{RELATION_SLOT}{}", relation_named(f)))
+                "relation" => form
+                    .tick_slots
+                    .get(relation_named(f))
+                    .or_else(|| values.get(&format!("{RELATION_SLOT}{}", relation_named(f))))
                     .cloned()
                     .unwrap_or_else(|| {
                         format!(

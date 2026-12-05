@@ -12,6 +12,7 @@ form:
   fields:
     name: { rules: [required] }
     labels: { type: relation }
+    topics: { type: relation, display: checklist }
     note: { depends_on: relations.books }
     intro: { type: hint, mode: warning, title: Heads up, text: Books move with their shelf. }
     rule: { type: ruler }
@@ -106,3 +107,14 @@ relations:
     list:
       columns:
         words: {}
+  topics:
+    label: Topic
+    entity: labels
+    pivot:
+      table: shelf_topics
+      parent_key: shelf_id
+      related_key: label_id
+      source: acme.labels
+    list:
+      columns:
+        name: {}

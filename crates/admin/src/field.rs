@@ -3413,7 +3413,7 @@ impl FieldType for RelationField {
     }
 
     fn option_keys(&self, _raw: &serde_json::Value) -> Option<Vec<String>> {
-        keys(&["relation"])
+        keys(&["relation", "display", "label_column"])
     }
 
     fn stores(&self) -> bool {

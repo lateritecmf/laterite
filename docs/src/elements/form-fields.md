@@ -284,8 +284,10 @@ fields:
 Key | Default | Description
 --- | --- | ---
 `relation` | the field's key | The relation whose section is drawn here. See [Related Records](../forms/relations.md#place-a-section-among-the-fields).
+`display` | `section` | `checklist` shows a many-to-many as ticks saved with the record. See [Related Records](../forms/relations.md#show-a-relation-as-ticks).
+`label_column` | the first list column | With `checklist`: the column that names a box.
 
-Nothing is stored or submitted.
+A section stores nothing with the form; ticks are saved with the record.
 
 ## date
 
