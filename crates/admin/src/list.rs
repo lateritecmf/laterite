@@ -121,6 +121,16 @@ pub struct ListColumn {
     /// Where the cell's value comes from when it is not the stored column the
     /// key names. `None` reads that column.
     pub source: Option<ColumnSource>,
+    /// Shown in a cell whose value is empty.
+    pub default: Option<Text>,
+    /// `false` keeps a click on this column's cells from opening the row.
+    pub clickable: bool,
+    /// CSS classes on the column's cells.
+    pub css_class: Option<String>,
+    /// CSS classes on the column's header cell.
+    pub head_css_class: Option<String>,
+    /// A note behind an info mark in the header.
+    pub tooltip: Option<Text>,
 }
 
 /// What a list column shows when it is not the stored column its key names.
@@ -193,7 +203,57 @@ impl ListColumn {
             editable: false,
             related: None,
             source: None,
+            default: None,
+            clickable: true,
+            css_class: None,
+            head_css_class: None,
+            tooltip: None,
         }
+    }
+
+    /// Shows `text` in a cell whose value is empty.
+    pub fn default_text(mut self, text: impl Into<Text>) -> Self {
+        self.default = Some(text.into());
+        self
+    }
+
+    /// Keeps a click on this column's cells from opening the row.
+    pub fn not_clickable(mut self) -> Self {
+        self.clickable = false;
+        self
+    }
+
+    /// Puts CSS classes on the column's cells.
+    pub fn css_class(mut self, class: impl Into<String>) -> Self {
+        self.css_class = Some(class.into());
+        self
+    }
+
+    /// Puts a note behind an info mark in the header.
+    pub fn tooltip(mut self, note: impl Into<Text>) -> Self {
+        self.tooltip = Some(note.into());
+        self
+    }
+
+    /// The cell's CSS classes: its alignment and its own.
+    pub(crate) fn cell_class(&self) -> String {
+        [self.align_class(), self.css_class.as_deref().unwrap_or("")]
+            .into_iter()
+            .filter(|c| !c.is_empty())
+            .collect::<Vec<_>>()
+            .join(" ")
+    }
+
+    /// The header cell's CSS classes: its alignment and its own.
+    pub(crate) fn head_class(&self) -> String {
+        [
+            self.align_class(),
+            self.head_css_class.as_deref().unwrap_or(""),
+        ]
+        .into_iter()
+        .filter(|c| !c.is_empty())
+        .collect::<Vec<_>>()
+        .join(" ")
     }
 
     /// Reads the stored column `column` under this column's own key.
@@ -1501,6 +1561,94 @@ impl ListConfig {
     }
 }
 
+/// What a list does with the rows holding certain values: a CSS class on the
+/// row, or a row that opens nothing.
+///
+/// ```yaml
+/// list:
+///   row_rules:
+///     - { when: { status: cancelled }, class: is-muted, click: false }
+/// ```
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+#[non_exhaustive]
+pub struct RowRule {
+    /// The stored columns and the value each must hold, all of them.
+    pub when: std::collections::BTreeMap<String, String>,
+    /// CSS classes for a matching row. `is-muted`, `is-strong`,
+    /// `is-positive`, `is-warning`, `is-negative` and `is-struck` are drawn
+    /// by the admin's own stylesheet.
+    #[serde(default)]
+    pub class: Option<String>,
+    /// `false` keeps a matching row from opening on a click.
+    #[serde(default = "yes")]
+    pub click: bool,
+}
+
+fn yes() -> bool {
+    true
+}
+
+impl RowRule {
+    /// A rule for the rows whose `column` holds `value`.
+    pub fn when(column: impl Into<String>, value: impl Into<String>) -> Self {
+        Self {
+            when: std::collections::BTreeMap::from([(column.into(), value.into())]),
+            class: None,
+            click: true,
+        }
+    }
+
+    /// Requires `column` to hold `value` as well.
+    pub fn and(mut self, column: impl Into<String>, value: impl Into<String>) -> Self {
+        self.when.insert(column.into(), value.into());
+        self
+    }
+
+    /// Gives a matching row these CSS classes.
+    pub fn class(mut self, class: impl Into<String>) -> Self {
+        self.class = Some(class.into());
+        self
+    }
+
+    /// Keeps a matching row from opening on a click.
+    pub fn no_click(mut self) -> Self {
+        self.click = false;
+        self
+    }
+
+    fn check(&self) -> Result<(), String> {
+        if self.when.is_empty() {
+            return Err("a row rule needs `when`".to_string());
+        }
+        if let Some(column) = self.when.keys().find(|column| !valid_ident(column)) {
+            return Err(format!("a row rule names an invalid column `{column}`"));
+        }
+        let plain = |class: &str| {
+            class
+                .chars()
+                .all(|c| c.is_ascii_alphanumeric() || matches!(c, '-' | '_' | ' '))
+        };
+        match &self.class {
+            Some(class) if !plain(class) => {
+                Err(format!("a row rule's class `{class}` is not a CSS class"))
+            }
+            _ => Ok(()),
+        }
+    }
+
+    /// Whether a row holding `held` under each of the rule's columns matches.
+    fn matches(&self, held: &[String]) -> bool {
+        self.when.values().zip(held).all(|(wanted, held)| {
+            let (wanted, held) = (wanted.trim(), held.trim());
+            match wanted {
+                "true" | "false" => truthy(held) == (wanted == "true"),
+                _ => wanted == held,
+            }
+        })
+    }
+}
+
 /// The words a list uses in place of its own. A flash takes `{n}`, the number
 /// of records it speaks of.
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
@@ -1591,7 +1739,19 @@ impl<'de> Deserialize<'de> for ListColumn {
                         "invisible" => column.invisible = map.next_value()?,
                         "width" => column.width = map.next_value()?,
                         "align" => column.align = map.next_value()?,
-                        "permission" => column.permission = map.next_value()?,
+                        // One code, or a list of which any one grants it.
+                        "permission" => {
+                            let codes: Option<crate::form::OneOrMany<String>> = map.next_value()?;
+                            column.permission = codes
+                                .map(Vec::from)
+                                .map(|codes| codes.join("|"))
+                                .filter(|spec| !spec.is_empty());
+                        }
+                        "default" => column.default = map.next_value()?,
+                        "clickable" => column.clickable = map.next_value()?,
+                        "css_class" => column.css_class = map.next_value()?,
+                        "head_css_class" => column.head_css_class = map.next_value()?,
+                        "tooltip" => column.tooltip = map.next_value()?,
                         "searchable" => column.searchable = map.next_value()?,
                         "labels" => column.labels = map.next_value()?,
                         "editable" => column.editable = map.next_value()?,
@@ -1643,6 +1803,21 @@ impl Serialize for ListColumn {
         map.serialize_entry("align", &self.align)?;
         map.serialize_entry("permission", &self.permission)?;
         map.serialize_entry("searchable", &self.searchable)?;
+        if let Some(default) = &self.default {
+            map.serialize_entry("default", default)?;
+        }
+        if !self.clickable {
+            map.serialize_entry("clickable", &false)?;
+        }
+        if let Some(class) = &self.css_class {
+            map.serialize_entry("css_class", class)?;
+        }
+        if let Some(class) = &self.head_css_class {
+            map.serialize_entry("head_css_class", class)?;
+        }
+        if let Some(tooltip) = &self.tooltip {
+            map.serialize_entry("tooltip", tooltip)?;
+        }
         if !self.labels.is_empty() {
             map.serialize_entry("labels", &self.labels)?;
         }
@@ -2489,6 +2664,25 @@ pub(crate) fn check(
             ));
         }
     }
+    for rule in &config.row_rules {
+        rule.check()?;
+    }
+    for column in &config.columns {
+        for class in [&column.css_class, &column.head_css_class]
+            .into_iter()
+            .flatten()
+        {
+            let plain = class
+                .chars()
+                .all(|c| c.is_ascii_alphanumeric() || matches!(c, '-' | '_' | ' '));
+            if !plain {
+                return Err(format!(
+                    "column `{}`: `{class}` is not a CSS class",
+                    column.field
+                ));
+            }
+        }
+    }
     if let Some(column) = &config.protected {
         if !valid_ident(column) {
             return Err(format!("protected names an invalid column `{column}`"));
@@ -2815,6 +3009,9 @@ pub struct ListConfig {
     /// What the list asks and says in place of its own words. See
     /// [`ListMessages`].
     pub messages: ListMessages,
+    /// Rows marked, or kept from opening, by the values they hold. See
+    /// [`RowRule`].
+    pub row_rules: Vec<RowRule>,
     /// Constant column values every row must hold: the list shows only those
     /// rows, and its count and export follow. Several resources over one
     /// entity each name their own.
@@ -3110,6 +3307,7 @@ impl Default for ListConfig {
             per_page_options: Vec::new(),
             no_records_message: None,
             messages: ListMessages::default(),
+            row_rules: Vec::new(),
             only: std::collections::BTreeMap::new(),
             row_click: RowClick::Open,
             preview: false,
@@ -3179,14 +3377,19 @@ pub struct RowView {
     pub children: i64,
     /// Whether the list's `protected` column marks this row.
     pub protected: bool,
+    /// Which of the list's `row_rules` the row matches, in their order.
+    pub rules: Vec<bool>,
 }
 
 /// One rendered cell and the class its column's alignment gives it.
 pub struct CellView {
     /// The cell's rendered HTML.
     pub html: String,
-    /// The CSS class from the column's alignment, empty for none.
+    /// The CSS classes from the column's alignment and `css_class`, empty
+    /// for none.
     pub class: String,
+    /// Whether a click here is kept from opening the row.
+    pub inert: bool,
 }
 
 /// A row as the template receives it: each cell already rendered.
@@ -3206,6 +3409,8 @@ pub struct RenderedRow {
     pub protected: bool,
     /// Where a click on the row goes, when it goes anywhere.
     pub href: Option<String>,
+    /// The CSS classes the list's `row_rules` give the row, empty for none.
+    pub class: String,
 }
 
 /// Display-ready rows plus the total row count for the pager.
@@ -4103,6 +4308,15 @@ pub(crate) async fn query(
                 Alias::new(PROTECTED_ALIAS),
             );
         }
+        for (r, rule) in config.row_rules.iter().enumerate() {
+            for (c, column) in rule.when.keys().enumerate() {
+                select.expr_as(
+                    Expr::col((Alias::new(&config.entity), Alias::new(column)))
+                        .cast_as(Alias::new(text_cast(db.backend))),
+                    Alias::new(format!("lat_rule_{r}_{c}")),
+                );
+            }
+        }
         let row_id = config
             .scope
             .as_ref()
@@ -4216,6 +4430,17 @@ pub(crate) async fn query(
                 None => 0,
             },
             protected: config.protected.is_some() && truthy(&get_text(row, PROTECTED_ALIAS)),
+            rules: config
+                .row_rules
+                .iter()
+                .enumerate()
+                .map(|(r, rule)| {
+                    let held: Vec<String> = (0..rule.when.len())
+                        .map(|c| get_text(row, &format!("lat_rule_{r}_{c}")))
+                        .collect();
+                    rule.matches(&held)
+                })
+                .collect(),
         })
         .collect();
     Ok(ListPage { rows, total })
@@ -4740,11 +4965,24 @@ async fn build_page(
                                 .zip(row.cells.iter().map(String::as_str)),
                         )
                         .collect();
+                    let matched = || {
+                        config
+                            .row_rules
+                            .iter()
+                            .zip(&row.rules)
+                            .filter(|(_, matched)| **matched)
+                            .map(|(rule, _)| rule)
+                    };
                     RenderedRow {
-                        // A trashed record opens nothing until it is restored.
-                        href: (!trashed)
+                        // A trashed record opens nothing until it is restored,
+                        // nor does a row a rule keeps shut.
+                        href: (!trashed && matched().all(|rule| rule.click))
                             .then(|| row_href(config, &row.id, &fields, shell.base()))
                             .flatten(),
+                        class: matched()
+                            .filter_map(|rule| rule.class.as_deref())
+                            .collect::<Vec<_>>()
+                            .join(" "),
                         depth,
                         indent: format!("{}px", 16 + depth * 18),
                         toggle: (structure.is_some() && row.children > 0)
@@ -4796,9 +5034,17 @@ async fn build_page(
                                         None => String::new(),
                                     },
                                 };
+                                // An empty value shows the column's default.
+                                let html = match (&col.default, raw.trim().is_empty()) {
+                                    (Some(default), true) => {
+                                        crate::form::escape_attr(&shell.tt(default))
+                                    }
+                                    _ => html,
+                                };
                                 CellView {
                                     html,
-                                    class: col.align_class().to_string(),
+                                    class: col.cell_class(),
+                                    inert: !col.clickable,
                                 }
                             })
                             .collect(),
@@ -4852,7 +5098,8 @@ async fn build_page(
                         },
                         sortable: c.sortable,
                         width: c.width.clone(),
-                        align_class: c.align_class().to_string(),
+                        align_class: c.head_class(),
+                        tooltip: c.tooltip.as_ref().map(|t| shell.tt(t)).unwrap_or_default(),
                     }
                 })
                 .collect();
@@ -5920,8 +6167,11 @@ pub struct ColumnHead {
     pub sortable: bool,
     /// The column's CSS width, when it sets one.
     pub width: Option<String>,
-    /// The CSS class from the column's alignment, empty for none.
+    /// The CSS classes from the column's alignment and `head_css_class`,
+    /// empty for none.
     pub align_class: String,
+    /// The note behind the header's info mark, empty for none.
+    pub tooltip: String,
 }
 
 #[derive(Template)]

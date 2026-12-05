@@ -7,8 +7,17 @@ list:
   messages:
     deleted: 'Pulped {n}.'
     confirm_delete: Pulp the ticked books?
+  row_rules:
+    - { when: { title: Emma }, class: is-muted, click: false }
+    - { when: { shelf_id: "1" }, class: is-strong }
   columns:
-    title: {}
+    title: { tooltip: As printed on the spine, css_class: is-title }
+    shelf_id:
+      label: Shelf
+      default: Unshelved
+      clickable: false
+      head_css_class: is-shelf
+      permission: [acme.manage_shelves]
 form:
   title: Book
   fields:

@@ -757,7 +757,7 @@ impl FormContext {
 /// `context: update` or `context: [create, update]`.
 #[derive(Deserialize)]
 #[serde(untagged)]
-enum OneOrMany<T> {
+pub(crate) enum OneOrMany<T> {
     One(T),
     Many(Vec<T>),
 }

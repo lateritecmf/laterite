@@ -3372,7 +3372,7 @@ document.addEventListener('htmx:oobAfterSwap', function (e) {
   function target(e) {
     var row = e.target.closest ? e.target.closest('tr[data-lat-href]') : null;
     if (!row) return null;
-    if (e.target.closest('a, button, input, select, textarea, label, form, [data-lat-widget]')) return null;
+    if (e.target.closest('a, button, input, select, textarea, label, form, [data-lat-widget], [data-lat-noclick]')) return null;
     return row;
   }
   function open(url, newTab) {

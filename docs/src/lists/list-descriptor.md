@@ -51,6 +51,7 @@ Key | Default | Description
 `search` | on | The search box; keys below.
 `filters` | none | Filters above the table, keyed by field name. See [Filters](filters.md).
 `no_records_message` | "No records yet." | Shown when the list has no records at all.
+`row_rules` | none | Rows marked or kept shut by the values they hold. See [Mark rows by what they hold](#mark-rows-by-what-they-hold).
 `messages` | the list's own | Its questions and flashes in other words. See [Change the words](#change-the-words).
 `only` | none | Column values every row holds, as `{ kind: artist }`: the list, its count and its export show those rows alone.
 `row_click` | `open` | Where a click on a row goes: `open` (the record's edit page), `preview` (its [preview](../forms/form-descriptor.md#preview-a-record)), `none`, or an address pattern. See below.
@@ -71,6 +72,37 @@ Key | Default | Description
 `toolbar[].icon` | none | An icon name from the [shared set](../reference/icons.md).
 `toolbar[].permission` | none | Hidden from a user who lacks it.
 `toolbar[].primary` | | `true` renders it as the prominent action. Required.
+
+## Mark rows by what they hold
+
+```yaml
+list:
+  row_rules:
+    - { when: { status: cancelled }, class: is-struck, click: false }
+    - { when: { status: live, featured: true }, class: is-positive }
+```
+
+```rust
+list.row_rules = vec![
+    RowRule::when("status", "cancelled").class("is-struck").no_click(),
+    RowRule::when("status", "live").and("featured", "true").class("is-positive"),
+];
+```
+
+Rule key | Default | Does
+--- | --- | ---
+`when` | required | Stored columns and the value each holds; a row matches when all do. `true` and `false` match a boolean column.
+`class` | none | CSS classes for a matching row.
+`click` | `true` | `false` keeps a matching row from opening.
+
+Class | Shows
+--- | ---
+`is-muted` | Quiet text
+`is-strong` | Heavier text
+`is-struck` | Struck-through text
+`is-positive`, `is-warning`, `is-negative` | A coloured edge at the row's start
+
+A row takes the classes of every rule it matches.
 
 ## Change the words
 
@@ -216,7 +248,12 @@ Key | Default | Description
 `invisible` | `false` | Hidden until the user picks it from the column chooser.
 `width` | shared | A CSS width, `10%` or `120px`.
 `align` | | `left`, `center`, `right`.
-`permission` | none | A user without it does not see the column; it is then not queried, sorted, searched, picked or exported for them.
+`permission` | none | A user without it does not see the column; it is then not queried, sorted, searched, picked or exported for them. A list (`[acme.audit, acme.manage]`) is granted by any one of its codes.
+`default` | none | Shown in a cell whose value is empty: `default: Unassigned`.
+`clickable` | `true` | `false` keeps a click on this column's cells from opening the row.
+`css_class` | none | CSS classes on the column's cells.
+`head_css_class` | none | CSS classes on the header cell.
+`tooltip` | none | A note behind an info mark in the header.
 `searchable` | text columns | Whether the search box looks in this column.
 `labels` | none | What a stored value reads as: `[{ value: login_success, label: Signed in }]`. A value not listed shows as stored.
 `editable` | `false` | The cell is the form field's control, saved on change. The field must be on the resource's form.

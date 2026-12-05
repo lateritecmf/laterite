@@ -544,6 +544,15 @@ textarea.lat-input[rows]:not([data-lat-grow="off"]){min-height:calc(var(--rows) 
 .lat-col--right{text-align:right}
 .lat-table th.lat-col--right{text-align:right}
 .lat-table th.lat-col--center{text-align:center}
+.lat-table tr.is-muted td{color:var(--text-muted)}
+.lat-colhint{display:inline-flex;vertical-align:middle;margin-left:4px;color:var(--text-subtle);cursor:help}
+.lat-colhint svg{width:13px;height:13px}
+.lat-table td[data-lat-noclick]{cursor:default}
+.lat-table tr.is-strong td{font-weight:var(--fw-semibold)}
+.lat-table tr.is-struck td{text-decoration:line-through;color:var(--text-muted)}
+.lat-table tr.is-positive td:first-child{box-shadow:inset 3px 0 0 var(--success)}
+.lat-table tr.is-warning td:first-child{box-shadow:inset 3px 0 0 var(--attention)}
+.lat-table tr.is-negative td:first-child{box-shadow:inset 3px 0 0 var(--danger)}
 .lat-table__actions{text-align:right;white-space:nowrap}
 .lat-rowactions{display:inline-flex;align-items:center;justify-content:flex-end;gap:2px}
 .lat-rowactions>form{display:inline-flex;margin:0}

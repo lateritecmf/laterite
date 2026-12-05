@@ -788,3 +788,51 @@ async fn a_through_relation_lists_what_the_parents_records_hold() {
     assert_eq!(status, StatusCode::NOT_FOUND);
     assert_eq!(column(&db, "pages", "id").await.len(), 3);
 }
+
+#[tokio::test]
+async fn rows_take_a_class_and_stay_shut_by_what_they_hold() {
+    let (db, _guard) = test_db().await;
+    let app = app(&db);
+    let session = seeded(&app, &db).await;
+    send(
+        &app,
+        post("/admin/shelves/1/books/add", &session, "id=1&id=2"),
+    )
+    .await;
+    let (_, _, body) = send(&app, get("/admin/books", &session)).await;
+    let row = |title: &str| {
+        let at = body.find(&format!(">{title}<")).unwrap();
+        let start = body[..at].rfind("<tr").unwrap();
+        body[start..at].to_string()
+    };
+    assert!(
+        row("Dune").contains(r#"<tr class="is-strong""#) && row("Dune").contains("data-lat-href"),
+        "{}",
+        row("Dune")
+    );
+    assert!(
+        row("Emma").contains(r#"<tr class="is-muted is-strong""#)
+            && !row("Emma").contains("data-lat-href"),
+        "both rules mark it, and it opens nothing: {}",
+        row("Emma")
+    );
+    // Column keys: a note in the header, classes, a default for an empty
+    // value, and a cell that does not open its row.
+    assert!(
+        body.contains(r#"data-lat-tooltip="As printed on the spine""#)
+            && body.contains(r#"<th class="is-shelf">"#)
+            && body.contains(r#"<td class="is-title">"#),
+        "{body}"
+    );
+    assert_eq!(
+        body.matches(r#"<td data-lat-noclick>Unshelved</td>"#)
+            .count(),
+        1,
+        "the one book on no shelf: {body}"
+    );
+    assert!(
+        !row("Ulysses").contains("<tr class=") && row("Ulysses").contains("data-lat-href"),
+        "{}",
+        row("Ulysses")
+    );
+}

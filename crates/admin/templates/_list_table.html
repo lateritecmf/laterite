@@ -14,7 +14,8 @@
             <span>{{ c.label }}</span>
             <span class="lat-sort__arrow" aria-hidden="true">{% if c.active == "asc" %}&#9650;{% else if c.active == "desc" %}&#9660;{% endif %}</span>
           </a>
-          {% endif %}
+          {% endif %}{% if !c.tooltip.is_empty() %}
+          <span class="lat-colhint" tabindex="0" data-lat-tooltip="{{ c.tooltip }}" aria-label="{{ c.tooltip }}">{{ shell.icon("info")|safe }}</span>{% endif %}
         </th>
         {% endfor %}
         {% if edit_base.is_some() || !row_actions.is_empty() %}<th></th>{% endif %}
