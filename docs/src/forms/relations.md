@@ -118,7 +118,7 @@ RelationConfig::has_many("books", "Book", "books", "shelf_id", list, form)
 
 Button | Has-many | Many-to-many
 --- | --- | ---
-`create` | New: a record made under the parent | not offered
+`create` | New: a record made under the parent | New: a record made through the `lookup` resource's form, then attached
 `add` | Add: existing records ticked in the `lookup` list take the parent's id | Add: existing records get a pivot row
 `delete` | Delete on each row | not offered
 `remove` | Remove on each row: the foreign key is cleared, the record stays | Remove on each row: the pivot row is deleted
@@ -133,7 +133,7 @@ Many-to-many `add` | Opens
 --- | ---
 no `lookup` | The Attach page, with the picker over `source`
 `lookup`, no `form` fields | The resource's list in a dialog, several rows ticked at once
-`lookup` and `form` fields | The Attach page, its picker carrying a Look up button
+`lookup` and `form` fields | The resource's list in a dialog, several rows ticked, then one page asking the fields once for all of them
 
 ## Show a section to read
 
@@ -188,8 +188,8 @@ relations:
 
 `messages` key | Default | Used
 --- | --- | ---
-`create` | "New {label}", "Attach {label}" | The button to the New or Attach page
-`add` | "Add {label}" | The button that opens the lookup
+`create` | "New {label}" | The button to the New page
+`add` | "Add {label}", "Attach {label}" | The button that opens the lookup, or the Attach page
 `remove` | "Remove" | A row's Remove
 `delete` | "Delete" | A row's Delete
 `confirm_remove` | "Remove this record?" | Before a record is removed

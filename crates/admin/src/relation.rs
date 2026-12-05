@@ -403,6 +403,14 @@ impl crate::keyed::Keyed for RelationConfig {
 /// The names a relation may not take: the parent's own routes under `{id}`.
 pub(crate) const RESERVED: [&str; 6] = ["new", "edit", "delete", "import", "export", "columns"];
 
+/// A resource a relation's `lookup` names: the list Add ticks from, and the
+/// form a many-to-many's `create` makes a record through.
+#[derive(Clone)]
+pub(crate) struct LookupResource {
+    pub list: ListConfig,
+    pub form: Option<FormConfig>,
+}
+
 /// How a relation's rows are tied to the parent.
 enum Kind {
     HasMany {
@@ -435,13 +443,13 @@ pub(crate) struct PreparedRelation {
     write_permission: Option<String>,
     /// What the section offers, resolved from `buttons` or the kind's own set.
     buttons: Vec<RelationButton>,
-    /// The lookup's list address under the admin root, when Add chooses
-    /// several records in a dialog.
-    lookup: Option<String>,
     /// Whether a membership or record form declares a field of its own.
     carries: bool,
     /// The lookup resource's list as Add shows it, before a parent narrows it.
     pick: Option<ListConfig>,
+    /// Many-to-many with `create`: the lookup resource's form, which makes
+    /// the related record before it is attached.
+    record: Option<Arc<PreparedForm>>,
 }
 
 /// Keeps a text column of this name out of sight and in the submission: a
@@ -488,7 +496,7 @@ impl PreparedRelation {
         persisters: &crate::persist::PersisterRegistry,
         listeners: &[laterite_core::ModelListenerReg],
         rules: &Arc<laterite_core::validation::RuleRegistry>,
-        lookups: &HashMap<String, ListConfig>,
+        lookups: &HashMap<String, LookupResource>,
     ) -> Result<Self, String> {
         let name = config.name.clone();
         let fail = |message: String| format!("relation `{name}`: {message}");
@@ -613,9 +621,9 @@ impl PreparedRelation {
             None => vec![RelationButton::Create, RelationButton::Delete],
         };
         let has = |button| buttons.contains(&button);
-        if many && (has(RelationButton::Create) || has(RelationButton::Delete)) {
+        if many && has(RelationButton::Delete) {
             return Err(fail(
-                "a many-to-many relation's buttons are `add` and `remove`".into(),
+                "a many-to-many relation's buttons are `create`, `add` and `remove`".into(),
             ));
         }
         if !many && has(RelationButton::Add) && lookup.is_none() {
@@ -623,9 +631,6 @@ impl PreparedRelation {
                 "the `add` button needs `lookup`, the resource to choose from".into(),
             ));
         }
-        // A membership that carries fields is attached one at a time, through
-        // its form; the reference field there holds the lookup.
-        let lookup = lookup.filter(|_| !(many && carries));
         if config.add_unassigned && many {
             return Err(fail("`add_unassigned` is a has-many relation's".into()));
         }
@@ -633,15 +638,33 @@ impl PreparedRelation {
         let pick = match &lookup {
             None => None,
             Some(path) => match lookups.get(path) {
-                Some(list) if list.entity == config.entity => Some(list.clone()),
-                Some(list) => {
+                Some(found) if found.list.entity == config.entity => Some(found.list.clone()),
+                Some(found) => {
                     return Err(fail(format!(
                         "`lookup: {path}` lists `{}`, not `{}`",
-                        list.entity, config.entity
+                        found.list.entity, config.entity
                     )))
                 }
                 None => return Err(fail(format!("`lookup: {path}` names no resource"))),
             },
+        };
+        // A many-to-many's `create` makes the related record through the
+        // lookup resource's own form, so its rules and listeners run.
+        let record = match (many && has(RelationButton::Create), &lookup) {
+            (false, _) => None,
+            (true, Some(path)) => match lookups.get(path).and_then(|found| found.form.clone()) {
+                Some(form) => Some(Arc::new(prepare(form)?)),
+                None => {
+                    return Err(fail(format!(
+                        "the `create` button needs a form on `lookup: {path}`"
+                    )))
+                }
+            },
+            (true, None) => {
+                return Err(fail(
+                    "the `create` button needs `lookup`, the resource to make a record in".into(),
+                ))
+            }
         };
         let persister = form.persister();
         let entity = form.config.entity.clone();
@@ -672,9 +695,9 @@ impl PreparedRelation {
             bulk,
             write_permission: parent.permissions.update.clone(),
             buttons,
-            lookup,
             carries,
             pick,
+            record,
         })
     }
 
@@ -702,6 +725,50 @@ impl PreparedRelation {
             Kind::HasMany { .. } => self.rebase(&self.form, parent_id),
             Kind::ManyToMany { attach, .. } => self.rebase(attach, parent_id),
         }
+    }
+
+    /// The lookup resource's form mounted under this parent, for `create`.
+    fn record_for(&self, record: &PreparedForm, parent_id: &str) -> Arc<PreparedForm> {
+        let mut form = record.clone();
+        form.config.base_path = format!("{}/record", self.path(parent_id));
+        form.config.done_path = Some(self.parent_edit(parent_id));
+        form.config.after_save = form::AfterSave::default();
+        Arc::new(form)
+    }
+
+    /// Whether Add ticks records in the lookup and then asks the membership's
+    /// own fields once for all of them.
+    fn asks_once(&self) -> bool {
+        matches!(self.kind, Kind::ManyToMany { .. }) && self.carries && self.pick.is_some()
+    }
+
+    /// The pivot fields asked once for the ticked records, which the hidden
+    /// key carries along, the title saying how many.
+    fn asking_once(
+        &self,
+        pivot: &PivotConfig,
+        parent_id: &str,
+        ticked: &[String],
+        shell: &Shell,
+    ) -> Arc<PreparedForm> {
+        let mut form = (*self.form).clone();
+        form.config.base_path = self.path(parent_id);
+        form.config.done_path = Some(self.parent_edit(parent_id));
+        form.config.title = Text::dynamic(shell.tt(&laterite_core::tn!(
+            "{label}: {n} record",
+            "{label}: {n} records",
+            n = ticked.len() as i64,
+            label = shell.tt(&self.config.title)
+        )));
+        if let Some(field) = form
+            .config
+            .fields
+            .iter_mut()
+            .find(|f| f.name == pivot.related_key)
+        {
+            field.default = Some(serde_json::Value::String(ticked.join(",")));
+        }
+        Arc::new(form)
     }
 
     /// The form behind a row's Edit.
@@ -775,7 +842,12 @@ impl PreparedRelation {
     fn has_new_page(&self) -> bool {
         match &self.kind {
             Kind::HasMany { .. } => self.offers(RelationButton::Create),
-            Kind::ManyToMany { .. } => self.offers(RelationButton::Add) && self.lookup.is_none(),
+            // With a lookup and no fields of its own, a membership is added
+            // straight from the ticks.
+            Kind::ManyToMany { .. } => {
+                (self.offers(RelationButton::Add) && (self.pick.is_none() || self.carries))
+                    || (self.record.is_some() && self.carries)
+            }
         }
     }
 
@@ -830,17 +902,39 @@ impl PreparedRelation {
     /// The New or Attach button's label.
     fn new_label(&self, shell: &Shell) -> String {
         let label = shell.tt(&self.config.label);
-        let own = match &self.kind {
-            Kind::HasMany { .. } => t!("New {label}", label = label),
-            Kind::ManyToMany { .. } => t!("Attach {label}", label = label),
-        };
-        self.said(&self.config.messages.create, shell, own)
+        match &self.kind {
+            Kind::HasMany { .. } => self.said(
+                &self.config.messages.create,
+                shell,
+                t!("New {label}", label = label),
+            ),
+            Kind::ManyToMany { .. } => self.said(
+                &self.config.messages.add,
+                shell,
+                t!("Attach {label}", label = label),
+            ),
+        }
     }
 
     /// The section's buttons for someone who may change the parent.
     fn section_buttons(&self, path: &str, shell: &Shell) -> Vec<crate::ui::Button> {
         let mut buttons = Vec::new();
-        if self.has_new_page() {
+        let asks = matches!(self.kind, Kind::ManyToMany { .. }) && self.carries;
+        if self.record.is_some() {
+            let label = shell.tt(&self.config.label);
+            buttons.push(
+                crate::ui::Button::link(
+                    self.said(
+                        &self.config.messages.create,
+                        shell,
+                        t!("New {label}", label = label),
+                    ),
+                    format!("{path}/record/new"),
+                )
+                .small(),
+            );
+        }
+        if self.has_new_page() && !(asks && self.pick.is_some()) {
             buttons.push(
                 crate::ui::Button::link(self.new_label(shell), format!("{path}/new")).small(),
             );
@@ -855,8 +949,15 @@ impl PreparedRelation {
                         t!("Add {label}", label = label),
                     ),
                     format!("{path}/pick"),
-                    format!("{path}/add"),
-                    format!("lat-rel-{}", self.config.name),
+                    // A membership with fields of its own asks for them next.
+                    match asks {
+                        true => format!("{path}/new"),
+                        false => format!("{path}/add"),
+                    },
+                    match asks {
+                        true => String::new(),
+                        false => format!("lat-rel-{}", self.config.name),
+                    },
                 )
                 .small(),
             );
@@ -1241,6 +1342,7 @@ pub(crate) async fn new_form(
     State(state): State<AdminState>,
     Extension(shell): Extension<Shell>,
     Path(parent_id): Path<String>,
+    Query(raw): Query<HashMap<String, String>>,
     rel: Arc<PreparedRelation>,
 ) -> Response {
     if !rel.has_new_page() {
@@ -1251,7 +1353,30 @@ pub(crate) async fn new_form(
         Ok(false) => return not_found(),
         Err(_) => return render_error(),
     }
-    form::new_form(&state, &rel.new_form_for(&parent_id), shell, Vec::new()).await
+    let ticked = ticked_ids(raw.get("ids").map(String::as_str).unwrap_or_default());
+    let form = match &rel.kind {
+        // The ticked records ride in the hidden key while the membership's
+        // fields are asked once for all of them.
+        Kind::ManyToMany { pivot, .. } if rel.asks_once() => {
+            if ticked.is_empty() {
+                return form::saved_response(false, &rel.parent_edit(&parent_id));
+            }
+            rel.asking_once(pivot, &parent_id, &ticked, &shell)
+        }
+        _ => rel.new_form_for(&parent_id),
+    };
+    form::new_form(&state, &form, shell, Vec::new()).await
+}
+
+/// The whole-number ids in a comma-joined list, each once, in order.
+fn ticked_ids(joined: &str) -> Vec<String> {
+    let mut ids: Vec<String> = Vec::new();
+    for id in joined.split(',').map(str::trim) {
+        if id.parse::<i64>().is_ok() && !ids.iter().any(|seen| seen == id) {
+            ids.push(id.to_string());
+        }
+    }
+    ids
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -1278,6 +1403,12 @@ pub(crate) async fn create(
         Kind::HasMany { foreign_key } => {
             data.insert(foreign_key.clone(), parent_id.clone());
             data.extend(rel.also.iter().cloned());
+        }
+        Kind::ManyToMany { pivot, .. } if rel.asks_once() => {
+            return create_ticked(
+                &state, &rel, pivot, &parent_id, data, shell, &user, &session, &headers,
+            )
+            .await;
         }
         Kind::ManyToMany { pivot, .. } => {
             data.insert(pivot.parent_key.clone(), parent_id.clone());
@@ -1332,6 +1463,183 @@ pub(crate) async fn create(
         &headers,
     )
     .await
+}
+
+/// The page that makes a related record for a many-to-many's `create`.
+pub(crate) async fn record_form(
+    State(state): State<AdminState>,
+    Extension(shell): Extension<Shell>,
+    Path(parent_id): Path<String>,
+    rel: Arc<PreparedRelation>,
+) -> Response {
+    let Some(record) = &rel.record else {
+        return not_found();
+    };
+    match rel.parent_exists(&state.db, &parent_id).await {
+        Ok(true) => {}
+        Ok(false) => return not_found(),
+        Err(_) => return render_error(),
+    }
+    form::new_form(
+        &state,
+        &rel.record_for(record, &parent_id),
+        shell,
+        Vec::new(),
+    )
+    .await
+}
+
+/// That page's fields drawn again, for a field that follows another.
+pub(crate) async fn record_refresh(
+    state: &AdminState,
+    rel: &PreparedRelation,
+    parent_id: &str,
+    data: HashMap<String, String>,
+    shell: Shell,
+) -> Response {
+    let Some(record) = &rel.record else {
+        return not_found();
+    };
+    form::refresh(state, &rel.record_for(record, parent_id), None, data, shell).await
+}
+
+/// Makes the related record through its own form, then joins it to the
+/// parent: at once when a membership carries nothing, else by asking its
+/// fields. A refusal draws the form again and writes nothing.
+#[allow(clippy::too_many_arguments)]
+pub(crate) async fn record_create(
+    State(state): State<AdminState>,
+    Extension(shell): Extension<Shell>,
+    Extension(user): Extension<AuthenticatedUser>,
+    Extension(session): Extension<SessionHandle>,
+    Path(parent_id): Path<String>,
+    headers: axum::http::HeaderMap,
+    Form(data): Form<HashMap<String, String>>,
+    rel: Arc<PreparedRelation>,
+) -> Response {
+    let (Some(record), Kind::ManyToMany { pivot, attach }) = (&rel.record, &rel.kind) else {
+        return not_found();
+    };
+    match rel.parent_exists(&state.db, &parent_id).await {
+        Ok(true) => {}
+        Ok(false) => return not_found(),
+        Err(_) => return render_error(),
+    }
+    let form = rel.record_for(record, &parent_id);
+    let handle = form::FormHandle::new(state.db.clone(), state.cache.clone(), form.clone());
+    let actor = Actor::from(&user);
+    let made = match handle.check(None, data.clone()).await {
+        Ok(()) => handle.create(data.clone(), &actor).await.ok(),
+        Err(_) => None,
+    };
+    let Some(id) = made else {
+        // The form's own save says why, on the form.
+        return form::create(&state, &form, data, shell, &user, &session, &headers).await;
+    };
+    let htmx = form::is_htmx(&headers);
+    if rel.carries {
+        let next = format!("{}/new?ids={id}", rel.path(&parent_id));
+        return form::saved_response(htmx, &next);
+    }
+    let mut membership: HashMap<String, String> = HashMap::new();
+    membership.insert(pivot.parent_key.clone(), parent_id.clone());
+    membership.insert(pivot.related_key.clone(), id.to_string());
+    membership.extend(rel.also.iter().cloned());
+    let joined = form::FormHandle::new(state.db.clone(), state.cache.clone(), attach.clone())
+        .create(membership, &actor)
+        .await;
+    match joined {
+        Ok(_) => session.push_flash(FlashLevel::Success, t!("Saved.")),
+        Err(error) => {
+            let (mut failed, mut told) = (0, Told::default());
+            told.refuse(error, &mut failed);
+            for (level, text) in told.0 {
+                session.push_flash(level, text);
+            }
+            if failed > 0 {
+                session.push_flash(
+                    FlashLevel::Error,
+                    t!("The record was made but could not be added here."),
+                );
+            }
+        }
+    }
+    form::saved_response(htmx, &rel.parent_edit(&parent_id))
+}
+
+/// One membership per ticked record, each with the values asked once. The
+/// first goes through the form's own save, so a refusal draws the form again
+/// with its messages and nothing is written; the rest follow it.
+#[allow(clippy::too_many_arguments)]
+async fn create_ticked(
+    state: &AdminState,
+    rel: &PreparedRelation,
+    pivot: &PivotConfig,
+    parent_id: &str,
+    mut data: HashMap<String, String>,
+    shell: Shell,
+    user: &AuthenticatedUser,
+    session: &SessionHandle,
+    headers: &axum::http::HeaderMap,
+) -> Response {
+    data.insert(pivot.parent_key.clone(), parent_id.to_string());
+    data.extend(rel.also.iter().cloned());
+    // The ticked records that exist and are not joined yet.
+    let mut fresh: Vec<String> = Vec::new();
+    let ticked = ticked_ids(
+        data.get(&pivot.related_key)
+            .map(String::as_str)
+            .unwrap_or_default(),
+    );
+    for id in ticked {
+        let present = rel
+            .exists(
+                &state.db,
+                &rel.config.entity,
+                &[(&rel.config.list.id_field, &id)],
+            )
+            .await;
+        let mut pairs: Vec<(&str, &str)> = vec![
+            (pivot.parent_key.as_str(), parent_id),
+            (pivot.related_key.as_str(), id.as_str()),
+        ];
+        pairs.extend(rel.also.iter().map(|(c, v)| (c.as_str(), v.as_str())));
+        let attached = rel.exists(&state.db, &pivot.table, &pairs).await;
+        match (present, attached) {
+            (Ok(true), Ok(false)) => fresh.push(id),
+            (Ok(_), Ok(_)) => {}
+            _ => return render_error(),
+        }
+    }
+    let Some(first) = fresh.first().cloned() else {
+        session.push_flash(FlashLevel::Error, t!("Those records are already attached."));
+        return form::saved_response(form::is_htmx(headers), &rel.parent_edit(parent_id));
+    };
+    let form = rel.asking_once(pivot, parent_id, &fresh, &shell);
+    data.insert(pivot.related_key.clone(), first);
+    let handle = form::FormHandle::new(state.db.clone(), state.cache.clone(), form.clone());
+    if handle.check(None, data.clone()).await.is_err() {
+        // Refused: the form comes back with its messages and every tick.
+        data.insert(pivot.related_key.clone(), fresh.join(","));
+    } else {
+        let actor = Actor::from(user);
+        for id in &fresh[1..] {
+            let mut each = data.clone();
+            each.insert(pivot.related_key.clone(), id.clone());
+            if let Err(error) = handle.create(each, &actor).await {
+                let mut failed = 0;
+                let mut told = Told::default();
+                told.refuse(error, &mut failed);
+                for (level, text) in told.0 {
+                    session.push_flash(level, text);
+                }
+                if failed > 0 {
+                    session.push_flash(FlashLevel::Error, t!("Some records could not be added."));
+                }
+            }
+        }
+    }
+    form::create(state, &form, data, shell, user, session, headers).await
 }
 
 /// A related record's form fields drawn again: the new form's when `child` is
@@ -1625,7 +1933,8 @@ pub(crate) async fn add(
     Form(pairs): Form<Vec<(String, String)>>,
     rel: Arc<PreparedRelation>,
 ) -> Response {
-    if !rel.offers(RelationButton::Add) || rel.lookup.is_none() {
+    let asks = matches!(rel.kind, Kind::ManyToMany { .. }) && rel.carries;
+    if !rel.offers(RelationButton::Add) || rel.pick.is_none() || asks {
         return not_found();
     }
     match rel.parent_exists(&state.db, &parent_id).await {
@@ -1666,7 +1975,7 @@ pub(crate) async fn add(
                     Err(e) => Err(e),
                 }
             }
-            Kind::ManyToMany { pivot, attach } => {
+            Kind::ManyToMany { pivot, attach, .. } => {
                 let present = rel
                     .exists(
                         &state.db,

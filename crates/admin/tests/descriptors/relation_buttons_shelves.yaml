@@ -56,6 +56,7 @@ relations:
     label: Label
     entity: labels
     lookup: labels
+    buttons: [create, add, remove]
     pivot:
       table: shelf_labels
       parent_key: shelf_id
@@ -64,3 +65,20 @@ relations:
     list:
       columns:
         name: {}
+  marks:
+    label: Mark
+    entity: labels
+    lookup: labels
+    buttons: create|add|remove
+    pivot:
+      table: shelf_marks
+      parent_key: shelf_id
+      related_key: label_id
+      source: acme.labels
+    list:
+      columns:
+        name: {}
+        reason: { pivot: reason }
+    form:
+      fields:
+        reason: { rules: [required] }

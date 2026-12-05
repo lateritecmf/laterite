@@ -94,6 +94,30 @@ impl Migration for CreateTables {
                 .to_owned(),
         )
         .await?;
+        s.exec(
+            Table::create()
+                .table(Alias::new("shelf_marks"))
+                .col(
+                    ColumnDef::new(Alias::new("id"))
+                        .big_integer()
+                        .not_null()
+                        .auto_increment()
+                        .primary_key(),
+                )
+                .col(
+                    ColumnDef::new(Alias::new("shelf_id"))
+                        .big_integer()
+                        .not_null(),
+                )
+                .col(
+                    ColumnDef::new(Alias::new("label_id"))
+                        .big_integer()
+                        .not_null(),
+                )
+                .col(ColumnDef::new(Alias::new("reason")).text().not_null())
+                .to_owned(),
+        )
+        .await?;
         Ok(())
     }
 }
@@ -512,4 +536,125 @@ async fn a_read_only_section_lists_and_answers_nothing_else() {
         body.contains(r#"data-lat-depends="relations.books""#),
         "{body}"
     );
+}
+
+#[tokio::test]
+async fn a_memberships_fields_are_asked_once_for_several_ticked_records() {
+    let (db, _guard) = test_db().await;
+    let app = app(&db);
+    let session = seeded(&app, &db).await;
+    let (_, _, body) = send(&app, get("/admin/shelves/1/edit", &session)).await;
+    assert!(
+        body.contains(r#"data-lookup="/admin/shelves/1/marks/pick""#)
+            && body.contains(r#"data-post="/admin/shelves/1/marks/new""#),
+        "Add ticks first, then asks: {body}"
+    );
+    let (status, _, body) = send(
+        &app,
+        get("/admin/shelves/1/marks/new?ids=1,3,x,3", &session),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    assert!(
+        body.contains(r#"name="label_id" value="1,3""#) && body.contains(r#"for="reason""#),
+        "the ticks ride along and the field is asked: {body}"
+    );
+    assert!(!body.contains("ref-picker"), "no record to choose again");
+    // A refusal writes nothing and keeps the ticks.
+    let (status, _, body) = send(
+        &app,
+        post(
+            "/admin/shelves/1/marks/new",
+            &session,
+            "label_id=1,3&reason=",
+        ),
+    )
+    .await;
+    assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY);
+    assert!(body.contains(r#"name="label_id" value="1,3""#), "{body}");
+    assert!(column(&db, "shelf_marks", "id").await.is_empty());
+    // One membership each, the same values, the URL's parent.
+    let (status, location, body) = send(
+        &app,
+        post(
+            "/admin/shelves/1/marks/new",
+            &session,
+            "label_id=1,3,44&reason=Fragile&shelf_id=2",
+        ),
+    )
+    .await;
+    assert_eq!(status, StatusCode::SEE_OTHER, "{body}");
+    assert_eq!(location.as_deref(), Some("/admin/shelves/1/edit"));
+    let mut labels = column(&db, "shelf_marks", "label_id").await;
+    labels.sort();
+    assert_eq!(labels, ["1", "3"]);
+    assert_eq!(column(&db, "shelf_marks", "shelf_id").await, ["1", "1"]);
+    let (_, _, body) = send(&app, get_htmx("/admin/shelves/1/marks", &session)).await;
+    assert_eq!(body.matches("Fragile").count(), 2, "{body}");
+    // Ticked again, one is new.
+    send(
+        &app,
+        post(
+            "/admin/shelves/1/marks/new",
+            &session,
+            "label_id=3,2&reason=Late",
+        ),
+    )
+    .await;
+    assert_eq!(column(&db, "shelf_marks", "id").await.len(), 3);
+    // The straight add is for a membership with nothing to ask.
+    let (status, _, _) = send(&app, post("/admin/shelves/1/marks/add", &session, "id=2")).await;
+    assert_eq!(status, StatusCode::NOT_FOUND);
+}
+
+#[tokio::test]
+async fn a_related_record_is_made_and_attached_in_one_step() {
+    let (db, _guard) = test_db().await;
+    let app = app(&db);
+    let session = seeded(&app, &db).await;
+    let (_, _, body) = send(&app, get("/admin/shelves/1/edit", &session)).await;
+    assert!(
+        body.contains(r#"href="/admin/shelves/1/labels/record/new""#) && body.contains("New Label"),
+        "{body}"
+    );
+    let (status, _, body) = send(&app, get("/admin/shelves/1/labels/record/new", &session)).await;
+    assert_eq!(status, StatusCode::OK);
+    assert!(
+        body.contains(r#"action="/admin/shelves/1/labels/record/new""#)
+            && body.contains(r#"for="name""#),
+        "the label's own form, under the shelf: {body}"
+    );
+    // The label's own rules refuse, and nothing is written.
+    let (status, _, _) = send(
+        &app,
+        post("/admin/shelves/1/labels/record/new", &session, "name="),
+    )
+    .await;
+    assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY);
+    assert_eq!(column(&db, "labels", "id").await.len(), 3);
+    let (status, location, _) = send(
+        &app,
+        post("/admin/shelves/1/labels/record/new", &session, "name=Fresh"),
+    )
+    .await;
+    assert_eq!(status, StatusCode::SEE_OTHER);
+    assert_eq!(location.as_deref(), Some("/admin/shelves/1/edit"));
+    assert_eq!(column(&db, "labels", "id").await.len(), 4);
+    assert_eq!(column(&db, "shelf_labels", "label_id").await, ["4"]);
+    assert_eq!(column(&db, "shelf_labels", "shelf_id").await, ["1"]);
+    // A membership with fields of its own asks for them next.
+    let (status, location, _) = send(
+        &app,
+        post("/admin/shelves/2/marks/record/new", &session, "name=Extra"),
+    )
+    .await;
+    assert_eq!(status, StatusCode::SEE_OTHER);
+    assert_eq!(
+        location.as_deref(),
+        Some("/admin/shelves/2/marks/new?ids=5")
+    );
+    assert!(column(&db, "shelf_marks", "id").await.is_empty());
+    // A relation without `create` has no such page.
+    let (status, _, _) = send(&app, get("/admin/shelves/1/books/record/new", &session)).await;
+    assert_eq!(status, StatusCode::NOT_FOUND);
 }

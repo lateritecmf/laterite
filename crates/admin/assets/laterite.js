@@ -503,6 +503,11 @@ window.lat.widget('lookup-add', function (button) {
   button.addEventListener('click', function () {
     window.lat.lookup(button.getAttribute('data-lookup'), button.getAttribute('data-title'), function (ids) {
       var region = document.getElementById(button.getAttribute('data-region'));
+      // No region to redraw: the ticked ids go on to a page that asks more.
+      if (!region) {
+        window.location.assign(button.getAttribute('data-post') + '?ids=' + encodeURIComponent(ids.join(',')));
+        return;
+      }
       button.disabled = true;
       button.setAttribute('aria-busy', 'true');
       window.htmx.ajax('POST', button.getAttribute('data-post'), {

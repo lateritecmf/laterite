@@ -3130,14 +3130,20 @@ pub fn router(
     let mut deletes: HashMap<String, Arc<bulk::BulkContext>> = HashMap::new();
     // Each resource's list by its path under the admin root, for a relation
     // whose Add ticks from one.
-    let lookups: HashMap<String, list::ListConfig> = resources
+    let lookups: HashMap<String, relation::LookupResource> = resources
         .iter()
         .map(|resource| {
             let path = resource
                 .base_path
                 .strip_prefix(&*state.admin_path)
                 .unwrap_or(&resource.base_path);
-            (path.trim_matches('/').to_string(), resource.list.clone())
+            (
+                path.trim_matches('/').to_string(),
+                relation::LookupResource {
+                    list: resource.list.clone(),
+                    form: resource.form.clone(),
+                },
+            )
         })
         .collect();
     for resource in &resources {
@@ -4642,7 +4648,7 @@ fn mount_resource(
     permission_codes: &std::collections::HashSet<String>,
     persisters: &persist::PersisterRegistry,
     listeners: &[laterite_core::ModelListenerReg],
-    lookups: &HashMap<String, list::ListConfig>,
+    lookups: &HashMap<String, relation::LookupResource>,
 ) -> (
     Router<AdminState>,
     Option<Arc<form::PreparedForm>>,
@@ -5486,9 +5492,12 @@ fn mount_resource(
         routes = routes.route(
             &format!("{base}/{{id}}/{name}/new"),
             get(
-                move |state: State<AdminState>, shell: Extension<Shell>, id: Path<String>| {
+                move |state: State<AdminState>,
+                      shell: Extension<Shell>,
+                      id: Path<String>,
+                      raw: Query<HashMap<String, String>>| {
                     let r = r_new.clone();
-                    async move { relation::new_form(state, shell, id, r).await }
+                    async move { relation::new_form(state, shell, id, raw, r).await }
                 },
             )
             .post(
@@ -5551,6 +5560,51 @@ fn mount_resource(
                 },
             ),
         );
+        let (r_record, r_record_create, r_record_refresh) = (rel.clone(), rel.clone(), rel.clone());
+        routes =
+            routes
+                .route(
+                    &format!("{base}/{{id}}/{name}/record/new"),
+                    get(
+                        move |state: State<AdminState>,
+                              shell: Extension<Shell>,
+                              id: Path<String>| {
+                            let r = r_record.clone();
+                            async move { relation::record_form(state, shell, id, r).await }
+                        },
+                    )
+                    .post(
+                        move |state: State<AdminState>,
+                              shell: Extension<Shell>,
+                              user: Extension<AuthenticatedUser>,
+                              session: Extension<session::SessionHandle>,
+                              id: Path<String>,
+                              headers: axum::http::HeaderMap,
+                              data: Form<HashMap<String, String>>| {
+                            let r = r_record_create.clone();
+                            async move {
+                                relation::record_create(
+                                    state, shell, user, session, id, headers, data, r,
+                                )
+                                .await
+                            }
+                        },
+                    ),
+                )
+                .route(
+                    &format!("{base}/{{id}}/{name}/record/new/refresh"),
+                    post(
+                        move |State(state): State<AdminState>,
+                              Extension(shell): Extension<Shell>,
+                              Path(parent): Path<String>,
+                              Form(data): Form<HashMap<String, String>>| {
+                            let r = r_record_refresh.clone();
+                            async move {
+                                relation::record_refresh(&state, &r, &parent, data, shell).await
+                            }
+                        },
+                    ),
+                );
         let r_pick = rel.clone();
         routes =
             routes.route(
