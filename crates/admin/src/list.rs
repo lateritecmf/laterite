@@ -3010,6 +3010,11 @@ pub struct ListConfig {
     /// among its parent's fields, never by a descriptor.
     #[serde(skip)]
     pub(crate) detached: bool,
+    /// The resource's form opens in a dialog over the list, this wide in
+    /// pixels (`0` for the dialog's own width). Set where the resource
+    /// mounts, from its form's design.
+    #[serde(skip)]
+    pub(crate) popup: Option<u32>,
     /// Rows kept in an order of their own, held in an integer column. Off by
     /// default; `reorder: true` in a file orders by `sort_order`.
     #[serde(deserialize_with = "deserialize_reorder")]
@@ -3333,6 +3338,7 @@ impl Default for ListConfig {
             scope: None,
             without: None,
             detached: false,
+            popup: None,
             reorder: None,
             tree: None,
             editor: None,
@@ -5273,6 +5279,7 @@ async fn build_page(
                 &config.delete_with,
             );
             let page_view = ListTemplate {
+                popup: config.popup,
                 shell,
                 title,
                 columns,
@@ -6313,6 +6320,8 @@ pub struct ColumnHead {
 #[derive(Template)]
 #[template(path = "list.html")]
 struct ListTemplate {
+    /// The record's form opens in a dialog of this width over the list.
+    popup: Option<u32>,
     shell: crate::Shell,
     title: String,
     columns: Vec<ColumnHead>,

@@ -4786,6 +4786,12 @@ fn mount_resource(
     let base = resource.base_path.clone();
     let list_path = base.clone();
     let mut list_cfg = resource.list.clone();
+    // A form designed as a popup opens in a dialog over the list.
+    if let Some(design) = resource.form.as_ref().map(|form| &form.design) {
+        if design.mode == form::FormMode::Popup {
+            list_cfg.popup = Some(design.size.unwrap_or(0));
+        }
+    }
     // A `link` column shows its field's format unless it declares its own.
     for column in list_cfg
         .columns
@@ -8135,6 +8141,7 @@ mod tests {
             linked_record: None,
             after_save: Default::default(),
             messages: Default::default(),
+            design: Default::default(),
             panels: Vec::new(),
             enter: Default::default(),
             confirm_leave: true,

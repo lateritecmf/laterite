@@ -7,13 +7,14 @@ list:
     name: {}
 form:
   title: Shelf
+  design: { sidebar_size: 300 }
   messages:
     not_found: 'There is no shelf {id}.'
   fields:
     name: { rules: [required] }
     labels: { type: relation }
     topics: { type: relation, display: checklist }
-    note: { depends_on: relations.books }
+    note: { depends_on: relations.books, aside: true }
     intro: { type: hint, mode: warning, title: Heads up, text: Books move with their shelf. }
     rule: { type: ruler }
     details:

@@ -35,9 +35,11 @@ const SESSION_COOKIE: &str = "laterite_session";
 /// script with a several-at-once mode, which raised the script's ceiling and each screen's
 /// page weight, and for the buttons over a section's ticked rows, which raised the script's
 /// ceiling, and for row rule styles, which raised the stylesheet's and each screen's page weight.
+/// Re-recorded 2026-12-06 for repeater groups, hints and the popup form, which raised both and
+/// each screen's page weight.
 const ASSETS: &[(&str, usize, usize)] = &[
-    ("laterite.css", 113_056, 115_000),
-    ("laterite.js", 177_095, 179_000),
+    ("laterite.css", 115_161, 117_000),
+    ("laterite.js", 182_809, 185_000),
     ("theme-boot.js", 1_973, 4_000),
     ("vendor/htmx.min.js", 51_238, 56_000),
 ];
@@ -50,21 +52,21 @@ const SCREENS: &[Screen] = &[
         name: "list",
         path: "/admin/products",
         html: (25_096, 30_000),
-        weight: (381_106, 383_500),
+        weight: (388_925, 391_500),
         queries: (10, 12),
     },
     Screen {
         name: "form (new)",
         path: "/admin/products/new",
         html: (9_436, 12_000),
-        weight: (365_446, 368_000),
+        weight: (373_265, 376_000),
         queries: (7, 9),
     },
     Screen {
         name: "form (edit)",
         path: "/admin/products/1/edit",
         html: (9_441, 12_000),
-        weight: (365_451, 368_000),
+        weight: (373_270, 376_000),
         queries: (8, 10),
     },
 ];

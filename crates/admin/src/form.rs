@@ -66,6 +66,8 @@ pub struct FormField {
     pub help_above: Option<Text>,
     /// The help is markup, written as it is. Off by default: help is text.
     pub help_html: bool,
+    /// The field sits in the form's side column, beside the other fields.
+    pub aside: bool,
     /// Classes added to the field's wrapper.
     pub css_class: Option<String>,
     /// Attributes added to the field's wrapper, by name.
@@ -466,6 +468,7 @@ impl Default for FormConfig {
             linked_record: None,
             after_save: AfterSave::default(),
             messages: FormMessages::default(),
+            design: FormDesign::default(),
             panels: Vec::new(),
             done_path: None,
         }
@@ -514,6 +517,7 @@ impl<'de> Deserialize<'de> for FormField {
                         "format" => field.format = Some(map.next_value()?),
                         "hidden" => field.hidden = map.next_value()?,
                         "transient" => field.transient = map.next_value()?,
+                        "aside" => field.aside = map.next_value()?,
                         "related" => field.related = Some(map.next_value()?),
                         "default" => field.default = Some(map.next_value()?),
                         "default_from" => field.default_from = Some(map.next_value()?),
@@ -852,6 +856,7 @@ impl FormField {
             help: None,
             help_above: None,
             help_html: false,
+            aside: false,
             css_class: None,
             container_attributes: Default::default(),
             enter: FieldEnter::default(),
@@ -1256,6 +1261,9 @@ pub struct FormConfig {
     /// What the form says in place of its own words. See [`FormMessages`].
     #[serde(default)]
     pub messages: FormMessages,
+    /// How the form is laid out and opened. See [`FormDesign`].
+    #[serde(default)]
+    pub design: FormDesign,
     /// Panels a module draws under an existing record's form, each fetched
     /// once the page is open: the same shape a preview's panels take.
     #[serde(default)]
@@ -1300,6 +1308,7 @@ impl FormConfig {
             linked_record: None,
             after_save: AfterSave::default(),
             messages: FormMessages::default(),
+            design: FormDesign::default(),
             panels: Vec::new(),
             done_path: None,
         }
@@ -2242,6 +2251,7 @@ impl PreparedForm {
             });
         }
         check_dependencies(&config.fields)?;
+        config.design.check()?;
         let persister: Arc<dyn Persister> = match &config.persist {
             Some(key) => persisters
                 .get(key)
@@ -3328,6 +3338,54 @@ pub(crate) struct PanelView {
     src: String,
 }
 
+/// How a form opens.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+#[non_exhaustive]
+pub enum FormMode {
+    /// On a page of its own.
+    #[default]
+    Page,
+    /// In a dialog over the list it was opened from.
+    Popup,
+}
+
+/// How a form is laid out and opened.
+///
+/// ```yaml
+/// form:
+///   design: { mode: popup, size: 640, sidebar_size: 260 }
+/// ```
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields, default)]
+#[non_exhaustive]
+pub struct FormDesign {
+    /// On a page, or in a dialog over the list.
+    pub mode: FormMode,
+    /// The widest the fields grow, in pixels, 400 to 1200. `None` fills the
+    /// page; a popup is this wide.
+    pub size: Option<u32>,
+    /// The side column's width in pixels, for fields marked `aside`.
+    /// Default 280.
+    pub sidebar_size: Option<u32>,
+}
+
+impl FormDesign {
+    fn check(&self) -> Result<(), String> {
+        match self.size {
+            Some(size) if !(400..=1200).contains(&size) => {
+                Err(format!("design.size {size} is not from 400 to 1200"))
+            }
+            _ => match self.sidebar_size {
+                Some(side) if !(160..=600).contains(&side) => {
+                    Err(format!("design.sidebar_size {side} is not from 160 to 600"))
+                }
+                _ => Ok(()),
+            },
+        }
+    }
+}
+
 /// The words a form uses in place of its own.
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields, default)]
@@ -4289,6 +4347,7 @@ fn build(
         })
         .collect();
     let fields = arrange_tabs(&form.config, fields, shell);
+    let fields = laid_out(&form.config, fields);
     // Collect the widget assets the rendered field types declare, deduped and
     // resolved to URLs for the head. Most declare none (their widgets ship in
     // core laterite.js).
@@ -4435,6 +4494,49 @@ pub(crate) fn dom_slug(label: &str) -> String {
 /// The fields in the order the page draws them: the form's own, then each tab
 /// set as a strip of tabs over a pane a tab. The set opens on `active_tab`,
 /// or on the first tab holding a refused field.
+/// The fields inside the form's design: held to its `size`, and with the
+/// fields marked `aside` in a column beside the rest. A form with neither is
+/// returned as it is.
+fn laid_out(form: &FormConfig, views: Vec<FieldView>) -> Vec<FieldView> {
+    let aside: Vec<&str> = form
+        .fields
+        .iter()
+        .filter(|f| f.aside && !f.hidden)
+        .map(|f| f.name.as_str())
+        .collect();
+    if aside.is_empty() && form.design.size.is_none() {
+        return views;
+    }
+    let (side, main): (Vec<FieldView>, Vec<FieldView>) = views
+        .into_iter()
+        .partition(|view| view.chrome.is_none() && aside.contains(&view.id.as_str()));
+    let width = form
+        .design
+        .size
+        .map(|size| format!("width:{size}px;max-width:100%;"))
+        .unwrap_or_default();
+    let mut out = Vec::new();
+    if side.is_empty() {
+        out.push(FieldView::chrome(format!(
+            r#"<div class="lat-formsize" style="{width}"><div class="lat-fields">"#
+        )));
+        out.extend(main);
+        out.push(FieldView::chrome("</div></div>".to_string()));
+        return out;
+    }
+    out.push(FieldView::chrome(format!(
+        r#"<div class="lat-formsize lat-formsplit" style="{width}--lat-aside:{}px"><div class="lat-fields lat-formsplit__main">"#,
+        form.design.sidebar_size.unwrap_or(280)
+    )));
+    out.extend(main);
+    out.push(FieldView::chrome(
+        r#"</div><aside class="lat-fields lat-formsplit__aside">"#.to_string(),
+    ));
+    out.extend(side);
+    out.push(FieldView::chrome("</aside></div>".to_string()));
+    out
+}
+
 fn arrange_tabs(form: &FormConfig, views: Vec<FieldView>, shell: &crate::Shell) -> Vec<FieldView> {
     if form.fields.iter().all(|f| f.area == FormArea::Outside) {
         return views;
@@ -4998,6 +5100,7 @@ mod tests {
             linked_record: None,
             after_save: AfterSave::default(),
             messages: FormMessages::default(),
+            design: FormDesign::default(),
             panels: Vec::new(),
             done_path: None,
         };
@@ -5063,6 +5166,7 @@ mod tests {
                 linked_record: None,
                 after_save: AfterSave::default(),
                 messages: FormMessages::default(),
+                design: FormDesign::default(),
                 panels: Vec::new(),
                 done_path: None,
             },
@@ -5357,6 +5461,7 @@ mod tests {
                 linked_record: None,
                 after_save: AfterSave::default(),
                 messages: FormMessages::default(),
+                design: FormDesign::default(),
                 panels: Vec::new(),
                 done_path: None,
             },
@@ -5416,6 +5521,7 @@ mod tests {
             linked_record: None,
             after_save: AfterSave::default(),
             messages: FormMessages::default(),
+            design: FormDesign::default(),
             panels: Vec::new(),
             done_path: None,
         };
@@ -5457,6 +5563,7 @@ mod tests {
             linked_record: None,
             after_save: AfterSave::default(),
             messages: FormMessages::default(),
+            design: FormDesign::default(),
             panels: Vec::new(),
             done_path: None,
         };
@@ -5548,6 +5655,7 @@ mod tests {
             linked_record: None,
             after_save: AfterSave::default(),
             messages: FormMessages::default(),
+            design: FormDesign::default(),
             panels: Vec::new(),
             done_path: None,
         }
@@ -5657,6 +5765,7 @@ mod timestamp_tests {
             linked_record: None,
             after_save: AfterSave::default(),
             messages: FormMessages::default(),
+            design: FormDesign::default(),
             panels: Vec::new(),
             done_path: None,
         }
@@ -5761,6 +5870,7 @@ mod htmx_tests {
                 linked_record: None,
                 after_save: AfterSave::default(),
                 messages: FormMessages::default(),
+                design: FormDesign::default(),
                 panels: Vec::new(),
                 done_path: None,
             },

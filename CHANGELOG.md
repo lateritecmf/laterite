@@ -29,6 +29,7 @@ versions follow [Semantic Versioning](https://semver.org/) as Cargo reads it: be
 - `reorder` on a many-to-many relation's list orders its memberships by a pivot column, with the grip and arrows a has-many has.
 - `read_only` on a relation makes its section a list to read, `pivot: <column>` on a section column shows a pivot value, and a field with `depends_on: relations.<name>` is drawn again when that section changes.
 - `messages` on a list (`deleted`, `trashed`, `restored`, `confirm_delete`, `confirm_trash`), a form (`not_found`) and a relation (buttons, questions and flashes) replace the fixed words.
+- A form's `design`: `mode: popup` opens it in a dialog over its list, `size` holds the fields to a width, and fields marked `aside` sit in a side column of `sidebar_size`.
 - A list's `search.mode` (`exact`, `all`, `any`) and `search.condition` (a registered condition), and `show_total: false` for a pager that skips the count.
 - A `relation` form field places a relation's section among the fields or on a tab; with `display: checklist` a many-to-many shows as ticks saved with the record.
 - `groups` on a `repeater` makes it a list of blocks: kinds of row with their own fields, each row storing its kind under `_group`.

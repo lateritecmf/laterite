@@ -10,5 +10,6 @@ list:
     name: {}
 form:
   title: Label
+  design: { mode: popup, size: 520 }
   fields:
     name: { rules: [required] }

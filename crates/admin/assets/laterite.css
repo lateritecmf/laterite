@@ -550,6 +550,16 @@ textarea.lat-input[rows]:not([data-lat-grow="off"]){min-height:calc(var(--rows) 
 .lat-repeater__menu .lat-menu__panel{left:0;right:auto}
 .lat-repeater__menu .lat-menu__panel button{display:flex;align-items:center;gap:8px}
 .lat-repeater__menu .lat-menu__panel svg{width:14px;height:14px;flex:none}
+.lat-dialog--form{width:min(760px,calc(100vw - 32px))}
+.lat-dialog.lat-dialog--form .lat-dialog__body{max-height:min(78vh,820px);overflow:auto}
+.lat-dialog--form .lat-card--form{border:0;box-shadow:none;padding:0;margin:0}
+.lat-formsize{grid-column:1/-1;min-width:0}
+.lat-card--form:has(.lat-formsize[style*="width"]){width:fit-content;max-width:100%}
+.lat-formsplit__aside{align-self:stretch}
+.lat-formsplit{display:grid;grid-template-columns:minmax(0,1fr) var(--lat-aside,280px);gap:24px;align-items:start}
+.lat-formsplit__aside{padding-left:24px;border-left:1px solid var(--border-subtle)}
+.lat-formsplit__aside>.lat-field{grid-column:1/-1}
+@media (max-width:900px){.lat-formsplit{grid-template-columns:minmax(0,1fr)}.lat-formsplit__aside{padding-left:0;border-left:0;padding-top:16px;border-top:1px solid var(--border-subtle)}}
 .lat-ruler{border:0;border-top:1px solid var(--border-subtle);margin:4px 0}
 .lat-hint{padding:12px 14px;border-radius:var(--radius-control);border:1px solid var(--border-subtle);border-left-width:3px;background:var(--surface-toolbar);font-size:var(--fs-13)}
 .lat-hint__title{margin:0 0 2px;font-weight:var(--fw-semibold);color:var(--text-heading)}

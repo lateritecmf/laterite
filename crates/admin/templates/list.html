@@ -16,7 +16,7 @@
 </form>
 {# The heading carries nothing: every control sits in the band on top of the
    list card, so the card starts right under the title. #}
-<div class="lat-listcard">
+<div class="lat-listcard"{% if let Some(size) = popup %} data-lat-popup="{{ size }}"{% endif %}>
 <div class="lat-listbar">
   <div class="lat-listbar__actions">
     {% for b in toolbar %}

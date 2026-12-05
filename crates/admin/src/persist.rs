@@ -643,6 +643,7 @@ mod pipeline_tests {
             linked_record: None,
             after_save: Default::default(),
             messages: Default::default(),
+            design: Default::default(),
             panels: Vec::new(),
             enter: Default::default(),
             confirm_leave: true,

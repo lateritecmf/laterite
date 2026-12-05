@@ -1147,3 +1147,32 @@ async fn a_search_matches_every_word_or_any_and_a_pager_can_skip_the_count() {
         "{body}"
     );
 }
+
+#[tokio::test]
+async fn a_form_takes_a_width_a_side_column_and_a_popup_design() {
+    let (db, _guard) = test_db().await;
+    let app = app(&db);
+    let session = seeded(&app, &db).await;
+    // Fields marked `aside` sit in a column of the stated width.
+    let (_, _, body) = send(&app, get("/admin/shelves/1/edit", &session)).await;
+    let split = body.find(r#"class="lat-formsize lat-formsplit" style="--lat-aside:300px""#);
+    let aside = body.find(r#"<aside class="lat-fields lat-formsplit__aside">"#);
+    let note = body.find(r#"name="note""#).unwrap();
+    let name = body.find(r#"name="name""#).unwrap();
+    assert!(split.is_some() && aside.is_some(), "{body}");
+    assert!(
+        split.unwrap() < name && name < aside.unwrap() && aside.unwrap() < note,
+        "the main fields, then the side column with the note"
+    );
+    // A popup design marks the list, and its form is held to its width.
+    let (_, _, body) = send(&app, get("/admin/labels", &session)).await;
+    assert!(body.contains(r#"data-lat-popup="520""#), "{body}");
+    let (_, _, body) = send(&app, get("/admin/labels/1/edit", &session)).await;
+    assert!(
+        body.contains(r#"<div class="lat-formsize" style="width:520px;max-width:100%;">"#),
+        "{body}"
+    );
+    // A list whose form opens on a page says nothing of the sort.
+    let (_, _, body) = send(&app, get("/admin/books", &session)).await;
+    assert!(!body.contains("data-lat-popup"), "{body}");
+}

@@ -3394,13 +3394,29 @@ document.addEventListener('htmx:oobAfterSwap', function (e) {
     if (newTab) window.open(url, '_blank', 'noopener');
     else window.location.href = url;
   }
+  // A list whose form opens in a dialog: a record's or a new one's.
+  function popup(from, url, newTab) {
+    var host = from.closest('[data-lat-popup]');
+    if (!host || newTab || !window.lat.formPopup) return false;
+    var path = url.split('?')[0].split('#')[0];
+    if (!/\/(edit|new)$/.test(path)) return false;
+    window.lat.formPopup(url, parseInt(host.getAttribute('data-lat-popup'), 10) || 0);
+    return true;
+  }
   document.addEventListener('click', function (e) {
     if (e.defaultPrevented || e.button !== 0) return;
+    var link = e.target.closest ? e.target.closest('[data-lat-popup] a[href]') : null;
+    if (link && !link.target && popup(link, link.getAttribute('href'), e.metaKey || e.ctrlKey || e.shiftKey)) {
+      e.preventDefault();
+      return;
+    }
     var row = target(e);
     if (!row) return;
     var selection = window.getSelection ? window.getSelection() : null;
     if (selection && String(selection) !== '' && row.contains(selection.anchorNode)) return;
-    open(row.getAttribute('data-lat-href'), e.metaKey || e.ctrlKey);
+    var url = row.getAttribute('data-lat-href');
+    if (popup(row, url, e.metaKey || e.ctrlKey)) return;
+    open(url, e.metaKey || e.ctrlKey);
   });
   document.addEventListener('auxclick', function (e) {
     if (e.button !== 1) return;
@@ -3413,8 +3429,91 @@ document.addEventListener('htmx:oobAfterSwap', function (e) {
     var row = e.target;
     if (e.key !== 'Enter' || !row.matches || !row.matches('tr[data-lat-href]')) return;
     e.preventDefault();
+    if (popup(row, row.getAttribute('data-lat-href'), e.metaKey || e.ctrlKey)) return;
     open(row.getAttribute('data-lat-href'), e.metaKey || e.ctrlKey);
   });
+})();
+
+// A form in a dialog over the list it was opened from: the page the address
+// serves, drawn in place. A save keeps the list on screen and draws its rows
+// again; Cancel and Escape close the dialog. What the form's fields need
+// (their scripts and styles) is brought from that page first.
+(function () {
+  var dialog = null;
+  function brought(doc) {
+    var waits = [];
+    Array.prototype.forEach.call(doc.head.querySelectorAll('link[rel="stylesheet"][href], script[src]'), function (el) {
+      var attr = el.tagName === 'LINK' ? 'href' : 'src';
+      var address = el.getAttribute(attr);
+      var have = Array.prototype.some.call(document.querySelectorAll(el.tagName.toLowerCase() + '[' + attr + ']'), function (mine) {
+        return mine.getAttribute(attr) === address;
+      });
+      if (have) return;
+      var fresh = document.createElement(el.tagName.toLowerCase());
+      Array.prototype.forEach.call(el.attributes, function (a) { fresh.setAttribute(a.name, a.value); });
+      if (el.tagName === 'SCRIPT') {
+        fresh.async = false;
+        waits.push(new Promise(function (done) { fresh.onload = fresh.onerror = done; }));
+      }
+      document.head.appendChild(fresh);
+    });
+    return Promise.all(waits);
+  }
+  window.lat.formPopup = function (url, size) {
+    if (!dialog) {
+      dialog = document.createElement('dialog');
+      dialog.className = 'lat-dialog lat-dialog--form';
+      var cancel = document.body.getAttribute('data-lat-cancel') || 'Cancel';
+      dialog.innerHTML =
+        '<div class="lat-dialog__head"><h2></h2><button type="button" class="lat-dialog__close" data-lat-dialog-close aria-label="' + cancel + '">&times;</button></div>' +
+        '<div class="lat-dialog__body" data-popup-body data-lat-inline-save></div>';
+      document.body.appendChild(dialog);
+      dialog.addEventListener('close', function () {
+        dialog.querySelector('[data-popup-body]').innerHTML = '';
+      });
+      // Saved: the list behind draws its rows again.
+      dialog.addEventListener('lat:inline-saved', function () {
+        dialog.close();
+        var list = document.getElementById('lat-list');
+        if (list && window.htmx) {
+          window.htmx.ajax('GET', location.pathname + location.search, { target: list, swap: 'outerHTML' });
+        }
+      });
+      // Cancel leaves the dialog, not the page.
+      dialog.addEventListener('click', function (e) {
+        var back = e.target.closest ? e.target.closest('.lat-actions a.lat-btn--ghost') : null;
+        if (!back) return;
+        e.preventDefault();
+        dialog.close();
+      });
+    }
+    var body = dialog.querySelector('[data-popup-body]');
+    dialog.style.width = size ? 'min(' + (size + 40) + 'px, calc(100vw - 32px))' : '';
+    dialog.querySelector('h2').textContent = '';
+    body.innerHTML = '<p class="lat-lookup__wait" aria-busy="true">…</p>';
+    if (!dialog.open) dialog.showModal();
+    fetch(url, { credentials: 'same-origin', headers: { Accept: 'text/html' } })
+      .then(function (resp) { return resp.ok ? resp.text() : Promise.reject(resp.status); })
+      .then(function (html) {
+        var page = new DOMParser().parseFromString(html, 'text/html');
+        var content = page.querySelector('#lat-content');
+        if (!content) return Promise.reject('no form');
+        return brought(page).then(function () {
+          var heading = content.querySelector('.lat-toolbar h1');
+          dialog.querySelector('h2').textContent = heading ? heading.textContent : '';
+          Array.prototype.forEach.call(content.querySelectorAll('.lat-breadcrumb, .lat-toolbar'), function (el) { el.remove(); });
+          body.innerHTML = '';
+          while (content.firstChild) body.appendChild(document.adoptNode(content.firstChild));
+          if (window.htmx) window.htmx.process(body);
+          window.lat.scan(body);
+          var first = body.querySelector('input:not([type="hidden"]), select, textarea');
+          if (first) first.focus();
+        });
+      })
+      .catch(function () {
+        body.innerHTML = '<p class="lat-lookup__wait">' + (document.body.getAttribute('data-lat-failed') || 'This form could not be opened.') + '</p>';
+      });
+  };
 })();
 
 // Reorder: a list in its own order carries a grip on every row. Dragging a

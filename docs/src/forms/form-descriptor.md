@@ -220,8 +220,30 @@ Key | On | Values | Default
 `linked_record` | The form | `morph` (the name `n` of the columns `n_type` and `n_id`), `label`, `empty` | None. Links the owning record above an edit form, named by its resource's title and its list's first column; `empty` ("Not linked") shows when the columns are empty
 `enter` | A field | `submit`, `off`, `next` | The form's
 `messages` | The form | `not_found` (text, `{id}` the id asked for) | The page for a record that does not exist says this
+`design` | The form | `mode` (`page`, `popup`), `size` (400 to 1200), `sidebar_size` (160 to 600) | A page of fields filling its card. See [Design the form](#design-the-form)
+`aside` | A field | `true` | The field sits in the form's side column
 
 A `max_length` rule also sets the control's `maxlength`.
+
+## Design the form
+
+```yaml
+form:
+  design: { mode: popup, size: 640, sidebar_size: 260 }
+  fields:
+    title: {}
+    body: { type: richeditor }
+    status: { type: select, options: [{ value: draft }, { value: live }], aside: true }
+    published_at: { type: datetime, aside: true }
+```
+
+`design` key | Default | Does
+--- | --- | ---
+`mode` | `page` | `popup` opens the form in a dialog over the list: a row, or New, opens it there, and a save draws the list's rows again.
+`size` | the card's width | The widest the fields grow, in pixels. A popup is this wide.
+`sidebar_size` | `280` | The width of the side column that holds the fields marked `aside`.
+
+A field marked `aside` and placed on a tab stays on its tab. On a narrow screen the side column goes under the other fields.
 
 ## Preview a record
 
