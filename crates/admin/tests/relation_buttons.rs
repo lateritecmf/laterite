@@ -333,7 +333,7 @@ async fn existing_records_are_added_to_a_has_many_and_removed_again() {
         .unwrap_or_default()
         .to_string();
     assert!(
-        raised.contains("lat:flash") && raised.contains("Added 2 records."),
+        raised.contains("lat:flash") && raised.contains("Shelved 2."),
         "{raised}"
     );
     let bytes = axum::body::to_bytes(response.into_body(), usize::MAX)
@@ -348,6 +348,10 @@ async fn existing_records_are_added_to_a_has_many_and_removed_again() {
         body.contains(r#"action="/admin/shelves/1/books/remove""#)
             && !body.contains(r#"action="/admin/shelves/1/books/delete""#),
         "each row offers Remove alone"
+    );
+    assert!(
+        body.contains("Unshelve") && body.contains("Take it off this shelf?"),
+        "in the section's own words: {body}"
     );
     assert_eq!(column(&db, "books", "shelf_id").await, ["1", "-", "1"]);
 
@@ -413,4 +417,21 @@ async fn several_memberships_are_added_at_once_and_none_twice() {
     .await;
     assert_eq!(column(&db, "shelf_labels", "label_id").await, ["1", "2"]);
     assert_eq!(column(&db, "labels", "id").await.len(), 3);
+}
+
+#[tokio::test]
+async fn a_list_a_form_and_a_section_speak_in_their_own_words() {
+    let (db, _guard) = test_db().await;
+    let app = app(&db);
+    let session = seeded(&app, &db).await;
+    let (_, _, body) = send(&app, get("/admin/shelves/1/edit", &session)).await;
+    assert!(body.contains("Shelve a Book"), "{body}");
+    let (status, _, body) = send(&app, get("/admin/shelves/41/edit", &session)).await;
+    assert_eq!(status, StatusCode::NOT_FOUND);
+    assert!(body.contains("There is no shelf 41."), "{body}");
+    let (_, _, body) = send(&app, get("/admin/books", &session)).await;
+    assert!(body.contains("Pulp the ticked books?"), "{body}");
+    send(&app, post("/admin/books/delete", &session, "id=1&id=2")).await;
+    let (_, _, body) = send(&app, get("/admin/books", &session)).await;
+    assert!(body.contains("Pulped 2."), "{body}");
 }

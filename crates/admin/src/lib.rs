@@ -4920,6 +4920,7 @@ fn mount_resource(
             soft_delete: resource.soft_delete,
             save_listeners,
             form: set_form,
+            messages: resource.list.messages.clone(),
         });
         for spec in &resource.list.bulk_actions {
             let ctx = ctx.clone();
@@ -5976,7 +5977,11 @@ async fn require_auth(
     // `IntoResponse` (no request context there); re-render it localized now that a
     // translator is in hand. Status and kind are preserved.
     if let Some(meta) = response.extensions().get::<error::ErrorMeta>().copied() {
-        response = error::localized_error(meta.kind, &translator);
+        let said = response
+            .extensions()
+            .get::<error::ErrorSaid>()
+            .map(|said| said.0.clone());
+        response = error::localized_error(meta.kind, said, &translator);
     }
 
     // Persist the blob only when a handler changed it (flash set or consumed,
@@ -7908,6 +7913,7 @@ mod tests {
             secondary_tabs: None,
             linked_record: None,
             after_save: Default::default(),
+            messages: Default::default(),
             panels: Vec::new(),
             enter: Default::default(),
             confirm_leave: true,

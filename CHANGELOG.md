@@ -24,6 +24,7 @@ versions follow [Semantic Versioning](https://semver.org/) as Cargo reads it: be
 
 ### Added
 
+- `messages` on a list (`deleted`, `trashed`, `restored`, `confirm_delete`, `confirm_trash`), a form (`not_found`) and a relation (buttons, questions and flashes) replace the fixed words.
 - A relation's `buttons` (`create`, `add`, `delete`, `remove`) choose what its section offers, and `lookup` lets Add tick several existing records in a resource's list. A section's actions answer in place.
 - `lookup` on a `reference` field: a button opens a resource's list in a dialog to choose a record from, with the list's columns, search, filters and pages.
 - List column keys `column` (reads another stored column), `join` with `separator` (several columns as one) and `count` (rows of another table pointing at the row).

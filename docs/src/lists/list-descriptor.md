@@ -51,6 +51,7 @@ Key | Default | Description
 `search` | on | The search box; keys below.
 `filters` | none | Filters above the table, keyed by field name. See [Filters](filters.md).
 `no_records_message` | "No records yet." | Shown when the list has no records at all.
+`messages` | the list's own | Its questions and flashes in other words. See [Change the words](#change-the-words).
 `only` | none | Column values every row holds, as `{ kind: artist }`: the list, its count and its export show those rows alone.
 `row_click` | `open` | Where a click on a row goes: `open` (the record's edit page), `preview` (its [preview](../forms/form-descriptor.md#preview-a-record)), `none`, or an address pattern. See below.
 `remember` | `true` | The sort, search, filters and page a user last used come back when they return.
@@ -70,6 +71,25 @@ Key | Default | Description
 `toolbar[].icon` | none | An icon name from the [shared set](../reference/icons.md).
 `toolbar[].permission` | none | Hidden from a user who lacks it.
 `toolbar[].primary` | | `true` renders it as the prominent action. Required.
+
+## Change the words
+
+```yaml
+list:
+  messages:
+    deleted: 'Archived {n}.'
+    confirm_delete: Archive the ticked posts?
+```
+
+`messages` key | Default | Used
+--- | --- | ---
+`deleted` | "Deleted {n} records." | After a delete, from the list or the record's page
+`trashed` | "Moved {n} records to the trash." | After a delete on a soft-deleting resource
+`restored` | "Restored {n} records." | After a restore from the trash
+`confirm_delete` | "Delete the selected records? This cannot be undone." | Before the ticked records are deleted
+`confirm_trash` | "Move the selected records to the trash?" | Before the ticked records go to the trash
+
+`{n}` is the number of records. Each text is translated like any other.
 
 ## Act on ticked rows
 

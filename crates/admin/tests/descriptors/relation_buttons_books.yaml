@@ -3,6 +3,10 @@ path: /books
 title: Books
 permission: acme.manage_shelves
 list:
+  deletable: true
+  messages:
+    deleted: 'Pulped {n}.'
+    confirm_delete: Pulp the ticked books?
   columns:
     title: {}
 form:

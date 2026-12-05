@@ -463,6 +463,7 @@ impl Default for FormConfig {
             actions: Vec::new(),
             linked_record: None,
             after_save: AfterSave::default(),
+            messages: FormMessages::default(),
             panels: Vec::new(),
             done_path: None,
         }
@@ -1248,6 +1249,9 @@ pub struct FormConfig {
     /// Where a save goes when it is not the list. See [`AfterSave`].
     #[serde(default)]
     pub after_save: AfterSave,
+    /// What the form says in place of its own words. See [`FormMessages`].
+    #[serde(default)]
+    pub messages: FormMessages,
     /// Panels a module draws under an existing record's form, each fetched
     /// once the page is open: the same shape a preview's panels take.
     #[serde(default)]
@@ -1291,6 +1295,7 @@ impl FormConfig {
             actions: Vec::new(),
             linked_record: None,
             after_save: AfterSave::default(),
+            messages: FormMessages::default(),
             panels: Vec::new(),
             done_path: None,
         }
@@ -2783,7 +2788,7 @@ pub(crate) async fn edit_form(
     let values =
         match load_values(&state.db, form, &id, state.scopes_for(&form.config.entity)).await {
             Ok(Some(values)) => values,
-            Ok(None) => return not_found(),
+            Ok(None) => return missing(form, &id),
             Err(_) => return render_error(),
         };
     let loaded = form.loaded(state, &values, Some(&id), &shell).await;
@@ -2934,6 +2939,16 @@ pub(crate) struct PanelView {
     src: String,
 }
 
+/// The words a form uses in place of its own.
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields, default)]
+#[non_exhaustive]
+pub struct FormMessages {
+    /// Shown on the page for a record that does not exist; `{id}` is the id
+    /// asked for.
+    pub not_found: Option<Text>,
+}
+
 /// Where a save goes, and what it says, when the defaults do not suit: Save
 /// returns to the list and says "Saved.".
 ///
@@ -3056,7 +3071,7 @@ pub(crate) async fn preview_page(
     let values =
         match load_values(&state.db, form, &id, state.scopes_for(&form.config.entity)).await {
             Ok(Some(values)) => values,
-            Ok(None) => return not_found(),
+            Ok(None) => return missing(form, &id),
             Err(_) => return render_error(),
         };
     let loaded = form.loaded(state, &values, Some(&id), &shell).await;
@@ -3154,6 +3169,7 @@ impl DeleteOffer {
         let confirm = if self.soft {
             crate::list::confirm(
                 shell,
+                None,
                 "Move this record to the trash?",
                 "These go to the trash with it: {names}.",
                 &self.with,
@@ -3161,6 +3177,7 @@ impl DeleteOffer {
         } else {
             crate::list::confirm(
                 shell,
+                None,
                 "Delete this record? This cannot be undone.",
                 "These are deleted with it: {names}.",
                 &self.with,
@@ -3661,6 +3678,15 @@ fn failed_message(error: &str) -> Text {
         t!("Could not save: a value here is already used by another record.")
     } else {
         t!("Could not save. Check the values and try again.")
+    }
+}
+
+/// The page for a record that is not there, in the form's words when it has
+/// some.
+fn missing(form: &PreparedForm, id: &str) -> Response {
+    match &form.config.messages.not_found {
+        Some(text) => crate::error::not_found_saying(text.clone().arg("id", id.to_string())),
+        None => not_found(),
     }
 }
 
@@ -4473,6 +4499,7 @@ mod tests {
             actions: Vec::new(),
             linked_record: None,
             after_save: AfterSave::default(),
+            messages: FormMessages::default(),
             panels: Vec::new(),
             done_path: None,
         };
@@ -4537,6 +4564,7 @@ mod tests {
                 actions: Vec::new(),
                 linked_record: None,
                 after_save: AfterSave::default(),
+                messages: FormMessages::default(),
                 panels: Vec::new(),
                 done_path: None,
             },
@@ -4830,6 +4858,7 @@ mod tests {
                 actions: Vec::new(),
                 linked_record: None,
                 after_save: AfterSave::default(),
+                messages: FormMessages::default(),
                 panels: Vec::new(),
                 done_path: None,
             },
@@ -4888,6 +4917,7 @@ mod tests {
             actions: Vec::new(),
             linked_record: None,
             after_save: AfterSave::default(),
+            messages: FormMessages::default(),
             panels: Vec::new(),
             done_path: None,
         };
@@ -4928,6 +4958,7 @@ mod tests {
             actions: Vec::new(),
             linked_record: None,
             after_save: AfterSave::default(),
+            messages: FormMessages::default(),
             panels: Vec::new(),
             done_path: None,
         };
@@ -5018,6 +5049,7 @@ mod tests {
             actions: Vec::new(),
             linked_record: None,
             after_save: AfterSave::default(),
+            messages: FormMessages::default(),
             panels: Vec::new(),
             done_path: None,
         }
@@ -5126,6 +5158,7 @@ mod timestamp_tests {
             actions: Vec::new(),
             linked_record: None,
             after_save: AfterSave::default(),
+            messages: FormMessages::default(),
             panels: Vec::new(),
             done_path: None,
         }
@@ -5229,6 +5262,7 @@ mod htmx_tests {
                 actions: Vec::new(),
                 linked_record: None,
                 after_save: AfterSave::default(),
+                messages: FormMessages::default(),
                 panels: Vec::new(),
                 done_path: None,
             },

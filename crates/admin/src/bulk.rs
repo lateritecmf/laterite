@@ -131,6 +131,8 @@ pub(crate) struct BulkContext {
     /// The resource's form, which a bulk action's `set` saves through so its
     /// rules run. A resource with no form writes the columns directly.
     pub form: Option<Arc<crate::form::PreparedForm>>,
+    /// The list's own words for what a delete, a trash or a restore says.
+    pub messages: crate::list::ListMessages,
 }
 
 /// What a bulk action does to each selected record.
@@ -576,18 +578,27 @@ pub(crate) async fn delete_handler(
 
     if outcome.deleted > 0 {
         let n = outcome.deleted as i64;
+        use crate::list::ListMessages;
         let message = match action {
-            Action::Delete if ctx.soft_delete => laterite_core::tn!(
-                "Moved {n} record to the trash.",
-                "Moved {n} records to the trash.",
-                n = n
+            Action::Delete if ctx.soft_delete => ListMessages::counted(
+                &ctx.messages.trashed,
+                n,
+                laterite_core::tn!(
+                    "Moved {n} record to the trash.",
+                    "Moved {n} records to the trash.",
+                    n = n
+                ),
             ),
-            Action::Restore => {
-                laterite_core::tn!("Restored {n} record.", "Restored {n} records.", n = n)
-            }
-            Action::Delete | Action::Purge => {
-                laterite_core::tn!("Deleted {n} record.", "Deleted {n} records.", n = n)
-            }
+            Action::Restore => ListMessages::counted(
+                &ctx.messages.restored,
+                n,
+                laterite_core::tn!("Restored {n} record.", "Restored {n} records.", n = n),
+            ),
+            Action::Delete | Action::Purge => ListMessages::counted(
+                &ctx.messages.deleted,
+                n,
+                laterite_core::tn!("Deleted {n} record.", "Deleted {n} records.", n = n),
+            ),
         };
         session.push_flash(FlashLevel::Success, message);
     }

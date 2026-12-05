@@ -65,6 +65,25 @@ impl IntoResponse for AdminError {
     }
 }
 
+/// What a not-found page says in place of the usual words, carried on the
+/// response so the localized re-render keeps it.
+#[derive(Debug, Clone)]
+pub(crate) struct ErrorSaid(pub Text);
+
+/// A 404 whose message is `said`.
+pub(crate) fn not_found_saying(said: Text) -> Response {
+    let (title, _) = kind_texts(ErrorKind::NotFound);
+    let mut response = page(
+        ErrorKind::NotFound,
+        StatusCode::NOT_FOUND,
+        title.source(),
+        said.source(),
+        None,
+    );
+    response.extensions_mut().insert(ErrorSaid(said));
+    response
+}
+
 /// The HTTP status each error kind renders with.
 fn kind_status(kind: ErrorKind) -> StatusCode {
     match kind {
@@ -96,8 +115,9 @@ fn kind_texts(kind: ErrorKind) -> (Text, Text) {
 /// Re-renders the error page for `kind` localized through the request `tr`, for the
 /// auth guard to replace the English fallback a handler produced (the `ErrorMeta`
 /// seam). The debug cause is not carried across the re-render; it stays logged.
-pub(crate) fn localized_error(kind: ErrorKind, tr: &Translator) -> Response {
+pub(crate) fn localized_error(kind: ErrorKind, said: Option<Text>, tr: &Translator) -> Response {
     let (title, message) = kind_texts(kind);
+    let message = said.unwrap_or(message);
     page(
         kind,
         kind_status(kind),

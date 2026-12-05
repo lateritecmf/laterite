@@ -1486,6 +1486,34 @@ impl ListConfig {
     }
 }
 
+/// The words a list uses in place of its own. A flash takes `{n}`, the number
+/// of records it speaks of.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields, default)]
+#[non_exhaustive]
+pub struct ListMessages {
+    /// Said after records are deleted.
+    pub deleted: Option<Text>,
+    /// Said after records go to the trash.
+    pub trashed: Option<Text>,
+    /// Said after records come back from the trash.
+    pub restored: Option<Text>,
+    /// Asked before the ticked records are deleted.
+    pub confirm_delete: Option<Text>,
+    /// Asked before the ticked records go to the trash.
+    pub confirm_trash: Option<Text>,
+}
+
+impl ListMessages {
+    /// `custom` with `{n}` filled, or `own` when the list sets none.
+    pub(crate) fn counted(custom: &Option<Text>, n: i64, own: Text) -> Text {
+        match custom {
+            Some(text) => text.clone().arg("n", n),
+            None => own,
+        }
+    }
+}
+
 impl Default for ListColumn {
     /// A text column. The name comes from the key it is written under, and the
     /// label from the name when a file gives none.
@@ -2726,6 +2754,9 @@ pub struct ListConfig {
     pub per_page_options: Vec<i64>,
     /// Shown when the list has no records at all. `None` shows "No records yet."
     pub no_records_message: Option<Text>,
+    /// What the list asks and says in place of its own words. See
+    /// [`ListMessages`].
+    pub messages: ListMessages,
     /// Constant column values every row must hold: the list shows only those
     /// rows, and its count and export follow. Several resources over one
     /// entity each name their own.
@@ -3019,6 +3050,7 @@ impl Default for ListConfig {
             search: SearchConfig::default(),
             per_page_options: Vec::new(),
             no_records_message: None,
+            messages: ListMessages::default(),
             only: std::collections::BTreeMap::new(),
             row_click: RowClick::Open,
             preview: false,
@@ -4562,18 +4594,21 @@ async fn build_page(
             let no_records_message = config.no_records_message.as_ref().map(|m| shell.tt(m));
             let confirm_trash = confirm(
                 &shell,
+                config.messages.confirm_trash.as_ref(),
                 "Move the selected records to the trash?",
                 "These go to the trash with them: {names}.",
                 &config.trash_with,
             );
             let confirm_delete = confirm(
                 &shell,
+                config.messages.confirm_delete.as_ref(),
                 "Delete the selected records? This cannot be undone.",
                 "These are deleted with them: {names}.",
                 &config.delete_with,
             );
             let confirm_purge = confirm(
                 &shell,
+                None,
                 "Delete the selected records permanently? This cannot be undone.",
                 "These are deleted with them: {names}.",
                 &config.delete_with,
@@ -4662,11 +4697,15 @@ async fn build_page(
 /// records when anything does.
 pub(crate) fn confirm(
     shell: &crate::Shell,
+    custom: Option<&Text>,
     question: &'static str,
     also: &'static str,
     with: &[Text],
 ) -> String {
-    let question = shell.t(question);
+    let question = match custom {
+        Some(text) => shell.tt(text),
+        None => shell.t(question),
+    };
     if with.is_empty() {
         return question;
     }

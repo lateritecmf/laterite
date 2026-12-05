@@ -642,6 +642,7 @@ mod pipeline_tests {
             secondary_tabs: None,
             linked_record: None,
             after_save: Default::default(),
+            messages: Default::default(),
             panels: Vec::new(),
             enter: Default::default(),
             confirm_leave: true,

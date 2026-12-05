@@ -85,6 +85,36 @@ pub struct RelationConfig {
     /// A resource's path under the admin root, over the related table: Add
     /// opens its list in a dialog to choose existing records from.
     pub lookup: Option<String>,
+    /// What the section's buttons, questions and messages say in place of
+    /// their own words. See [`RelationMessages`].
+    pub messages: RelationMessages,
+}
+
+/// The words a relation's section uses in place of its own. A button takes
+/// `{label}`, the relation's `label`; a message takes `{n}`, the number of
+/// records it speaks of.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields, default)]
+#[non_exhaustive]
+pub struct RelationMessages {
+    /// The button that makes a new record, or opens the Attach page.
+    pub create: Option<Text>,
+    /// The button that adds existing records.
+    pub add: Option<Text>,
+    /// A row's Remove.
+    pub remove: Option<Text>,
+    /// A row's Delete.
+    pub delete: Option<Text>,
+    /// Asked before a record is removed.
+    pub confirm_remove: Option<Text>,
+    /// Asked before a record is deleted.
+    pub confirm_delete: Option<Text>,
+    /// Said after records are added.
+    pub added: Option<Text>,
+    /// Said after records are removed.
+    pub removed: Option<Text>,
+    /// Said after records are deleted.
+    pub deleted: Option<Text>,
 }
 
 /// One thing a relation's section lets its reader do.
@@ -244,6 +274,7 @@ impl RelationConfig {
             section: true,
             buttons: None,
             lookup: None,
+            messages: RelationMessages::default(),
         }
     }
 
@@ -275,6 +306,7 @@ impl RelationConfig {
             section: true,
             buttons: None,
             lookup: None,
+            messages: RelationMessages::default(),
         }
     }
 
@@ -327,6 +359,7 @@ impl Default for RelationConfig {
             section: true,
             buttons: None,
             lookup: None,
+            messages: RelationMessages::default(),
         }
     }
 }
@@ -581,6 +614,7 @@ impl PreparedRelation {
             soft_delete: false,
             save_listeners: Vec::new(),
             form: None,
+            messages: list::ListMessages::default(),
         });
         Ok(Self {
             parent_base: parent.base_path.clone(),
@@ -707,6 +741,7 @@ impl PreparedRelation {
             return Vec::new();
         }
         let many = matches!(self.kind, Kind::ManyToMany { .. });
+        let m = &self.config.messages;
         let mut actions = Vec::new();
         if self.offers(RelationButton::Remove) {
             actions.push(list::RowAction {
@@ -714,29 +749,38 @@ impl PreparedRelation {
                     true => format!("{path}/delete"),
                     false => format!("{path}/remove"),
                 },
-                label: shell.tt(&t!("Remove")),
-                confirm: shell.tt(&t!("Remove this record?")),
+                label: self.said(&m.remove, shell, t!("Remove")),
+                confirm: self.said(&m.confirm_remove, shell, t!("Remove this record?")),
                 icon: "unlink",
             });
         }
         if !many && self.offers(RelationButton::Delete) {
             actions.push(list::RowAction {
                 path: format!("{path}/delete"),
-                label: shell.tt(&t!("Delete")),
-                confirm: shell.tt(&t!("Delete this record?")),
+                label: self.said(&m.delete, shell, t!("Delete")),
+                confirm: self.said(&m.confirm_delete, shell, t!("Delete this record?")),
                 icon: "trash-2",
             });
         }
         actions
     }
 
+    /// The section's words for something, with `{label}` filled, or its own.
+    fn said(&self, custom: &Option<Text>, shell: &Shell, own: Text) -> String {
+        match custom {
+            Some(text) => shell.tt(&text.clone().arg("label", shell.tt(&self.config.label))),
+            None => shell.tt(&own),
+        }
+    }
+
     /// The New or Attach button's label.
     fn new_label(&self, shell: &Shell) -> String {
         let label = shell.tt(&self.config.label);
-        match &self.kind {
-            Kind::HasMany { .. } => shell.tt(&t!("New {label}", label = label)),
-            Kind::ManyToMany { .. } => shell.tt(&t!("Attach {label}", label = label)),
-        }
+        let own = match &self.kind {
+            Kind::HasMany { .. } => t!("New {label}", label = label),
+            Kind::ManyToMany { .. } => t!("Attach {label}", label = label),
+        };
+        self.said(&self.config.messages.create, shell, own)
     }
 
     /// The section's buttons for someone who may change the parent.
@@ -751,7 +795,11 @@ impl PreparedRelation {
             let label = shell.tt(&self.config.label);
             buttons.push(
                 crate::ui::Button::lookup(
-                    shell.tt(&t!("Add {label}", label = label)),
+                    self.said(
+                        &self.config.messages.add,
+                        shell,
+                        t!("Add {label}", label = label),
+                    ),
                     format!("{}/{lookup}/pick/many", shell.base),
                     format!("{path}/add"),
                     format!("lat-rel-{}", self.config.name),
@@ -1494,7 +1542,11 @@ pub(crate) async fn add(
     if added > 0 {
         told.say(
             FlashLevel::Success,
-            laterite_core::tn!("Added {n} record.", "Added {n} records.", n = added),
+            list::ListMessages::counted(
+                &rel.config.messages.added,
+                added,
+                laterite_core::tn!("Added {n} record.", "Added {n} records.", n = added),
+            ),
         );
     }
     if failed > 0 {
@@ -1557,7 +1609,11 @@ pub(crate) async fn remove(
     if removed > 0 {
         told.say(
             FlashLevel::Success,
-            laterite_core::tn!("Removed {n} record.", "Removed {n} records.", n = removed),
+            list::ListMessages::counted(
+                &rel.config.messages.removed,
+                removed,
+                laterite_core::tn!("Removed {n} record.", "Removed {n} records.", n = removed),
+            ),
         );
     }
     if failed > 0 {
@@ -1602,13 +1658,18 @@ pub(crate) async fn delete(
     let mut told = Told::default();
     if outcome.deleted > 0 {
         let n = outcome.deleted as i64;
+        let m = &rel.config.messages;
         let message = match &rel.kind {
-            Kind::HasMany { .. } => {
-                laterite_core::tn!("Deleted {n} record.", "Deleted {n} records.", n = n)
-            }
-            Kind::ManyToMany { .. } => {
-                laterite_core::tn!("Removed {n} record.", "Removed {n} records.", n = n)
-            }
+            Kind::HasMany { .. } => list::ListMessages::counted(
+                &m.deleted,
+                n,
+                laterite_core::tn!("Deleted {n} record.", "Deleted {n} records.", n = n),
+            ),
+            Kind::ManyToMany { .. } => list::ListMessages::counted(
+                &m.removed,
+                n,
+                laterite_core::tn!("Removed {n} record.", "Removed {n} records.", n = n),
+            ),
         };
         told.say(FlashLevel::Success, message);
     }

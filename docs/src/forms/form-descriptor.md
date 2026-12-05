@@ -218,6 +218,7 @@ Key | On | Values | Default
 `panels` | The form | a list of `src`, `title`, `permission`, as a [preview's panels](#preview-a-record) | None. Drawn under an existing record's form, each fetched from `src` once the page is open
 `linked_record` | The form | `morph` (the name `n` of the columns `n_type` and `n_id`), `label`, `empty` | None. Links the owning record above an edit form, named by its resource's title and its list's first column; `empty` ("Not linked") shows when the columns are empty
 `enter` | A field | `submit`, `off`, `next` | The form's
+`messages` | The form | `not_found` (text, `{id}` the id asked for) | The page for a record that does not exist says this
 
 A `max_length` rule also sets the control's `maxlength`.
 
