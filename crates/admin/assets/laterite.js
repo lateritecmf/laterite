@@ -497,6 +497,36 @@ document.addEventListener('lat:flash', function (e) {
   };
 })();
 
+// A button over a list region: posts the rows ticked there, and the region
+// comes back as it now stands. Disabled while nothing is ticked.
+window.lat.widget('ticked-post', function (button) {
+  var BOXES = 'tbody input[type="checkbox"][name="id"]:checked';
+  function region() { return document.getElementById(button.getAttribute('data-region')); }
+  function sync() {
+    var at = region();
+    button.disabled = !(at && at.querySelector(BOXES));
+  }
+  document.addEventListener('change', function (e) {
+    if (e.target.matches && e.target.matches('input[name="id"], [data-lat-widget="pick-all"]')) sync();
+  });
+  document.addEventListener('htmx:afterSwap', sync);
+  button.addEventListener('click', function () {
+    var at = region();
+    if (!at) return;
+    var ids = Array.prototype.map.call(at.querySelectorAll(BOXES), function (box) { return box.value; });
+    if (!ids.length) return;
+    button.disabled = true;
+    button.setAttribute('aria-busy', 'true');
+    var done = function () { button.removeAttribute('aria-busy'); sync(); };
+    window.htmx.ajax('POST', button.getAttribute('data-post'), {
+      target: at,
+      swap: 'outerHTML',
+      values: { _csrf: button.getAttribute('data-csrf'), id: ids }
+    }).then(done, done);
+  });
+  sync();
+});
+
 // A relation's Add: the lookup with several rows ticked, posted to the section,
 // which answers with its list as it now stands.
 window.lat.widget('lookup-add', function (button) {

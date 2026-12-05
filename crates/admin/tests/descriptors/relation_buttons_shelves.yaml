@@ -37,6 +37,7 @@ relations:
       added: 'Shelved {n}.'
       removed: 'Unshelved {n}.'
     list:
+      checkboxes: true
       columns:
         title: {}
     form:
@@ -83,3 +84,10 @@ relations:
     form:
       fields:
         reason: { rules: [required] }
+  pages:
+    label: Page
+    entity: pages
+    through: { entity: books, foreign_key: shelf_id, key: book_id }
+    list:
+      columns:
+        words: {}

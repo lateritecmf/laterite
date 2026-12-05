@@ -155,6 +155,47 @@ RelationConfig::has_many("history", "Entry", "shelf_history", "shelf_id", list, 
     .read_only();
 ```
 
+## List what the parent's records hold
+
+```yaml
+# descriptors/authors.yaml
+relations:
+  comments:
+    label: Comment
+    entity: comments
+    through: { entity: posts, foreign_key: author_id, key: post_id }
+    list:
+      columns:
+        body: {}
+```
+
+`through` key | Default | Does
+--- | --- | ---
+`entity` | required | The table between: its rows belong to the parent.
+`foreign_key` | required | Its column holding the parent's id.
+`key` | required | The related table's column holding the between table's id.
+`id_field` | `id` | The between table's id column.
+
+A `through` relation is a section to read.
+
+## Act on ticked rows
+
+```yaml
+relations:
+  books:
+    label: Book
+    entity: books
+    foreign_key: shelf_id
+    buttons: add|remove|delete
+    lookup: acme/library/books
+    list:
+      checkboxes: true
+      columns:
+        title: {}
+```
+
+`checkboxes: true` on the section's `list` adds a Remove button, and on a has-many a Delete button, for the ticked rows: those of them the section's `buttons` offer.
+
 ## Follow a section from a field
 
 ```yaml
@@ -335,6 +376,7 @@ Key | Default | Does
 `label` | required | One related record, singular: the New or Attach button, the child form's title.
 `title` | the name, humanized | The section heading.
 `entity` | required | The related table.
+`through` | in their place | A table between the parent and the rows listed. See [List what the parent's records hold](#list-what-the-parents-records-hold).
 `foreign_key` | one of three | Has-many: the column on the related table holding the parent's id. Written by the framework from the URL; a field of that name in `form` is kept hidden.
 `morph` | one of three | Polymorphic has-many: `name` for the `name_id` and `name_type` columns.
 `soft_delete` | `false` | Has-many: rows go to the trash with the parent and come back with it. See [Soft Delete](../database/soft-delete.md).

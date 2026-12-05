@@ -123,6 +123,25 @@ impl Migration for CreateTables {
                 .to_owned(),
         )
         .await?;
+        s.exec(
+            Table::create()
+                .table(Alias::new("pages"))
+                .col(
+                    ColumnDef::new(Alias::new("id"))
+                        .big_integer()
+                        .not_null()
+                        .auto_increment()
+                        .primary_key(),
+                )
+                .col(
+                    ColumnDef::new(Alias::new("book_id"))
+                        .big_integer()
+                        .not_null(),
+                )
+                .col(ColumnDef::new(Alias::new("words")).text().not_null())
+                .to_owned(),
+        )
+        .await?;
         Ok(())
     }
 }
@@ -304,6 +323,17 @@ async fn a_section_offers_the_buttons_it_declares() {
         body.contains(r#"data-lookup="/admin/shelves/1/labels/pick""#),
         "a membership with no fields is added through the lookup"
     );
+    // Tick boxes on a section's list bring a button for the ticked rows.
+    assert!(
+        body.contains(r#"data-lat-widget="ticked-post" data-post="/admin/shelves/1/books/remove" data-region="lat-rel-books""#)
+            && body.contains("Take it off this shelf?"),
+        "{body}"
+    );
+    assert!(
+        !body.contains(r#"data-post="/admin/shelves/1/books/delete""#)
+            && !body.contains(r#"data-post="/admin/shelves/1/labels/delete""#),
+        "only what is offered, and only with tick boxes"
+    );
     // What is not offered is not served either.
     let (status, _, _) = send(&app, get("/admin/shelves/1/books/new", &session)).await;
     assert_eq!(status, StatusCode::NOT_FOUND);
@@ -380,6 +410,10 @@ async fn existing_records_are_added_to_a_has_many_and_removed_again() {
         body.contains(r#"action="/admin/shelves/1/books/remove""#)
             && !body.contains(r#"action="/admin/shelves/1/books/delete""#),
         "each row offers Remove alone"
+    );
+    assert!(
+        body.contains(r#"type="checkbox" name="id" value="1""#),
+        "the rows can be ticked: {body}"
     );
     assert!(
         body.contains("Unshelve") && body.contains("Take it off this shelf?"),
@@ -708,4 +742,49 @@ async fn a_many_to_many_keeps_an_order_on_its_memberships() {
         "1000",
         "another parent's order is left alone"
     );
+}
+
+#[tokio::test]
+async fn a_through_relation_lists_what_the_parents_records_hold() {
+    let (db, _guard) = test_db().await;
+    let app = app(&db);
+    let session = seeded(&app, &db).await;
+    send(
+        &app,
+        post("/admin/shelves/1/books/add", &session, "id=1&id=2"),
+    )
+    .await;
+    for (book, words) in [(1, "Arrakis"), (2, "Highbury"), (3, "Dublin")] {
+        let (sql, values) = build(
+            db.backend,
+            Query::insert()
+                .into_table(Alias::new("pages"))
+                .columns([Alias::new("book_id"), Alias::new("words")])
+                .values_panic([book.into(), words.into()])
+                .to_owned(),
+        );
+        bind_values(sqlx::query(&sql), values)
+            .execute(&db.pool)
+            .await
+            .unwrap();
+    }
+    let (status, _, body) = send(&app, get_htmx("/admin/shelves/1/pages", &session)).await;
+    assert_eq!(status, StatusCode::OK);
+    assert!(
+        body.contains("Arrakis") && body.contains("Highbury") && !body.contains("Dublin"),
+        "the pages of this shelf's books: {body}"
+    );
+    assert!(
+        !body.contains("<form") && !body.contains("/edit"),
+        "to read: {body}"
+    );
+    let (status, _, _) = send(&app, get("/admin/shelves/1/pages/new", &session)).await;
+    assert_eq!(status, StatusCode::NOT_FOUND);
+    let (status, _, _) = send(
+        &app,
+        post("/admin/shelves/1/pages/delete", &session, "id=1"),
+    )
+    .await;
+    assert_eq!(status, StatusCode::NOT_FOUND);
+    assert_eq!(column(&db, "pages", "id").await.len(), 3);
 }

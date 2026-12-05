@@ -3769,6 +3769,15 @@ pub(crate) enum Scope {
         /// Further pivot columns that must hold constant values, as `Column`'s.
         also: Vec<(String, String)>,
     },
+    /// Rows reached through a table between: those whose `key` names a row
+    /// of `table` whose `parent_key` equals `value`.
+    Through {
+        table: String,
+        id_field: String,
+        parent_key: String,
+        key: String,
+        value: String,
+    },
 }
 
 impl Scope {
@@ -3790,6 +3799,18 @@ impl Scope {
                     && valid_ident(related_key)
                     && valid_ident(id_field)
                     && also.iter().all(|(c, _)| valid_ident(c))
+            }
+            Scope::Through {
+                table,
+                id_field,
+                parent_key,
+                key,
+                ..
+            } => {
+                valid_ident(table)
+                    && valid_ident(id_field)
+                    && valid_ident(parent_key)
+                    && valid_ident(key)
             }
         }
     }
@@ -3834,6 +3855,23 @@ impl Scope {
                 }
                 sub.to_owned()
             }),
+            Scope::Through {
+                table,
+                id_field,
+                parent_key,
+                key,
+                value,
+            } => Expr::col(Alias::new(key)).in_subquery(
+                Query::select()
+                    .column(Alias::new(id_field))
+                    .from(Alias::new(table))
+                    .and_where(
+                        Expr::col(Alias::new(parent_key))
+                            .cast_as(cast)
+                            .eq(value.clone()),
+                    )
+                    .to_owned(),
+            ),
         }
     }
 
@@ -3855,7 +3893,7 @@ impl Scope {
     /// pivot row's id, found by a scalar subquery on the entity's own id.
     fn row_id(&self, backend: DbBackend, entity: &str, entity_id: &str) -> Option<SimpleExpr> {
         match self {
-            Scope::Column { .. } => None,
+            Scope::Column { .. } | Scope::Through { .. } => None,
             Scope::Pivot {
                 table,
                 parent_key,

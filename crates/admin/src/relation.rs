@@ -56,6 +56,9 @@ pub struct RelationConfig {
     pub morph: Option<String>,
     /// Many-to-many: the table joining the parent to the related table.
     pub pivot: Option<PivotConfig>,
+    /// Rows reached through a table between, to read: the related table's
+    /// rows whose `key` names a row of `entity` that belongs to the parent.
+    pub through: Option<ThroughConfig>,
     /// The section's list over the related table.
     pub list: ListConfig,
     /// Has-many: the related record's form; the foreign key is written by the
@@ -173,6 +176,22 @@ fn buttons_from<'de, D: serde::Deserializer<'de>>(
     }
 }
 
+/// The table between a parent and the rows a `through` relation lists: an
+/// author's comments, through the author's posts.
+#[derive(Clone, Debug, Default, Serialize, Deserialize)]
+#[serde(deny_unknown_fields, default)]
+#[non_exhaustive]
+pub struct ThroughConfig {
+    /// The table between.
+    pub entity: String,
+    /// Its column holding the parent's id.
+    pub foreign_key: String,
+    /// The related table's column holding the between table's id.
+    pub key: String,
+    /// The between table's id column. Default `id`.
+    pub id_field: Option<String>,
+}
+
 /// The table joining a many-to-many relation's two sides, one row per
 /// membership.
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -272,6 +291,7 @@ impl RelationConfig {
             foreign_key: Some(foreign_key.into()),
             morph: None,
             pivot: None,
+            through: None,
             list,
             form,
             permission: None,
@@ -306,6 +326,7 @@ impl RelationConfig {
             foreign_key: None,
             morph: None,
             pivot: Some(pivot),
+            through: None,
             list,
             form: FormConfig::default(),
             permission: None,
@@ -373,6 +394,7 @@ impl Default for RelationConfig {
             foreign_key: None,
             morph: None,
             pivot: None,
+            through: None,
             list: ListConfig::default(),
             form: FormConfig::default(),
             permission: None,
@@ -421,6 +443,8 @@ enum Kind {
         /// The Attach form: the pivot fields plus a picker for the record.
         attach: Arc<PreparedForm>,
     },
+    /// Rows reached through a table between; a list to read.
+    Through(ThroughConfig),
 }
 
 /// A relation resolved at boot: its forms prepared, its delete context built,
@@ -550,7 +574,30 @@ impl PreparedRelation {
         };
         // What a membership carries of its own, before the keys join the form.
         let carries = config.form.fields.iter().any(|f| !f.hidden);
+        if let Some(through) = &config.through {
+            if keyed.is_some() || config.pivot.is_some() {
+                return Err(fail(
+                    "`through` stands in place of foreign_key, morph and pivot".into(),
+                ));
+            }
+            let id_field = through.id_field.as_deref().unwrap_or("id");
+            if ![&through.entity, &through.foreign_key, &through.key]
+                .iter()
+                .all(|ident| crate::sql::valid_ident(ident))
+                || !crate::sql::valid_ident(id_field)
+            {
+                return Err(fail("`through` names an invalid identifier".into()));
+            }
+            config.read_only = true;
+            config.form = FormConfig::default();
+            config.form.entity = config.entity.clone();
+            config.form.id_field = config.list.id_field.clone();
+        }
         let (kind, form) = match (keyed, config.pivot.clone()) {
+            (None, None) if config.through.is_some() => (
+                Kind::Through(config.through.clone().unwrap_or_default()),
+                prepare(config.form.clone())?,
+            ),
             (Some(foreign_key), None) => {
                 if !crate::sql::valid_ident(&foreign_key) {
                     return Err(fail("the foreign key is not a valid identifier".into()));
@@ -727,6 +774,7 @@ impl PreparedRelation {
     /// The form behind New (has-many) or Attach (many-to-many).
     fn new_form_for(&self, parent_id: &str) -> Arc<PreparedForm> {
         match &self.kind {
+            Kind::Through(_) => self.rebase(&self.form, parent_id),
             Kind::HasMany { .. } => self.rebase(&self.form, parent_id),
             Kind::ManyToMany { attach, .. } => self.rebase(attach, parent_id),
         }
@@ -797,6 +845,14 @@ impl PreparedRelation {
         list.delete_permission = self.write_permission.clone();
         list.create_permission = self.write_permission.clone();
         match &self.kind {
+            Kind::Through(_) => {
+                list.edit_base = None;
+                list.creatable = false;
+                list.deletable = false;
+                list.reorder = None;
+                list.tree = None;
+                list.scope = Some(self.held(parent_id));
+            }
             Kind::HasMany { foreign_key } => {
                 // A record with no field declared here has nothing to edit here.
                 list.edit_base = self.carries.then(|| self.path(parent_id));
@@ -843,6 +899,7 @@ impl PreparedRelation {
     /// has-many's New, or the Attach of a many-to-many chosen one at a time.
     fn has_new_page(&self) -> bool {
         match &self.kind {
+            Kind::Through(_) => false,
             Kind::HasMany { .. } => self.offers(RelationButton::Create),
             // With a lookup and no fields of its own, a membership is added
             // straight from the ticks.
@@ -905,6 +962,7 @@ impl PreparedRelation {
     fn new_label(&self, shell: &Shell) -> String {
         let label = shell.tt(&self.config.label);
         match &self.kind {
+            Kind::Through(_) => String::new(),
             Kind::HasMany { .. } => self.said(
                 &self.config.messages.create,
                 shell,
@@ -941,6 +999,48 @@ impl PreparedRelation {
                 crate::ui::Button::link(self.new_label(shell), format!("{path}/new")).small(),
             );
         }
+        // With tick boxes on its list, what a row offers is offered for the
+        // ticked rows together.
+        if self.config.list.checkboxes {
+            let region = format!("lat-rel-{}", self.config.name);
+            let many = matches!(self.kind, Kind::ManyToMany { .. });
+            let m = &self.config.messages;
+            if self.offers(RelationButton::Remove) {
+                let post = match many {
+                    true => format!("{path}/delete"),
+                    false => format!("{path}/remove"),
+                };
+                buttons.push(
+                    crate::ui::Button::ticked(
+                        self.said(&m.remove, shell, t!("Remove")),
+                        post,
+                        region.clone(),
+                    )
+                    .confirm(Text::dynamic(self.said(
+                        &m.confirm_remove,
+                        shell,
+                        t!("Remove the selected records?"),
+                    )))
+                    .small(),
+                );
+            }
+            if !many && self.offers(RelationButton::Delete) {
+                buttons.push(
+                    crate::ui::Button::ticked(
+                        self.said(&m.delete, shell, t!("Delete")),
+                        format!("{path}/delete"),
+                        region,
+                    )
+                    .confirm(Text::dynamic(self.said(
+                        &m.confirm_delete,
+                        shell,
+                        t!("Delete the selected records?"),
+                    )))
+                    .danger()
+                    .small(),
+                );
+            }
+        }
         if self.offers(RelationButton::Add) && self.pick.is_some() {
             let label = shell.tt(&self.config.label);
             buttons.push(
@@ -970,6 +1070,13 @@ impl PreparedRelation {
     /// What ties a row to this parent, as a scope over the related table.
     fn held(&self, parent_id: &str) -> list::Scope {
         match &self.kind {
+            Kind::Through(through) => list::Scope::Through {
+                table: through.entity.clone(),
+                id_field: through.id_field.clone().unwrap_or_else(|| "id".to_string()),
+                parent_key: through.foreign_key.clone(),
+                key: through.key.clone(),
+                value: parent_id.to_string(),
+            },
             Kind::HasMany { foreign_key } => list::Scope::Column {
                 column: foreign_key.clone(),
                 value: Some(parent_id.to_string()),
@@ -1130,6 +1237,7 @@ impl PreparedRelation {
     /// so an id cannot be walked across parents.
     async fn owned(&self, db: &Db, parent_id: &str, child_id: &str) -> Result<bool, sqlx::Error> {
         match &self.kind {
+            Kind::Through(_) => Ok(false),
             Kind::HasMany { foreign_key } => {
                 let mut pairs: Vec<(&str, &str)> = vec![
                     (&self.config.list.id_field, child_id),
@@ -1440,6 +1548,7 @@ pub(crate) async fn create(
     }
     // The parent is the URL's, whatever the submission said.
     match &rel.kind {
+        Kind::Through(_) => return not_found(),
         Kind::HasMany { foreign_key } => {
             data.insert(foreign_key.clone(), parent_id.clone());
             data.extend(rel.also.iter().cloned());
@@ -1789,6 +1898,7 @@ pub(crate) async fn update(
     // The parent is the URL's and the membership is the row's, whatever the
     // submission said.
     match &rel.kind {
+        Kind::Through(_) => return not_found(),
         Kind::HasMany { foreign_key } => {
             match rel.owned(&state.db, &parent_id, &child_id).await {
                 Ok(true) => {}
@@ -2022,6 +2132,7 @@ pub(crate) async fn add(
             continue;
         };
         let saved = match &rel.kind {
+            Kind::Through(_) => continue,
             Kind::HasMany { foreign_key } => {
                 match rel.owned(&state.db, &parent_id, &id).await {
                     Ok(false) => {}
@@ -2188,6 +2299,7 @@ pub(crate) async fn delete(
     rel: Arc<PreparedRelation>,
 ) -> Response {
     let offered = match &rel.kind {
+        Kind::Through(_) => false,
         Kind::HasMany { .. } => rel.offers(RelationButton::Delete),
         Kind::ManyToMany { .. } => rel.offers(RelationButton::Remove),
     };
@@ -2209,6 +2321,7 @@ pub(crate) async fn delete(
         let n = outcome.deleted as i64;
         let m = &rel.config.messages;
         let message = match &rel.kind {
+            Kind::Through(_) => return not_found(),
             Kind::HasMany { .. } => list::ListMessages::counted(
                 &m.deleted,
                 n,

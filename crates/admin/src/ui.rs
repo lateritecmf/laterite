@@ -47,6 +47,12 @@ enum Action {
         post: String,
         region: String,
     },
+    /// Posts the rows ticked in `region` to `post`, which answers with the
+    /// region again.
+    Ticked {
+        post: String,
+        region: String,
+    },
 }
 
 /// A button: a link styled as one, or a one-field form that posts.
@@ -97,6 +103,26 @@ impl Button {
             label: label.into(),
             action: Action::Lookup {
                 list: list.into(),
+                post: post.into(),
+                region: region.into(),
+            },
+            style: Style::Secondary,
+            small: false,
+            icon: None,
+            confirm: None,
+        }
+    }
+
+    /// A button that posts the rows ticked in the list region `region` to
+    /// `post`; it stays disabled while none is ticked.
+    pub(crate) fn ticked(
+        label: impl Into<Text>,
+        post: impl Into<String>,
+        region: impl Into<String>,
+    ) -> Self {
+        Self {
+            label: label.into(),
+            action: Action::Ticked {
                 post: post.into(),
                 region: region.into(),
             },
@@ -171,6 +197,19 @@ impl Button {
                 escape_attr(&shell.csrf_token),
                 escape_attr(&shell.t("Add selected")),
             ),
+            Action::Ticked { post, region } => {
+                let confirm = self
+                    .confirm
+                    .as_ref()
+                    .map(|q| format!(r#" data-lat-confirm="{}""#, escape_attr(&shell.tt(q))))
+                    .unwrap_or_default();
+                format!(
+                    r#"<button type="button" class="{class}" data-lat-widget="ticked-post" data-post="{}" data-region="{}" data-csrf="{}"{confirm} disabled>{icon}{label}</button>"#,
+                    escape_attr(post),
+                    escape_attr(region),
+                    escape_attr(&shell.csrf_token),
+                )
+            }
             Action::Post(action) => {
                 let confirm = self
                     .confirm
