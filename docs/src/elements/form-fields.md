@@ -274,6 +274,19 @@ In the template | Holds
 
 Values are escaped unless the template marks them safe. Nothing is stored or submitted.
 
+## relation
+
+```yaml
+fields:
+  variants: { type: relation, tab: Variants }
+```
+
+Key | Default | Description
+--- | --- | ---
+`relation` | the field's key | The relation whose section is drawn here. See [Related Records](../forms/relations.md#place-a-section-among-the-fields).
+
+Nothing is stored or submitted.
+
 ## date
 
 ```yaml

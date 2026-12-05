@@ -945,3 +945,52 @@ async fn a_repeater_of_groups_keeps_each_rows_kind_and_fields() {
         "{body}"
     );
 }
+
+#[tokio::test]
+async fn a_relation_field_places_its_section_among_the_fields() {
+    let (db, _guard) = test_db().await;
+    let app = app(&db);
+    let session = seeded(&app, &db).await;
+    send(
+        &app,
+        post("/admin/shelves/1/labels/add", &session, "id=1&id=2"),
+    )
+    .await;
+    let (_, _, body) = send(&app, get("/admin/shelves/1/edit", &session)).await;
+    assert_eq!(
+        body.matches(r#"id="lat-rel-labels""#).count(),
+        1,
+        "drawn once"
+    );
+    let at = body.find(r#"id="lat-rel-labels""#).unwrap();
+    assert!(
+        at < body.find(r#"name="note""#).unwrap(),
+        "among the fields, where the form places it"
+    );
+    // Inside the parent's form a section has no form of its own: its row
+    // buttons post by script.
+    let end = at + body[at..].find("lat-listfoot").unwrap();
+    let region = &body[at..end];
+    assert!(!region.contains("<form"), "{region}");
+    assert!(
+        region.contains(
+            r#"hx-post="/admin/shelves/1/labels/delete" hx-vals='{"id":"1"}' hx-params="id""#
+        ) && region.contains(r#"hx-post="/admin/shelves/1/labels/reorder""#),
+        "{region}"
+    );
+    // So is the region when it is asked for again.
+    let (_, _, again) = send(&app, get_htmx("/admin/shelves/1/labels", &session)).await;
+    assert!(
+        !again.contains("<form") && again.contains("hx-vals"),
+        "{again}"
+    );
+    // A section nobody places keeps its forms, beneath the parent's.
+    let books = body.find(r#"id="lat-rel-books""#).unwrap();
+    assert!(books > body.find(r#"name="note""#).unwrap());
+    // Before the record exists there is nothing to list.
+    let (_, _, new) = send(&app, get("/admin/shelves/new", &session)).await;
+    assert!(
+        new.contains("shown once the record is saved") && !new.contains(r#"id="lat-rel-labels""#),
+        "{new}"
+    );
+}

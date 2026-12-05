@@ -1884,6 +1884,7 @@ pub(crate) fn builtin_field_types() -> Vec<Arc<dyn FieldType>> {
         Arc::new(RulerField),
         Arc::new(HintField),
         Arc::new(PartialField),
+        Arc::new(RelationField),
         Arc::new(DateField),
         Arc::new(DateTimeField),
         Arc::new(TimeField),
@@ -3394,6 +3395,46 @@ impl FieldType for PartialField {
 
     fn view_model(&self, cx: &FieldCx<'_>) -> FieldVm {
         scalar_vm("partial", cx)
+    }
+
+    fn render_default(&self, _vm: &FieldVm) -> Markup {
+        Markup::default()
+    }
+}
+
+/// A relation's section drawn among the fields, where the form is built.
+/// `relation` names it; left out, it is the one named like the field.
+/// Nothing is stored or submitted.
+pub(crate) struct RelationField;
+
+impl FieldType for RelationField {
+    fn view_key(&self) -> &'static str {
+        "relation"
+    }
+
+    fn option_keys(&self, _raw: &serde_json::Value) -> Option<Vec<String>> {
+        keys(&["relation"])
+    }
+
+    fn stores(&self) -> bool {
+        false
+    }
+
+    fn to_attr(
+        &self,
+        _field: &SubmittedField<'_>,
+        _opts: &ResolvedOptions,
+        _mode: Mode,
+    ) -> Result<Option<AttrValue>, String> {
+        Ok(None)
+    }
+
+    fn to_control(&self, _stored: Option<&str>, _opts: &ResolvedOptions) -> String {
+        String::new()
+    }
+
+    fn view_model(&self, cx: &FieldCx<'_>) -> FieldVm {
+        scalar_vm("relation", cx)
     }
 
     fn render_default(&self, _vm: &FieldVm) -> Markup {

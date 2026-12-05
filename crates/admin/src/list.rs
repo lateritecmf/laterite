@@ -2984,6 +2984,11 @@ pub struct ListConfig {
     /// lookup, never by a descriptor.
     #[serde(skip)]
     pub(crate) without: Option<Scope>,
+    /// The list is drawn inside another form, where a form of its own cannot
+    /// sit: its row buttons post by script alone. Set by a relation placed
+    /// among its parent's fields, never by a descriptor.
+    #[serde(skip)]
+    pub(crate) detached: bool,
     /// Rows kept in an order of their own, held in an integer column. Off by
     /// default; `reorder: true` in a file orders by `sort_order`.
     #[serde(deserialize_with = "deserialize_reorder")]
@@ -3302,6 +3307,7 @@ impl Default for ListConfig {
             import: None,
             scope: None,
             without: None,
+            detached: false,
             reorder: None,
             tree: None,
             editor: None,
@@ -5160,6 +5166,7 @@ async fn build_page(
                 edit_base: config.edit_base.clone().filter(|_| !trashed),
                 preview: config.preview,
                 preview_only: config.preview_only,
+                detached: config.detached,
                 sort: order_by,
                 dir: active_dir.to_string(),
                 q: q.trim().to_string(),
@@ -6012,6 +6019,7 @@ fn fragment_of(page: ListTemplate, region: &str, row_actions: Vec<RowAction>) ->
         edit_base: page.edit_base,
         preview: page.preview,
         preview_only: page.preview_only,
+        detached: page.detached,
         sort: page.sort,
         dir: page.dir,
         carry: page.carry,
@@ -6037,6 +6045,7 @@ fn rows_of(page: ListTemplate, region: &str, row_actions: Vec<RowAction>) -> Row
         edit_base: page.edit_base,
         preview: page.preview,
         preview_only: page.preview_only,
+        detached: page.detached,
         pickable: page.pickable,
         region: region.to_string(),
         row_actions,
@@ -6197,6 +6206,8 @@ struct ListTemplate {
     preview: bool,
     /// Rows offer no Edit: the preview is the record's only page.
     preview_only: bool,
+    /// Row buttons post by script, with no form around them.
+    detached: bool,
     /// The active ordering, carried on the pager links so paging keeps the sort.
     sort: String,
     dir: String,
@@ -6442,6 +6453,8 @@ struct ListFragment {
     preview: bool,
     /// Rows offer no Edit: the preview is the record's only page.
     preview_only: bool,
+    /// Row buttons post by script, with no form around them.
+    detached: bool,
     sort: String,
     dir: String,
     carry: String,
@@ -6480,6 +6493,8 @@ struct RowsFragment {
     preview: bool,
     /// Rows offer no Edit: the preview is the record's only page.
     preview_only: bool,
+    /// Row buttons post by script, with no form around them.
+    detached: bool,
     pickable: bool,
     region: String,
     row_actions: Vec<RowAction>,

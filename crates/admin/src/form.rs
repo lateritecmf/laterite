@@ -2828,6 +2828,23 @@ pub(crate) async fn edit_form(
         };
     let loaded = form.loaded(state, &values, Some(&id), &shell).await;
     let form: &PreparedForm = &loaded;
+    // A section a `relation` field places is drawn there, among the fields,
+    // and not again beneath the form.
+    let mut values = values;
+    let mut sections = sections;
+    for placed in placed_relations(&form.config) {
+        if let Some(at) = sections.iter().position(|s| s.name == placed) {
+            let section = sections.remove(at);
+            values.insert(
+                format!("{RELATION_SLOT}{placed}"),
+                format!(
+                    r#"{}<div class="lat-card">{}</div>"#,
+                    section.toolbar.into_string(),
+                    section.html.into_string()
+                ),
+            );
+        }
+    }
 
     let mut page = build(
         state,
@@ -3725,6 +3742,29 @@ fn missing(form: &PreparedForm, id: &str) -> Response {
     }
 }
 
+/// Where an edit page keeps a placed section's markup among the form's
+/// values, by relation name.
+const RELATION_SLOT: &str = "__relation:";
+
+/// The relation a `relation` field places: the one its `relation` key names,
+/// or the one named like the field.
+pub(crate) fn relation_named(field: &FormField) -> &str {
+    field
+        .options
+        .get("relation")
+        .and_then(|v| v.as_str())
+        .unwrap_or(&field.name)
+}
+
+/// The relations a form's `relation` fields place among its fields.
+pub(crate) fn placed_relations(form: &FormConfig) -> Vec<String> {
+    form.fields
+        .iter()
+        .filter(|f| f.field_type == "relation")
+        .map(|f| relation_named(f).to_string())
+        .collect()
+}
+
 /// A partial field's markup: its registered template given the form's
 /// values as `record` and the field's own options as `field`.
 fn partial_markup(
@@ -3737,9 +3777,14 @@ fn partial_markup(
         .get("path")
         .and_then(|v| v.as_str())
         .unwrap_or("");
+    // The form's own values, without what the page keeps beside them.
+    let values: HashMap<&String, &String> = values
+        .iter()
+        .filter(|(key, _)| !key.starts_with(RELATION_SLOT))
+        .collect();
     let rendered = state.partials.get_template(path).and_then(|template| {
         template.render(minijinja::context! {
-            record => minijinja::Value::from(minijinja::value::Serde(values)),
+            record => minijinja::Value::from(minijinja::value::Serde(&values)),
             field => minijinja::Value::from(minijinja::value::Serde(&field.options)),
         })
     });
@@ -3855,6 +3900,17 @@ fn build(
             // A partial is drawn here, where the form's values are at hand.
             let control = match f.field_type.as_str() {
                 "partial" => partial_markup(state, f, values),
+                // The section as the edit page built it; before the record
+                // exists there is nothing to list yet.
+                "relation" => values
+                    .get(&format!("{RELATION_SLOT}{}", relation_named(f)))
+                    .cloned()
+                    .unwrap_or_else(|| {
+                        format!(
+                            r#"<p class="lat-note">{}</p>"#,
+                            escape_attr(&shell.tt(&t!("{label}: shown once the record is saved.", label = label.clone())))
+                        )
+                    }),
                 _ => control,
             };
             let stores = pf.field_type.stores();
@@ -4134,6 +4190,8 @@ fn arrange_tabs(form: &FormConfig, views: Vec<FieldView>, shell: &crate::Shell) 
 
 /// One relation on an edit page: its heading, its New link and the list region.
 pub(crate) struct RelationSection {
+    /// The relation's name, by which a `relation` field places the section.
+    pub name: String,
     /// The section's toolbar: its title and the New or Attach button.
     pub toolbar: crate::html::Markup,
     pub html: crate::html::Markup,
@@ -4465,7 +4523,10 @@ pub(crate) fn value_views(
                 id: f.name.clone(),
                 help: f.help.as_ref().map(|h| shell.tt(h)),
                 section: f.field_type == "section",
-                bare: matches!(f.field_type.as_str(), "ruler" | "hint" | "partial"),
+                bare: matches!(
+                    f.field_type.as_str(),
+                    "ruler" | "hint" | "partial" | "relation"
+                ),
                 control: f.with_help_above(control, shell),
                 layout: f.wrapper_classes(),
                 attrs: behaviour_attrs(f),

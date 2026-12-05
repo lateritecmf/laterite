@@ -474,6 +474,9 @@ pub(crate) struct PreparedRelation {
     /// Many-to-many with `create`: the lookup resource's form, which makes
     /// the related record before it is attached.
     record: Option<Arc<PreparedForm>>,
+    /// A `relation` field places the section among the parent's fields, so
+    /// its list is drawn inside the parent's form.
+    embedded: bool,
 }
 
 /// Keeps a text column of this name out of sight and in the submission: a
@@ -750,6 +753,10 @@ impl PreparedRelation {
             carries,
             pick,
             record,
+            embedded: crate::form::placed_relations(
+                parent.form.as_ref().unwrap_or(&FormConfig::default()),
+            )
+            .contains(&name),
         })
     }
 
@@ -840,6 +847,7 @@ impl PreparedRelation {
     /// The section's list with what its buttons allow.
     fn list_to_change(&self, parent_id: &str) -> ListConfig {
         let mut list = self.config.list.clone();
+        list.detached = self.embedded;
         list.remember = false;
         // Without the parent's update grant, rows cannot be deleted either.
         list.delete_permission = self.write_permission.clone();
@@ -1322,6 +1330,7 @@ impl PreparedRelation {
             }
         }
         Some(RelationSection {
+            name: self.config.name.clone(),
             toolbar: toolbar.render(shell),
             html,
         })
@@ -1389,6 +1398,7 @@ impl PreparedRelation {
             )
             .await?;
         Some(RelationSection {
+            name: self.config.name.clone(),
             toolbar: crate::ui::Toolbar::section(self.config.title.clone()).render(shell),
             html,
         })

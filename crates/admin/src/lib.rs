@@ -5125,6 +5125,23 @@ fn mount_resource(
             resource.base_path
         );
     }
+    // A `relation` field places a section this resource declares.
+    for field in resource.form.iter().flat_map(|form| &form.fields) {
+        if field.field_type != "relation" {
+            continue;
+        }
+        let name = form::relation_named(field);
+        if !resource
+            .relations
+            .iter()
+            .any(|r| r.section && r.name == name)
+        {
+            panic!(
+                "admin resource `{}`: field `{}` places `{name}`, which is not a relation section here",
+                resource.base_path, field.name
+            );
+        }
+    }
     // A field following `relations.<name>` names a section of this resource.
     for field in resource.form.iter().flat_map(|form| &form.fields) {
         for followed in &field.depends_on {

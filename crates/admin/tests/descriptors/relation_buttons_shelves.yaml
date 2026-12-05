@@ -11,6 +11,7 @@ form:
     not_found: 'There is no shelf {id}.'
   fields:
     name: { rules: [required] }
+    labels: { type: relation }
     note: { depends_on: relations.books }
     intro: { type: hint, mode: warning, title: Heads up, text: Books move with their shelf. }
     rule: { type: ruler }

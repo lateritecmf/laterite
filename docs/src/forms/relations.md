@@ -135,6 +135,33 @@ no `lookup` | The Attach page, with the picker over `source`
 `lookup`, no `form` fields | The resource's list in a dialog, several rows ticked at once
 `lookup` and `form` fields | The resource's list in a dialog, several rows ticked, then one page asking the fields once for all of them
 
+## Place a section among the fields
+
+```yaml
+form:
+  fields:
+    name: {}
+    variants: { type: relation, tab: Variants }
+    notes: { type: textarea }
+relations:
+  variants:
+    label: Variant
+    entity: product_variants
+    foreign_key: product_id
+    list:
+      columns:
+        sku: {}
+    form:
+      fields:
+        sku: { rules: [required] }
+```
+
+Field key | Default | Does
+--- | --- | ---
+`relation` | the field's key | The relation whose section is drawn here.
+
+A `relation` field takes the keys every field takes: `tab`, `span`, `trigger`, `context`. The section is drawn there on the edit page and not again beneath the form. Its row buttons need scripting.
+
 ## Show a section to read
 
 ```yaml
