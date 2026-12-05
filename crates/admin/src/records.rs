@@ -690,6 +690,7 @@ impl AbilityHandler for Find {
                 children_of: None,
                 hooks: &kind.hooks,
                 trashed: false,
+                search: None,
             },
         )
         .await

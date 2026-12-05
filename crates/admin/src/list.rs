@@ -2761,6 +2761,25 @@ pub struct SearchConfig {
     pub prompt: Option<Text>,
     /// Ask on Enter only, instead of as the operator types.
     pub on_enter: bool,
+    /// How several words match. Default `exact`: the text as one phrase.
+    pub mode: SearchMode,
+    /// A registered [`FilterCondition`] that matches the text its own way,
+    /// in place of the searchable columns.
+    pub condition: Option<String>,
+}
+
+/// How a search of several words matches a row.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+#[non_exhaustive]
+pub enum SearchMode {
+    /// The text as typed, as one phrase, in one column.
+    #[default]
+    Exact,
+    /// Every word, each in any searchable column.
+    All,
+    /// Any one of the words.
+    Any,
 }
 
 impl Default for SearchConfig {
@@ -2769,6 +2788,8 @@ impl Default for SearchConfig {
             enabled: true,
             prompt: None,
             on_enter: false,
+            mode: SearchMode::Exact,
+            condition: None,
         }
     }
 }
@@ -3023,6 +3044,10 @@ pub struct ListConfig {
     /// Rows marked, or kept from opening, by the values they hold. See
     /// [`RowRule`].
     pub row_rules: Vec<RowRule>,
+    /// Whether the list counts every matching row for its footer. `false`
+    /// skips the count, which a very large table is slow to answer: the
+    /// pager then offers Next for as long as there are more rows.
+    pub show_total: bool,
     /// Constant column values every row must hold: the list shows only those
     /// rows, and its count and export follow. Several resources over one
     /// entity each name their own.
@@ -3320,6 +3345,7 @@ impl Default for ListConfig {
             no_records_message: None,
             messages: ListMessages::default(),
             row_rules: Vec::new(),
+            show_total: true,
             only: std::collections::BTreeMap::new(),
             row_click: RowClick::Open,
             preview: false,
@@ -3450,6 +3476,8 @@ pub(crate) struct ListQuery<'a> {
     pub hooks: &'a [std::sync::Arc<dyn laterite_core::QueryHook>],
     /// The trash view: trashed rows only, the soft-delete scope lifted.
     pub trashed: bool,
+    /// The list's registered search condition, when it names one.
+    pub search: Option<Arc<dyn FilterCondition>>,
 }
 
 /// Adds the entity's query hooks to a list select, or in the trash view swaps
@@ -3850,7 +3878,54 @@ fn filter_condition(
 /// The condition matching `q` across the searchable columns, or `None` when
 /// there is nothing to match: a blank term, a term that folds away, or a list
 /// whose columns are all unsearchable.
-fn search_condition(config: &ListConfig, q: &str) -> Option<sea_query::Condition> {
+fn search_condition(
+    config: &ListConfig,
+    q: &str,
+    custom: Option<&Arc<dyn FilterCondition>>,
+    backend: DbBackend,
+) -> Option<sea_query::Condition> {
+    let q = q.trim();
+    if q.is_empty() {
+        return None;
+    }
+    // The list's own search stands in for the columns.
+    if let Some(condition) = custom {
+        return condition.condition(&FilterCx {
+            field: "q",
+            value: q,
+            values: &HashMap::new(),
+            entity: &config.entity,
+            backend,
+        });
+    }
+    let words: Vec<&str> = q.split_whitespace().collect();
+    match config.search.mode {
+        SearchMode::Exact => phrase_condition(config, q),
+        // A word no column can match fails the row for `all`, and is left
+        // out of `any`.
+        SearchMode::All => {
+            let mut all = sea_query::Condition::all();
+            for word in words {
+                all = all.add(phrase_condition(config, word)?);
+            }
+            Some(all)
+        }
+        SearchMode::Any => {
+            let mut any = sea_query::Condition::any();
+            let mut matched = false;
+            for word in words {
+                if let Some(cond) = phrase_condition(config, word) {
+                    any = any.add(cond);
+                    matched = true;
+                }
+            }
+            matched.then_some(any)
+        }
+    }
+}
+
+/// One phrase matched across the searchable columns.
+fn phrase_condition(config: &ListConfig, q: &str) -> Option<sea_query::Condition> {
     // Capability-gated matchers are deferred and `Db` carries no
     // capability set yet, so the portable default applies. Descriptor-named
     // profiles are PR4; until then a list folds case, like the picker.
@@ -4374,10 +4449,15 @@ pub(crate) async fn query(
         if req.order_by != config.id_field {
             select.order_by_expr(sort_expr(config, &config.id_field), Order::Asc);
         }
+        // With no count, one row more than the page says whether a next
+        // page exists.
         select
-            .limit(req.per_page.unwrap_or(config.per_page).max(0) as u64)
+            .limit(
+                req.per_page.unwrap_or(config.per_page).max(0) as u64
+                    + u64::from(!config.show_total),
+            )
             .offset(req.offset.max(0) as u64);
-        if let Some(cond) = search_condition(config, req.q) {
+        if let Some(cond) = search_condition(config, req.q, req.search.as_ref(), db.backend) {
             select.cond_where(cond);
         }
         if let Some(cond) = filter_condition(config, req.filters, db.backend) {
@@ -4395,9 +4475,21 @@ pub(crate) async fn query(
         scope_select(&mut select, db.backend, &config.entity, req);
         build(db.backend, select)
     };
-    let raw = bind_values(sqlx::query(&sql), values)
+    let mut raw = bind_values(sqlx::query(&sql), values)
         .fetch_all(&db.pool)
         .await?;
+    if !config.show_total {
+        // Uncounted: the total reaches as far as is known, the rows read
+        // and one more when the extra row came back.
+        let size = req.per_page.unwrap_or(config.per_page).max(0) as usize;
+        let more = raw.len() > size;
+        raw.truncate(size);
+        let total = req.offset.max(0) + raw.len() as i64 + i64::from(more);
+        return Ok(ListPage {
+            rows: rows_of_page(config, req, &raw),
+            total,
+        });
+    }
 
     let (csql, cvalues) = {
         let mut count = Query::select();
@@ -4405,7 +4497,7 @@ pub(crate) async fn query(
             .expr(Expr::col(Alias::new(&config.id_field)).count())
             .from(Alias::new(&config.entity));
         // The same conditions, so the pager counts what the list returns.
-        if let Some(cond) = search_condition(config, req.q) {
+        if let Some(cond) = search_condition(config, req.q, req.search.as_ref(), db.backend) {
             count.cond_where(cond);
         }
         if let Some(cond) = filter_condition(config, req.filters, db.backend) {
@@ -4428,8 +4520,19 @@ pub(crate) async fn query(
         .await?
         .0;
 
-    let rows = raw
-        .iter()
+    Ok(ListPage {
+        rows: rows_of_page(config, req, &raw),
+        total,
+    })
+}
+
+/// The rows a query returned, each as the list shows it.
+fn rows_of_page(
+    config: &ListConfig,
+    req: &ListQuery<'_>,
+    raw: &[sqlx::any::AnyRow],
+) -> Vec<RowView> {
+    raw.iter()
         .map(|row| RowView {
             id: get_text(row, ID_ALIAS),
             cells: config
@@ -4454,8 +4557,7 @@ pub(crate) async fn query(
                 })
                 .collect(),
         })
-        .collect();
-    Ok(ListPage { rows, total })
+        .collect()
 }
 
 /// Reads a text-cast column as a display string, treating null or a decode
@@ -4662,11 +4764,27 @@ impl ListConfig {
 
     /// Refuses a filter naming an option source nobody registered, or
     /// following a filter the list lacks.
+    /// The list's registered search condition, when it names one.
+    pub(crate) fn search_with(
+        &self,
+        conditions: &FilterConditionRegistry,
+    ) -> Option<Arc<dyn FilterCondition>> {
+        let name = self.search.condition.as_deref()?;
+        conditions.get(name).map(|reg| reg.condition.clone())
+    }
+
     /// Refuses a filter naming a condition nobody registered.
     pub(crate) fn check_filter_conditions(
         &self,
         conditions: &FilterConditionRegistry,
     ) -> Result<(), String> {
+        if let Some(name) = &self.search.condition {
+            if !conditions.contains_key(name) {
+                return Err(format!(
+                    "the search narrows by `{name}`, which no module registered"
+                ));
+            }
+        }
         for filter in &self.filters {
             if let Some(name) = filter.condition_name() {
                 if !conditions.contains_key(name) {
@@ -4932,6 +5050,7 @@ async fn build_page(
         children_of: structure.map(|t| t.parent_key.as_str()),
         hooks: state.scopes_for(&config.entity),
         trashed,
+        search: config.search_with(&state.filter_conditions),
     };
     // Everything a sort or pager link must preserve, as raw `&k=v` pairs. Askama
     // escapes it into the href, so the ampersands are correct in the markup.
@@ -5167,6 +5286,7 @@ async fn build_page(
                 preview: config.preview,
                 preview_only: config.preview_only,
                 detached: config.detached,
+                counted: config.show_total,
                 sort: order_by,
                 dir: active_dir.to_string(),
                 q: q.trim().to_string(),
@@ -6020,6 +6140,7 @@ fn fragment_of(page: ListTemplate, region: &str, row_actions: Vec<RowAction>) ->
         preview: page.preview,
         preview_only: page.preview_only,
         detached: page.detached,
+        counted: page.counted,
         sort: page.sort,
         dir: page.dir,
         carry: page.carry,
@@ -6208,6 +6329,8 @@ struct ListTemplate {
     preview_only: bool,
     /// Row buttons post by script, with no form around them.
     detached: bool,
+    /// The footer states the total and the number of pages.
+    counted: bool,
     /// The active ordering, carried on the pager links so paging keeps the sort.
     sort: String,
     dir: String,
@@ -6455,6 +6578,8 @@ struct ListFragment {
     preview_only: bool,
     /// Row buttons post by script, with no form around them.
     detached: bool,
+    /// The footer states the total and the number of pages.
+    counted: bool,
     sort: String,
     dir: String,
     carry: String,
@@ -7035,6 +7160,7 @@ mod tests {
             children_of: None,
             hooks: &[],
             trashed: false,
+            search: None,
         }
     }
 
@@ -7049,6 +7175,7 @@ mod tests {
             children_of: None,
             hooks: &[],
             trashed: false,
+            search: None,
         }
     }
 
@@ -7162,6 +7289,7 @@ mod tests {
             children_of: None,
             hooks: &[],
             trashed: false,
+            search: None,
         };
         query(db, c, &req).await.unwrap().total
     }

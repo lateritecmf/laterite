@@ -67,6 +67,9 @@ Key | Default | Description
 `search.enabled` | `true` | `false` removes the box.
 `search.prompt` | "Search" | The placeholder.
 `search.on_enter` | `false` | Ask on Enter only.
+`search.mode` | `exact` | How several words match. `exact`: the text as one phrase. `all`: every word, each in any searchable column. `any`: one word is enough.
+`search.condition` | none | A registered [filter condition](filters.md#narrow-by-your-own-condition) that matches the text in place of the searchable columns; `FilterCx::value` holds it.
+`show_total` | `true` | `false` skips counting the matching rows: the footer shows the page, and Next for as long as more rows follow.
 `toolbar[].label` | | The button's text. Required.
 `toolbar[].href` | | A path under the admin root, or an absolute URL. Required.
 `toolbar[].icon` | none | An icon name from the [shared set](../reference/icons.md).

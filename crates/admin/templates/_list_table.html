@@ -36,10 +36,10 @@
     </table>
   </div>
   <div class="lat-listfoot">
-    <span>{{ shell.tf("Displayed records: {shown} of {total}", [("shown", shown), ("total", total)]) }}</span>
+    <span>{% if counted %}{{ shell.tf("Displayed records: {shown} of {total}", [("shown", shown), ("total", total)]) }}{% else %}{{ shell.tf("Displayed records: {shown}", [("shown", shown)]) }}{% endif %}</span>
     <span class="lat-pager">
       {% if page > 1 %}<a class="lat-btn lat-btn--secondary lat-btn--sm" href="{{ path }}?page={{ page - 1 }}&amp;sort={{ sort }}&amp;dir={{ dir }}{{ carry }}" hx-get="{{ path }}?page={{ page - 1 }}&amp;sort={{ sort }}&amp;dir={{ dir }}{{ carry }}" hx-target="#{{ region }}" hx-swap="outerHTML" hx-push-url="true">&larr; {{ shell.t("Prev") }}</a>{% endif %}
-      <span style="align-self:center">{{ shell.tf("Page {page} of {pages}", [("page", page), ("pages", total_pages)]) }}</span>
+      <span style="align-self:center">{% if counted %}{{ shell.tf("Page {page} of {pages}", [("page", page), ("pages", total_pages)]) }}{% else %}{{ shell.tf("Page {page}", [("page", page)]) }}{% endif %}</span>
       {% if page < total_pages %}<a class="lat-btn lat-btn--secondary lat-btn--sm" href="{{ path }}?page={{ page + 1 }}&amp;sort={{ sort }}&amp;dir={{ dir }}{{ carry }}" hx-get="{{ path }}?page={{ page + 1 }}&amp;sort={{ sort }}&amp;dir={{ dir }}{{ carry }}" hx-target="#{{ region }}" hx-swap="outerHTML" hx-push-url="true">{{ shell.t("Next") }} &rarr;</a>{% endif %}
     </span>
   </div>

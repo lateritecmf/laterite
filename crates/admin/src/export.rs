@@ -106,6 +106,7 @@ pub(crate) async fn handle(
             children_of: None,
             hooks: state.scopes_for(&config.entity),
             trashed: false,
+            search: config.search_with(&state.filter_conditions),
         };
         let page = match list::query(&state.db, &config, &req).await {
             Ok(page) => page,

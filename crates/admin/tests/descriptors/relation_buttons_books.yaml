@@ -4,6 +4,7 @@ title: Books
 permission: acme.manage_shelves
 list:
   deletable: true
+  search: { mode: all }
   messages:
     deleted: 'Pulped {n}.'
     confirm_delete: Pulp the ticked books?
@@ -14,6 +15,7 @@ list:
     title: { tooltip: As printed on the spine, css_class: is-title }
     shelf_id:
       label: Shelf
+      type: number
       default: Unshelved
       clickable: false
       head_css_class: is-shelf

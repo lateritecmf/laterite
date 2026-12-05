@@ -1102,3 +1102,48 @@ async fn a_relation_shown_as_ticks_is_saved_with_the_record() {
         [pair("1", "2"), pair("1", "3"), pair("3", "2")]
     );
 }
+
+#[tokio::test]
+async fn a_search_matches_every_word_or_any_and_a_pager_can_skip_the_count() {
+    let (db, _guard) = test_db().await;
+    let app = app(&db);
+    let session = seeded(&app, &db).await;
+    send(
+        &app,
+        post("/admin/books/new", &session, "title=Dune%20Messiah"),
+    )
+    .await;
+    let titles = |body: &str| {
+        let rows = body.split("<tbody").nth(1).unwrap_or_default().to_string();
+        ["Dune Messiah", ">Dune<", "Emma", "Ulysses"]
+            .into_iter()
+            .filter(|title| rows.contains(title))
+            .collect::<Vec<_>>()
+    };
+    // `all`: each word somewhere in the row, in any order.
+    let (_, _, body) = send(&app, get_htmx("/admin/books?q=messiah%20dune", &session)).await;
+    assert_eq!(titles(&body), ["Dune Messiah"], "{body}");
+    let (_, _, body) = send(&app, get_htmx("/admin/books?q=dune%20emma", &session)).await;
+    assert!(titles(&body).is_empty(), "no row holds both: {body}");
+    // `any`: one word is enough.
+    let (_, _, body) = send(&app, get_htmx("/admin/labels?q=rare%20signed", &session)).await;
+    assert!(
+        body.contains("Rare") && body.contains("Signed") && !body.contains("Loaned"),
+        "{body}"
+    );
+    // No total: the footer counts the page, and Next shows while more follow.
+    let (_, _, body) = send(&app, get_htmx("/admin/labels", &session)).await;
+    assert!(
+        body.contains("Displayed records: 2<")
+            && body.contains("Page 1<")
+            && body.contains("page=2"),
+        "{body}"
+    );
+    let (_, _, body) = send(&app, get_htmx("/admin/labels?page=2", &session)).await;
+    assert!(
+        body.contains("Displayed records: 1<")
+            && body.contains("Page 2<")
+            && !body.contains("page=3"),
+        "{body}"
+    );
+}

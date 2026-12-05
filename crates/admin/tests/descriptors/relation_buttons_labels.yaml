@@ -3,6 +3,9 @@ path: /labels
 title: Labels
 permission: acme.manage_shelves
 list:
+  per_page: 2
+  show_total: false
+  search: { mode: any }
   columns:
     name: {}
 form:

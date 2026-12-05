@@ -353,6 +353,20 @@ impl FilterCondition for Unnamed {
     }
 }
 
+/// The search's own match: a code that starts with what was typed.
+struct ByCode;
+
+impl FilterCondition for ByCode {
+    fn condition(&self, cx: &FilterCx<'_>) -> Option<sea_query::Condition> {
+        use sea_query::IntoCondition;
+        Some(
+            Expr::col((Alias::new(cx.entity), Alias::new("code")))
+                .like(format!("{}%", cx.value))
+                .into_condition(),
+        )
+    }
+}
+
 fn conditioned(db: &Db, conditions: Vec<FilterConditionReg>) -> Router {
     router(
         AuthService::new(db.clone(), AuthConfig::default()),
@@ -411,7 +425,10 @@ async fn a_filter_narrows_by_its_registered_condition_and_sees_the_others() {
     }
     let app = conditioned(
         &db,
-        vec![FilterConditionReg::new("acme.unnamed", Arc::new(Unnamed))],
+        vec![
+            FilterConditionReg::new("acme.unnamed", Arc::new(Unnamed)),
+            FilterConditionReg::new("acme.codes", Arc::new(ByCode)),
+        ],
     );
     let rows = |page: &str| {
         let body = page.split("<tbody").nth(1).unwrap_or_default().to_string();
@@ -423,6 +440,15 @@ async fn a_filter_narrows_by_its_registered_condition_and_sees_the_others() {
     assert_eq!(rows(&page), (true, false), "{page}");
     let page = fetch(&app, &token, "/admin/conditioned?f_code=xyz", true).await;
     assert_eq!(rows(&page), (false, true), "code alone: {page}");
+    // The search box asks the list's own condition: codes that start so.
+    let page = fetch(&app, &token, "/admin/conditioned?q=xy", true).await;
+    assert_eq!(rows(&page), (false, true), "{page}");
+    let page = fetch(&app, &token, "/admin/conditioned?q=bc", true).await;
+    assert_eq!(
+        rows(&page),
+        (false, false),
+        "a prefix, not a substring: {page}"
+    );
     // It reads the other filters: with `code` on xyz it says nothing.
     let page = fetch(&app, &token, "/admin/conditioned?f_lone=0&f_code=xyz", true).await;
     assert_eq!(rows(&page), (false, true), "{page}");
@@ -434,7 +460,10 @@ async fn a_group_filter_follows_another_and_keeps_what_is_still_offered() {
     let token = superuser(&db).await;
     let app = conditioned(
         &db,
-        vec![FilterConditionReg::new("acme.unnamed", Arc::new(Unnamed))],
+        vec![
+            FilterConditionReg::new("acme.unnamed", Arc::new(Unnamed)),
+            FilterConditionReg::new("acme.codes", Arc::new(ByCode)),
+        ],
     );
     let body = fetch(&app, &token, "/admin/conditioned?f_code=abc", true).await;
     let fresh = body
@@ -457,7 +486,7 @@ async fn a_group_filter_follows_another_and_keeps_what_is_still_offered() {
 }
 
 #[tokio::test]
-#[should_panic(expected = "narrows by `acme.unnamed`, which no module registered")]
+#[should_panic(expected = "which no module registered")]
 async fn a_condition_nobody_registered_aborts_boot() {
     let (db, _guard) = test_db().await;
     let _ = conditioned(&db, Vec::new());
