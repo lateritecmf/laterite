@@ -2600,7 +2600,7 @@ where
 }
 
 /// The spacing between keys after a renumber, and the step past either end.
-const REORDER_STEP: i64 = 1000;
+pub(crate) const REORDER_STEP: i64 = 1000;
 
 /// Rows that form a tree through a parent column (adjacency): the list opens
 /// on the rows with no parent, each row with children expands in place, and
@@ -3706,6 +3706,12 @@ fn pivot_expr(config: &ListConfig, name: &str) -> SimpleExpr {
 /// selected cell of that name, which is text. A related column has no column
 /// on this table and sorts by its cell.
 fn sort_expr(config: &ListConfig, field: &str) -> SimpleExpr {
+    // A many-to-many's own order is read from its pivot rows.
+    if matches!(config.scope, Some(Scope::Pivot { .. }))
+        && config.reorder.as_ref().is_some_and(|r| r.column == field)
+    {
+        return pivot_expr(config, field);
+    }
     let column = config.columns.iter().find(|c| c.field == field);
     // A count sorts as the number it is.
     if let Some(count) = column.and_then(|c| count_expr(config, c)) {
@@ -4928,21 +4934,52 @@ async fn ordered_keys(
         let mut select = Query::select();
         select
             .expr_as(
-                Expr::col(Alias::new(&config.id_field)).cast_as(cast.clone()),
-                Alias::new(ID_ALIAS),
-            )
-            .expr_as(
-                Expr::col(Alias::new(column)).cast_as(cast),
+                Expr::col(Alias::new(column)).cast_as(cast.clone()),
                 Alias::new("lat_key"),
             )
-            .from(Alias::new(&config.entity))
-            .order_by(Alias::new(column), Order::Asc)
-            .order_by(Alias::new(&config.id_field), Order::Asc);
-        if let Some(scope) = &config.scope {
-            select.and_where(scope.condition(db.backend, &config.id_field));
-        }
-        for cond in only_conditions(config, db.backend) {
-            select.and_where(cond);
+            .order_by(Alias::new(column), Order::Asc);
+        match &config.scope {
+            // A many-to-many's order is its memberships': the pivot rows of
+            // this parent, each named by its own id.
+            Some(Scope::Pivot {
+                table,
+                parent_key,
+                id_field,
+                value,
+                also,
+                ..
+            }) => {
+                select
+                    .expr_as(
+                        Expr::col(Alias::new(id_field)).cast_as(cast.clone()),
+                        Alias::new(ID_ALIAS),
+                    )
+                    .from(Alias::new(table))
+                    .order_by(Alias::new(id_field), Order::Asc)
+                    .and_where(
+                        Expr::col(Alias::new(parent_key))
+                            .cast_as(cast)
+                            .eq(value.clone()),
+                    );
+                for (c, v) in also {
+                    select.and_where(Expr::col(Alias::new(c)).eq(v.clone()));
+                }
+            }
+            scope => {
+                select
+                    .expr_as(
+                        Expr::col(Alias::new(&config.id_field)).cast_as(cast),
+                        Alias::new(ID_ALIAS),
+                    )
+                    .from(Alias::new(&config.entity))
+                    .order_by(Alias::new(&config.id_field), Order::Asc);
+                if let Some(scope) = scope {
+                    select.and_where(scope.condition(db.backend, &config.id_field));
+                }
+                for cond in only_conditions(config, db.backend) {
+                    select.and_where(cond);
+                }
+            }
         }
         build(db.backend, select)
     };
@@ -4965,15 +5002,22 @@ async fn write_keys(
     column: &str,
     changes: &[(String, i64)],
 ) -> anyhow::Result<()> {
+    // A many-to-many keeps its order on the pivot rows.
+    let (table, id_field) = match &config.scope {
+        Some(Scope::Pivot {
+            table, id_field, ..
+        }) => (table.as_str(), id_field.as_str()),
+        _ => (config.entity.as_str(), config.id_field.as_str()),
+    };
     let mut tx = db.pool.begin().await?;
     for (id, key) in changes {
         let (sql, values) = build(
             db.backend,
             Query::update()
-                .table(Alias::new(&config.entity))
+                .table(Alias::new(table))
                 .value(Alias::new(column), *key)
                 .and_where(
-                    Expr::col(Alias::new(&config.id_field))
+                    Expr::col(Alias::new(id_field))
                         .cast_as(Alias::new(text_cast(db.backend)))
                         .eq(id.clone()),
                 )

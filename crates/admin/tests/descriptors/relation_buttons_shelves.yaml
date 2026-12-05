@@ -63,6 +63,7 @@ relations:
       related_key: label_id
       source: acme.labels
     list:
+      reorder: true
       columns:
         name: {}
   marks:

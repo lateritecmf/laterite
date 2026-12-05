@@ -25,6 +25,7 @@ versions follow [Semantic Versioning](https://semver.org/) as Cargo reads it: be
 ### Added
 
 - A many-to-many relation with `lookup` and fields of its own asks them once for every record ticked, and its `create` button makes a related record through the lookup resource's form and attaches it.
+- `reorder` on a many-to-many relation's list orders its memberships by a pivot column, with the grip and arrows a has-many has.
 - `read_only` on a relation makes its section a list to read, `pivot: <column>` on a section column shows a pivot value, and a field with `depends_on: relations.<name>` is drawn again when that section changes.
 - `messages` on a list (`deleted`, `trashed`, `restored`, `confirm_delete`, `confirm_trash`), a form (`not_found`) and a relation (buttons, questions and flashes) replace the fixed words.
 - A relation's `buttons` (`create`, `add`, `delete`, `remove`) choose what its section offers, and `lookup` lets Add tick several existing records in a resource's list, less those already joined (`add_unassigned` keeps it to records with no parent). A section's actions answer in place.

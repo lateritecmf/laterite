@@ -582,6 +582,11 @@ impl PreparedRelation {
                 config.form.entity = pivot.table.clone();
                 config.form.id_field = pivot.id_field.clone();
                 hide(&mut config.form, &pivot.parent_key);
+                // A membership's place in the order is the framework's to
+                // write: last when it is made, then wherever it is moved.
+                if let Some(reorder) = &config.list.reorder {
+                    hide(&mut config.form, &reorder.column);
+                }
                 for (column, _) in &also {
                     hide_text(&mut config.form, column);
                 }
@@ -806,9 +811,6 @@ impl PreparedRelation {
                 });
             }
             Kind::ManyToMany { pivot, .. } => {
-                // The order would be the pivot's to hold, and the list is not
-                // over the pivot.
-                list.reorder = None;
                 // A membership with nothing of its own has nothing to edit.
                 list.edit_base = self.carries.then(|| self.path(parent_id));
                 list.creatable = false;
@@ -829,7 +831,7 @@ impl PreparedRelation {
     /// Whether the section's rows keep an order of their own: a has-many
     /// whose list declares `reorder`.
     pub(crate) fn reorderable(&self) -> bool {
-        matches!(self.kind, Kind::HasMany { .. }) && self.config.list.reorder.is_some()
+        self.config.list.reorder.is_some() && !self.config.read_only
     }
 
     /// Whether the section offers `button`.
@@ -1025,6 +1027,44 @@ impl PreparedRelation {
             self.row_actions(&path, shell, user),
         )
         .await
+    }
+
+    /// Puts the place after the last into a new membership's values, when
+    /// the section keeps an order: `nth` among those made together.
+    async fn place_last(
+        &self,
+        db: &Db,
+        parent_id: &str,
+        nth: i64,
+        data: &mut HashMap<String, String>,
+    ) -> Result<(), sqlx::Error> {
+        let (Kind::ManyToMany { pivot, .. }, Some(reorder)) =
+            (&self.kind, &self.config.list.reorder)
+        else {
+            return Ok(());
+        };
+        let (sql, values) = {
+            let mut select = Sql::select();
+            select
+                .expr(Expr::col(Alias::new(&reorder.column)).max())
+                .from(Alias::new(&pivot.table))
+                .and_where(
+                    Expr::col(Alias::new(&pivot.parent_key))
+                        .cast_as(Alias::new(text_cast(db.backend)))
+                        .eq(parent_id.to_string()),
+                );
+            for (c, v) in &self.also {
+                select.and_where(Expr::col(Alias::new(c)).eq(v.clone()));
+            }
+            build(db.backend, select)
+        };
+        let (last,): (Option<i64>,) =
+            laterite_core::query::bind_values_as(sqlx::query_as(&sql), values)
+                .fetch_one(&db.pool)
+                .await?;
+        let place = last.unwrap_or(0) + list::REORDER_STEP * (nth + 1);
+        data.insert(reorder.column.clone(), place.to_string());
+        Ok(())
     }
 
     /// Whether one row of `table` has every column equal to its value.
@@ -1453,6 +1493,13 @@ pub(crate) async fn create(
             }
         }
     }
+    if rel
+        .place_last(&state.db, &parent_id, 0, &mut data)
+        .await
+        .is_err()
+    {
+        return render_error();
+    }
     form::create(
         &state,
         &rel.new_form_for(&parent_id),
@@ -1545,6 +1592,13 @@ pub(crate) async fn record_create(
     membership.insert(pivot.parent_key.clone(), parent_id.clone());
     membership.insert(pivot.related_key.clone(), id.to_string());
     membership.extend(rel.also.iter().cloned());
+    if rel
+        .place_last(&state.db, &parent_id, 0, &mut membership)
+        .await
+        .is_err()
+    {
+        return render_error();
+    }
     let joined = form::FormHandle::new(state.db.clone(), state.cache.clone(), attach.clone())
         .create(membership, &actor)
         .await;
@@ -1623,9 +1677,27 @@ async fn create_ticked(
         data.insert(pivot.related_key.clone(), fresh.join(","));
     } else {
         let actor = Actor::from(user);
-        for id in &fresh[1..] {
+        // In the order ticked: the first takes the next place, the rest follow.
+        if rel
+            .place_last(&state.db, parent_id, 0, &mut data)
+            .await
+            .is_err()
+        {
+            return render_error();
+        }
+        for (nth, id) in fresh[1..].iter().enumerate() {
             let mut each = data.clone();
             each.insert(pivot.related_key.clone(), id.clone());
+            if let Some(reorder) = &rel.config.list.reorder {
+                let first: i64 = data
+                    .get(&reorder.column)
+                    .and_then(|v| v.parse().ok())
+                    .unwrap_or(0);
+                each.insert(
+                    reorder.column.clone(),
+                    (first + list::REORDER_STEP * (nth as i64 + 1)).to_string(),
+                );
+            }
             if let Err(error) = handle.create(each, &actor).await {
                 let mut failed = 0;
                 let mut told = Told::default();
@@ -1998,6 +2070,13 @@ pub(crate) async fn add(
                 data.insert(pivot.parent_key.clone(), parent_id.clone());
                 data.insert(pivot.related_key.clone(), id.clone());
                 data.extend(rel.also.iter().cloned());
+                if rel
+                    .place_last(&state.db, &parent_id, 0, &mut data)
+                    .await
+                    .is_err()
+                {
+                    return render_error();
+                }
                 form::FormHandle::new(state.db.clone(), state.cache.clone(), attach.clone())
                     .create(data, &actor)
                     .await

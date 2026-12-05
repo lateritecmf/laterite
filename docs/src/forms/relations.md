@@ -372,7 +372,11 @@ Path | Does
 `/products/7/variants/new` | Has-many: a new related record. Many-to-many: Attach, a record from the picker with the pivot fields. Saves return to the parent.
 `/products/7/variants/3/edit` | Has-many: the related record `3`. Many-to-many: pivot row `3`'s fields. Only under its own parent.
 `/products/7/variants/delete` | Has-many: deletes the selected records through the related entity's listeners and persister. Many-to-many: deletes the selected pivot rows the same way; the records stay.
-`/products/7/variants/reorder` | Has-many with `reorder` on its `list`: moves one record within the parent's section. See [Trees and Reordering](../lists/structures.md).
+`/products/7/variants/pick` | With `lookup`: the list Add ticks from, less what the parent holds.
+`/products/7/variants/add` | Joins the ticked records to the parent.
+`/products/7/variants/remove` | Has-many with `remove`: clears the selected records' foreign key.
+`/products/7/tags/record/new` | Many-to-many with `create`: a new related record, attached when saved.
+`/products/7/variants/reorder` | With `reorder` on its `list`: moves one record within the parent's section. A many-to-many keeps the order in that column of its pivot table, and a new membership goes last. See [Trees and Reordering](../lists/structures.md).
 
 A relation needs a form on the parent. A relation's name is a path segment and
 cannot be `new`, `edit`, `delete`, `import`, `export` or `columns`. Attaching

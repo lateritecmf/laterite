@@ -91,6 +91,11 @@ impl Migration for CreateTables {
                         .big_integer()
                         .not_null(),
                 )
+                .col(
+                    ColumnDef::new(Alias::new("sort_order"))
+                        .big_integer()
+                        .null(),
+                )
                 .to_owned(),
         )
         .await?;
@@ -657,4 +662,50 @@ async fn a_related_record_is_made_and_attached_in_one_step() {
     // A relation without `create` has no such page.
     let (status, _, _) = send(&app, get("/admin/shelves/1/books/record/new", &session)).await;
     assert_eq!(status, StatusCode::NOT_FOUND);
+}
+
+#[tokio::test]
+async fn a_many_to_many_keeps_an_order_on_its_memberships() {
+    let (db, _guard) = test_db().await;
+    let app = app(&db);
+    let session = seeded(&app, &db).await;
+    send(
+        &app,
+        post("/admin/shelves/1/labels/add", &session, "id=3&id=1"),
+    )
+    .await;
+    send(&app, post("/admin/shelves/2/labels/add", &session, "id=2")).await;
+    send(&app, post("/admin/shelves/1/labels/add", &session, "id=2")).await;
+    assert_eq!(
+        column(&db, "shelf_labels", "sort_order").await,
+        ["1000", "2000", "1000", "3000"],
+        "each new membership goes last under its own parent"
+    );
+    let order = |body: &str| {
+        let mut found: Vec<(usize, &str)> = ["Signed", "Rare", "Loaned"]
+            .into_iter()
+            .filter_map(|name| body.find(name).map(|at| (at, name)))
+            .collect();
+        found.sort();
+        found.into_iter().map(|(_, name)| name).collect::<Vec<_>>()
+    };
+    let (_, _, body) = send(&app, get_htmx("/admin/shelves/1/labels", &session)).await;
+    assert_eq!(order(&body), ["Loaned", "Signed", "Rare"], "{body}");
+    assert!(
+        body.contains("/admin/shelves/1/labels/reorder"),
+        "the rows can be moved: {body}"
+    );
+    // The last membership (pivot row 4) moves up one place.
+    let (status, _, body) = send(
+        &app,
+        post_htmx("/admin/shelves/1/labels/reorder", &session, "id=4&move=up"),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(order(&body), ["Loaned", "Rare", "Signed"], "{body}");
+    assert_eq!(
+        column(&db, "shelf_labels", "sort_order").await[2],
+        "1000",
+        "another parent's order is left alone"
+    );
 }
