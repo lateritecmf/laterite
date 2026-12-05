@@ -1,0 +1,11 @@
+entity: books
+path: /books
+title: Books
+permission: acme.manage_shelves
+list:
+  columns:
+    title: {}
+form:
+  title: Book
+  fields:
+    title: { rules: [required] }

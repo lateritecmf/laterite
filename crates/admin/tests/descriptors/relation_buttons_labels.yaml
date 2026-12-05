@@ -1,0 +1,11 @@
+entity: labels
+path: /labels
+title: Labels
+permission: acme.manage_shelves
+list:
+  columns:
+    name: {}
+form:
+  title: Label
+  fields:
+    name: { rules: [required] }

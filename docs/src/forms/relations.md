@@ -78,6 +78,62 @@ Contributions {
 }
 ```
 
+## Choose the buttons
+
+```yaml
+# descriptors/shelves.yaml
+relations:
+  books:
+    label: Book
+    entity: books
+    foreign_key: shelf_id
+    buttons: create|add|remove
+    lookup: acme/library/books
+    list:
+      columns:
+        title: {}
+    form:
+      fields:
+        title: { rules: [required] }
+  labels:
+    label: Label
+    entity: labels
+    lookup: acme/library/labels
+    pivot:
+      table: shelf_labels
+      parent_key: shelf_id
+      related_key: label_id
+      source: acme.labels
+    list:
+      columns:
+        name: {}
+```
+
+```rust
+RelationConfig::has_many("books", "Book", "books", "shelf_id", list, form)
+    .buttons([RelationButton::Create, RelationButton::Add, RelationButton::Remove])
+    .lookup("acme/library/books");
+```
+
+Button | Has-many | Many-to-many
+--- | --- | ---
+`create` | New: a record made under the parent | not offered
+`add` | Add: existing records ticked in the `lookup` list take the parent's id | Add: existing records get a pivot row
+`delete` | Delete on each row | not offered
+`remove` | Remove on each row: the foreign key is cleared, the record stays | Remove on each row: the pivot row is deleted
+
+`buttons` | Gives
+--- | ---
+omitted | `create|delete` for a has-many, `add|remove` for a many-to-many
+`create|add` or `[create, add]` | Those buttons
+`false` | No buttons
+
+Many-to-many `add` | Opens
+--- | ---
+no `lookup` | The Attach page, with the picker over `source`
+`lookup`, no `form` fields | The resource's list in a dialog, several rows ticked at once
+`lookup` and `form` fields | The Attach page, its picker carrying a Look up button
+
 ## Declare a polymorphic relation
 
 ```yaml
@@ -222,6 +278,8 @@ Key | Default | Does
 `list` | required | The section's list: the same keys as a resource's `list`. Its columns are the related table's.
 `form` | required for has-many | Has-many: the related record's form. Many-to-many: the fields kept on the pivot row, asked for on Attach; empty gives the section no Edit.
 `permission` | the parent's | A permission the user must also hold.
+`buttons` | by kind | The section's buttons. See [Choose the buttons](#choose-the-buttons).
+`lookup` | none | A resource's path under the admin root, over the related table. Required by a has-many's `add`; the foreign key column takes nulls for `remove`.
 
 Pivot key | Default | Does
 --- | --- | ---

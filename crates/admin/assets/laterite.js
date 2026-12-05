@@ -374,6 +374,152 @@ window.lat.flash = function (text, level, opts) {
   return toast;
 };
 
+// Messages a response raises beside what it swapped in: the server names them
+// in `HX-Trigger`, each with its level.
+document.addEventListener('lat:flash', function (e) {
+  ((e.detail && e.detail.items) || []).forEach(function (m) { window.lat.flash(m.text, m.level); });
+});
+
+// Lookup: a resource's own list in a dialog, with its columns, search,
+// filters, sorting and paging. A click on a row, or Enter on it, hands its id
+// and first cell to `done`. With `opts.several` the rows are ticked instead,
+// the ticks are kept from page to page, and `done` gets the ids on Add.
+(function () {
+  var dialog = null;
+  var BOXES = 'tbody input[type="checkbox"][name="id"]';
+  window.lat.lookup = function (url, title, done, opts) {
+    opts = opts || {};
+    if (!dialog) {
+      dialog = document.createElement('dialog');
+      dialog.className = 'lat-dialog lat-dialog--pick lat-dialog--lookup';
+      var cancel = document.body.getAttribute('data-lat-cancel') || 'Cancel';
+      dialog.innerHTML =
+        '<div class="lat-dialog__head"><h2></h2><button type="button" class="lat-dialog__close" data-lat-dialog-close aria-label="' + cancel + '">&times;</button></div>' +
+        '<div class="lat-dialog__body" data-lookup-body></div>' +
+        '<div class="lat-dialog__actions" data-lookup-actions hidden><button type="button" class="lat-btn lat-btn--secondary" data-lat-dialog-close>' + cancel + '</button>' +
+        '<button type="button" class="lat-btn lat-btn--primary" data-lookup-add disabled></button></div>';
+      document.body.appendChild(dialog);
+      // What the list swaps in asks to change the address; a dialog has none.
+      dialog.addEventListener('htmx:configRequest', function (e) {
+        var from = e.detail && e.detail.elt;
+        if (from && from.removeAttribute) from.removeAttribute('hx-push-url');
+      });
+      dialog.addEventListener('htmx:beforeHistoryUpdate', function (e) { e.preventDefault(); });
+      dialog.addEventListener('close', function () {
+        dialog.querySelector('[data-lookup-body]').innerHTML = '';
+      });
+    }
+    var body = dialog.querySelector('[data-lookup-body]');
+    var actions = dialog.querySelector('[data-lookup-actions]');
+    var add = dialog.querySelector('[data-lookup-add]');
+    var chosen = [];
+    dialog.querySelector('h2').textContent = title || '';
+    body.innerHTML = '<p class="lat-lookup__wait" aria-busy="true">…</p>';
+    actions.hidden = !opts.several;
+    add.textContent = opts.add || 'Add';
+    function idOf(row) {
+      return decodeURIComponent((row.getAttribute('data-lat-href') || '').split('/').pop().split('?')[0]);
+    }
+    function pick(row) {
+      var id = idOf(row);
+      if (!id) return;
+      var cell = row.querySelector('td:not(.lat-table__pick):not(.lat-table__actions)');
+      dialog.close();
+      done(id, cell ? cell.textContent.trim() : '');
+    }
+    // The ticks on show, laid over what was ticked on other pages.
+    function gather() {
+      Array.prototype.forEach.call(body.querySelectorAll(BOXES), function (box) {
+        var at = chosen.indexOf(box.value);
+        if (box.checked && at === -1) chosen.push(box.value);
+        if (!box.checked && at !== -1) chosen.splice(at, 1);
+      });
+      add.disabled = !chosen.length;
+    }
+    function restore() {
+      Array.prototype.forEach.call(body.querySelectorAll(BOXES), function (box) {
+        box.checked = chosen.indexOf(box.value) !== -1;
+      });
+      gather();
+    }
+    // Ahead of the page's own row handling, which would follow the address.
+    dialog.onclick = function (e) {
+      var row = e.target.closest ? e.target.closest('tr[data-lat-href]') : null;
+      if (!row || e.target.closest('a,button,input,select,label')) return;
+      e.preventDefault();
+      e.stopPropagation();
+      if (!opts.several) return pick(row);
+      var box = row.querySelector(BOXES);
+      if (!box) return;
+      box.checked = !box.checked;
+      gather();
+    };
+    dialog.onkeydown = function (e) {
+      if (e.key !== 'Enter' || !e.target.matches || !e.target.matches('tr[data-lat-href]')) return;
+      e.preventDefault();
+      e.stopPropagation();
+      if (!opts.several) return pick(e.target);
+      var box = e.target.querySelector(BOXES);
+      if (box) { box.checked = !box.checked; gather(); }
+    };
+    dialog.onchange = function () { if (opts.several) setTimeout(gather, 0); };
+    if (dialog._latRestore) dialog.removeEventListener('htmx:afterSwap', dialog._latRestore);
+    dialog._latRestore = function () { if (opts.several) restore(); };
+    dialog.addEventListener('htmx:afterSwap', dialog._latRestore);
+    add.onclick = function () {
+      gather();
+      if (!chosen.length) return;
+      dialog.close();
+      done(chosen.slice());
+    };
+    gather();
+    if (!dialog.open) dialog.showModal();
+    fetch(url, { credentials: 'same-origin', headers: { Accept: 'text/html' } })
+      .then(function (resp) { return resp.ok ? resp.text() : Promise.reject(resp.status); })
+      .then(function (html) {
+        var page = new DOMParser().parseFromString(html, 'text/html');
+        var content = page.querySelector('#lat-content');
+        if (!content) return Promise.reject('no list');
+        var heading = content.querySelector('.lat-toolbar');
+        if (heading) heading.remove();
+        Array.prototype.forEach.call(content.querySelectorAll('.lat-breadcrumb'), function (b) { b.remove(); });
+        body.innerHTML = '';
+        while (content.firstChild) body.appendChild(document.adoptNode(content.firstChild));
+        Array.prototype.forEach.call(body.querySelectorAll('[hx-push-url]'), function (el) { el.removeAttribute('hx-push-url'); });
+        if (window.htmx) window.htmx.process(body);
+        if (window.lat.scan) window.lat.scan(body);
+        var search = body.querySelector('#lat-list-search');
+        if (search) search.focus();
+      })
+      .catch(function () {
+        body.innerHTML = '<p class="lat-lookup__wait">' + (document.body.getAttribute('data-lat-failed') || 'This list could not be opened.') + '</p>';
+      });
+  };
+})();
+
+// A relation's Add: the lookup with several rows ticked, posted to the section,
+// which answers with its list as it now stands.
+window.lat.widget('lookup-add', function (button) {
+  button.addEventListener('click', function () {
+    window.lat.lookup(button.getAttribute('data-lookup'), button.getAttribute('data-title'), function (ids) {
+      var region = document.getElementById(button.getAttribute('data-region'));
+      button.disabled = true;
+      button.setAttribute('aria-busy', 'true');
+      window.htmx.ajax('POST', button.getAttribute('data-post'), {
+        target: region,
+        swap: 'outerHTML',
+        values: { _csrf: button.getAttribute('data-csrf'), id: ids }
+      }).then(function () {
+        button.disabled = false;
+        button.removeAttribute('aria-busy');
+      }, function () {
+        button.disabled = false;
+        button.removeAttribute('aria-busy');
+      });
+    }, { several: true, add: button.getAttribute('data-add') });
+  });
+});
+
 // A response htmx will not swap is otherwise swallowed, so a 500 or a dropped
 // connection leaves the click with no outcome. The 422 above marks itself
 // not-an-error, so a form's own validation errors never reach this.

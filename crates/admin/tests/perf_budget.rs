@@ -31,10 +31,12 @@ const SESSION_COOKIE: &str = "laterite_session";
 /// both again and each screen's page weight, and for the related record lock, which raised the
 /// script's ceiling, and for actions in place, which raised both and each screen's page weight,
 /// and for the group filter, the image column and filter conditions, which raised both and each
-/// screen's page weight.
+/// screen's page weight. Re-recorded 2026-12-05 for the lookup dialog moving into the shared
+/// script with a several-at-once mode, which raised the script's ceiling and each screen's
+/// page weight.
 const ASSETS: &[(&str, usize, usize)] = &[
-    ("laterite.css", 112_025, 113_500),
-    ("laterite.js", 167_926, 169_500),
+    ("laterite.css", 112_720, 113_500),
+    ("laterite.js", 175_198, 177_000),
     ("theme-boot.js", 1_973, 4_000),
     ("vendor/htmx.min.js", 51_238, 56_000),
 ];
@@ -47,21 +49,21 @@ const SCREENS: &[Screen] = &[
         name: "list",
         path: "/admin/products",
         html: (25_096, 30_000),
-        weight: (370_906, 373_000),
+        weight: (378_873, 381_000),
         queries: (10, 12),
     },
     Screen {
         name: "form (new)",
         path: "/admin/products/new",
         html: (9_436, 12_000),
-        weight: (355_246, 357_500),
+        weight: (363_213, 365_500),
         queries: (7, 9),
     },
     Screen {
         name: "form (edit)",
         path: "/admin/products/1/edit",
         html: (9_441, 12_000),
-        weight: (355_251, 357_500),
+        weight: (363_218, 365_500),
         queries: (8, 10),
     },
 ];

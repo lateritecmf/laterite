@@ -1,0 +1,36 @@
+entity: shelves
+path: /shelves
+title: Shelves
+permission: acme.manage_shelves
+list:
+  columns:
+    name: {}
+form:
+  title: Shelf
+  fields:
+    name: { rules: [required] }
+relations:
+  books:
+    label: Book
+    entity: books
+    foreign_key: shelf_id
+    buttons: add|remove
+    lookup: books
+    list:
+      columns:
+        title: {}
+    form:
+      fields:
+        title: { rules: [required] }
+  labels:
+    label: Label
+    entity: labels
+    lookup: labels
+    pivot:
+      table: shelf_labels
+      parent_key: shelf_id
+      related_key: label_id
+      source: acme.labels
+    list:
+      columns:
+        name: {}

@@ -78,6 +78,63 @@ pub struct RelationConfig {
     /// Whether the relation has a section on the parent's edit page. `false`
     /// keeps `soft_delete` and `delete` and mounts nothing. Default `true`.
     pub section: bool,
+    /// The section's buttons. `None` is the relation's own set: `create` and
+    /// `delete` for a has-many, `add` and `remove` for a many-to-many.
+    #[serde(deserialize_with = "buttons_from")]
+    pub buttons: Option<Vec<RelationButton>>,
+    /// A resource's path under the admin root, over the related table: Add
+    /// opens its list in a dialog to choose existing records from.
+    pub lookup: Option<String>,
+}
+
+/// One thing a relation's section lets its reader do.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+#[non_exhaustive]
+pub enum RelationButton {
+    /// Has-many: a new related record, made under the parent.
+    Create,
+    /// Existing records joined to the parent: a has-many's take the parent's
+    /// id, a many-to-many's get a pivot row.
+    Add,
+    /// Has-many: the related record is deleted.
+    Delete,
+    /// The record leaves the parent and stays: a has-many's foreign key is
+    /// cleared, a many-to-many's pivot row is deleted.
+    Remove,
+}
+
+/// Reads `buttons` as a list, a `create|delete` string, or `false` for none.
+fn buttons_from<'de, D: serde::Deserializer<'de>>(
+    de: D,
+) -> Result<Option<Vec<RelationButton>>, D::Error> {
+    use serde::de::Error;
+    let one = |name: &str| {
+        serde_json::from_value::<RelationButton>(serde_json::Value::String(name.to_string()))
+            .map_err(|_| D::Error::custom(format!("`{name}` is not a relation button")))
+    };
+    match serde_json::Value::deserialize(de)? {
+        serde_json::Value::Null => Ok(None),
+        serde_json::Value::Bool(false) => Ok(Some(Vec::new())),
+        serde_json::Value::String(text) => text
+            .split('|')
+            .map(str::trim)
+            .filter(|name| !name.is_empty())
+            .map(one)
+            .collect::<Result<_, _>>()
+            .map(Some),
+        serde_json::Value::Array(items) => items
+            .iter()
+            .map(|item| match item.as_str() {
+                Some(name) => one(name),
+                None => Err(D::Error::custom("a relation button is a name")),
+            })
+            .collect::<Result<_, _>>()
+            .map(Some),
+        _ => Err(D::Error::custom(
+            "`buttons` is a list, a `create|delete` string, or false",
+        )),
+    }
 }
 
 /// The table joining a many-to-many relation's two sides, one row per
@@ -185,6 +242,8 @@ impl RelationConfig {
             soft_delete: false,
             delete: false,
             section: true,
+            buttons: None,
+            lookup: None,
         }
     }
 
@@ -214,6 +273,8 @@ impl RelationConfig {
             soft_delete: false,
             delete: false,
             section: true,
+            buttons: None,
+            lookup: None,
         }
     }
 
@@ -234,6 +295,18 @@ impl RelationConfig {
         self.permission = Some(code.into());
         self
     }
+
+    /// The section's buttons, in place of the relation's own set.
+    pub fn buttons(mut self, buttons: impl IntoIterator<Item = RelationButton>) -> Self {
+        self.buttons = Some(buttons.into_iter().collect());
+        self
+    }
+
+    /// The resource whose list Add opens to choose existing records from.
+    pub fn lookup(mut self, resource: impl Into<String>) -> Self {
+        self.lookup = Some(resource.into());
+        self
+    }
 }
 
 impl Default for RelationConfig {
@@ -252,6 +325,8 @@ impl Default for RelationConfig {
             soft_delete: false,
             delete: false,
             section: true,
+            buttons: None,
+            lookup: None,
         }
     }
 }
@@ -301,6 +376,13 @@ pub(crate) struct PreparedRelation {
     /// The parent's update grant: changing related records is changing the
     /// parent, so without it the section offers no New.
     write_permission: Option<String>,
+    /// What the section offers, resolved from `buttons` or the kind's own set.
+    buttons: Vec<RelationButton>,
+    /// The lookup's list address under the admin root, when Add chooses
+    /// several records in a dialog.
+    lookup: Option<String>,
+    /// Whether a membership or record form declares a field of its own.
+    carries: bool,
 }
 
 /// Keeps a text column of this name out of sight and in the submission: a
@@ -388,6 +470,18 @@ impl PreparedRelation {
                 also.push((column.clone(), parent.list.entity.clone()));
             }
         }
+        let lookup = match config.lookup.as_deref().map(|l| l.trim().trim_matches('/')) {
+            Some(path)
+                if path.is_empty()
+                    || path.contains("..")
+                    || path.contains(['?', '#', ':', ' ']) =>
+            {
+                return Err(fail("`lookup` is a resource's path under the admin".into()));
+            }
+            other => other.map(str::to_string),
+        };
+        // What a membership carries of its own, before the keys join the form.
+        let carries = config.form.fields.iter().any(|f| !f.hidden);
         let (kind, form) = match (keyed, config.pivot.clone()) {
             (Some(foreign_key), None) => {
                 if !crate::sql::valid_ident(&foreign_key) {
@@ -427,14 +521,15 @@ impl PreparedRelation {
                 // membership is fixed and the form hides it.
                 let mut attach = config.form.clone();
                 if !attach.fields.iter().any(|f| f.name == pivot.related_key) {
+                    let mut options = serde_json::json!({ "source": pivot.source });
+                    if let Some(path) = &lookup {
+                        options["lookup"] = serde_json::Value::String(path.clone());
+                    }
                     attach.fields.insert(
                         0,
-                        form::FormField::reference(
-                            &pivot.related_key,
-                            config.label.clone(),
-                            &pivot.source,
-                        )
-                        .required(),
+                        form::FormField::of(&pivot.related_key, config.label.clone(), "reference")
+                            .options(options)
+                            .required(),
                     );
                 }
                 hide(&mut config.form, &pivot.related_key);
@@ -450,6 +545,26 @@ impl PreparedRelation {
                 ))
             }
         };
+        let many = matches!(kind, Kind::ManyToMany { .. });
+        let buttons = match &config.buttons {
+            Some(buttons) => buttons.clone(),
+            None if many => vec![RelationButton::Add, RelationButton::Remove],
+            None => vec![RelationButton::Create, RelationButton::Delete],
+        };
+        let has = |button| buttons.contains(&button);
+        if many && (has(RelationButton::Create) || has(RelationButton::Delete)) {
+            return Err(fail(
+                "a many-to-many relation's buttons are `add` and `remove`".into(),
+            ));
+        }
+        if !many && has(RelationButton::Add) && lookup.is_none() {
+            return Err(fail(
+                "the `add` button needs `lookup`, the resource to choose from".into(),
+            ));
+        }
+        // A membership that carries fields is attached one at a time, through
+        // its form; the reference field there holds the lookup.
+        let lookup = lookup.filter(|_| !(many && carries));
         let persister = form.persister();
         let entity = form.config.entity.clone();
         let bulk = Arc::new(BulkContext {
@@ -477,6 +592,9 @@ impl PreparedRelation {
             form: Arc::new(form),
             bulk,
             write_permission: parent.permissions.update.clone(),
+            buttons,
+            lookup,
+            carries,
         })
     }
 
@@ -520,8 +638,10 @@ impl PreparedRelation {
         list.create_permission = self.write_permission.clone();
         match &self.kind {
             Kind::HasMany { foreign_key } => {
-                list.edit_base = Some(self.path(parent_id));
-                list.creatable = true;
+                // A record with no field declared here has nothing to edit here.
+                list.edit_base = self.carries.then(|| self.path(parent_id));
+                list.creatable = self.offers(RelationButton::Create);
+                list.deletable &= self.offers(RelationButton::Delete);
                 // A section is one parent's rows, never a tree of its own.
                 list.tree = None;
                 list.scope = Some(list::Scope::Column {
@@ -535,9 +655,9 @@ impl PreparedRelation {
                 // over the pivot.
                 list.reorder = None;
                 // A membership with nothing of its own has nothing to edit.
-                list.edit_base =
-                    (!self.config.form.fields.is_empty()).then(|| self.path(parent_id));
+                list.edit_base = self.carries.then(|| self.path(parent_id));
                 list.creatable = false;
+                list.deletable &= self.offers(RelationButton::Remove);
                 list.scope = Some(list::Scope::Pivot {
                     table: pivot.table.clone(),
                     parent_key: pivot.parent_key.clone(),
@@ -557,18 +677,57 @@ impl PreparedRelation {
         matches!(self.kind, Kind::HasMany { .. }) && self.config.list.reorder.is_some()
     }
 
-    /// The per-row action: Delete for a record, Remove for a membership.
-    fn row_action(&self, path: &str, shell: &Shell) -> list::RowAction {
-        let (label, confirm, icon) = match &self.kind {
-            Kind::HasMany { .. } => (t!("Delete"), t!("Delete this record?"), "trash-2"),
-            Kind::ManyToMany { .. } => (t!("Remove"), t!("Remove this record?"), "unlink"),
-        };
-        list::RowAction {
-            path: format!("{path}/delete"),
-            label: shell.tt(&label),
-            confirm: shell.tt(&confirm),
-            icon,
+    /// Whether the section offers `button`.
+    fn offers(&self, button: RelationButton) -> bool {
+        self.buttons.contains(&button)
+    }
+
+    /// Whether the section has a form page behind its first button: a
+    /// has-many's New, or the Attach of a many-to-many chosen one at a time.
+    fn has_new_page(&self) -> bool {
+        match &self.kind {
+            Kind::HasMany { .. } => self.offers(RelationButton::Create),
+            Kind::ManyToMany { .. } => self.offers(RelationButton::Add) && self.lookup.is_none(),
         }
+    }
+
+    /// The per-row actions the section offers: Remove for a record that
+    /// leaves and stays, Delete for a record that goes.
+    fn row_actions(
+        &self,
+        path: &str,
+        shell: &Shell,
+        user: &AuthenticatedUser,
+    ) -> Vec<list::RowAction> {
+        let writable = self
+            .write_permission
+            .as_deref()
+            .is_none_or(|p| user.permissions.allows(p));
+        if !writable {
+            return Vec::new();
+        }
+        let many = matches!(self.kind, Kind::ManyToMany { .. });
+        let mut actions = Vec::new();
+        if self.offers(RelationButton::Remove) {
+            actions.push(list::RowAction {
+                path: match many {
+                    true => format!("{path}/delete"),
+                    false => format!("{path}/remove"),
+                },
+                label: shell.tt(&t!("Remove")),
+                confirm: shell.tt(&t!("Remove this record?")),
+                icon: "unlink",
+            });
+        }
+        if !many && self.offers(RelationButton::Delete) {
+            actions.push(list::RowAction {
+                path: format!("{path}/delete"),
+                label: shell.tt(&t!("Delete")),
+                confirm: shell.tt(&t!("Delete this record?")),
+                icon: "trash-2",
+            });
+        }
+        actions
     }
 
     /// The New or Attach button's label.
@@ -578,6 +737,52 @@ impl PreparedRelation {
             Kind::HasMany { .. } => shell.tt(&t!("New {label}", label = label)),
             Kind::ManyToMany { .. } => shell.tt(&t!("Attach {label}", label = label)),
         }
+    }
+
+    /// The section's buttons for someone who may change the parent.
+    fn section_buttons(&self, path: &str, shell: &Shell) -> Vec<crate::ui::Button> {
+        let mut buttons = Vec::new();
+        if self.has_new_page() {
+            buttons.push(
+                crate::ui::Button::link(self.new_label(shell), format!("{path}/new")).small(),
+            );
+        }
+        if let (true, Some(lookup)) = (self.offers(RelationButton::Add), &self.lookup) {
+            let label = shell.tt(&self.config.label);
+            buttons.push(
+                crate::ui::Button::lookup(
+                    shell.tt(&t!("Add {label}", label = label)),
+                    format!("{}/{lookup}/pick/many", shell.base),
+                    format!("{path}/add"),
+                    format!("lat-rel-{}", self.config.name),
+                )
+                .small(),
+            );
+        }
+        buttons
+    }
+
+    /// The section's list region as it stands, for an action answered in place.
+    async fn region(
+        &self,
+        state: &AdminState,
+        parent_id: &str,
+        user: &AuthenticatedUser,
+        shell: &Shell,
+    ) -> Result<crate::html::Markup, ()> {
+        let path = self.path(parent_id);
+        list::fragment(
+            state,
+            &self.list_for(parent_id),
+            &path,
+            ListParams::default(),
+            &HashMap::new(),
+            user,
+            shell.clone(),
+            &format!("lat-rel-{}", self.config.name),
+            self.row_actions(&path, shell, user),
+        )
+        .await
     }
 
     /// Whether one row of `table` has every column equal to its value.
@@ -694,28 +899,16 @@ impl PreparedRelation {
             }
         }
         let path = self.path(parent_id);
-        let html = list::fragment(
-            state,
-            &self.list_for(parent_id),
-            &path,
-            ListParams::default(),
-            &HashMap::new(),
-            user,
-            shell.clone(),
-            &format!("lat-rel-{}", self.config.name),
-            Some(self.row_action(&path, shell)),
-        )
-        .await
-        .ok()?;
+        let html = self.region(state, parent_id, user, shell).await.ok()?;
         let writable = self
             .write_permission
             .as_deref()
             .is_none_or(|p| user.permissions.allows(p));
         let mut toolbar = crate::ui::Toolbar::section(self.config.title.clone());
         if writable {
-            toolbar = toolbar.button(
-                crate::ui::Button::link(self.new_label(shell), format!("{path}/new")).small(),
-            );
+            for button in self.section_buttons(&path, shell) {
+                toolbar = toolbar.button(button);
+            }
         }
         Some(RelationSection {
             toolbar: toolbar.render(shell),
@@ -760,7 +953,7 @@ impl PreparedRelation {
             user,
             shell.clone(),
             &format!("lat-rel-{}", self.config.name),
-            None,
+            Vec::new(),
         )
         .await
         .ok()
@@ -842,7 +1035,7 @@ pub(crate) async fn index(
         &user,
         shell.clone(),
         &format!("lat-rel-{}", rel.config.name),
-        Some(rel.row_action(&path, &shell)),
+        rel.row_actions(&path, &shell, &user),
     )
     .await
     {
@@ -857,8 +1050,12 @@ pub(crate) async fn index(
     let page = SectionPage {
         shell: &shell,
         back: rel.parent_edit(&parent_id),
-        toolbar: crate::ui::Toolbar::default()
-            .button(crate::ui::Button::link(rel.new_label(&shell), format!("{path}/new")).small())
+        toolbar: rel
+            .section_buttons(&path, &shell)
+            .into_iter()
+            .fold(crate::ui::Toolbar::default(), |bar, button| {
+                bar.button(button)
+            })
             .render(&shell),
         html,
     };
@@ -884,6 +1081,9 @@ pub(crate) async fn new_form(
     Path(parent_id): Path<String>,
     rel: Arc<PreparedRelation>,
 ) -> Response {
+    if !rel.has_new_page() {
+        return not_found();
+    }
     match rel.parent_exists(&state.db, &parent_id).await {
         Ok(true) => {}
         Ok(false) => return not_found(),
@@ -903,6 +1103,9 @@ pub(crate) async fn create(
     Form(mut data): Form<HashMap<String, String>>,
     rel: Arc<PreparedRelation>,
 ) -> Response {
+    if !rel.has_new_page() {
+        return not_found();
+    }
     match rel.parent_exists(&state.db, &parent_id).await {
         Ok(true) => {}
         Ok(false) => return not_found(),
@@ -1093,7 +1296,7 @@ pub(crate) async fn reorder(
         Err(_) => return render_error(),
     }
     let path = rel.path(&parent_id);
-    let row_action = Some(rel.row_action(&path, &shell));
+    let row_action = rel.row_actions(&path, &shell, &user);
     list::reorder_handler(
         &state,
         &rel.list_for(&parent_id),
@@ -1109,8 +1312,265 @@ pub(crate) async fn reorder(
     .await
 }
 
+/// The ids a section's action was posted with.
+fn posted_ids(pairs: &[(String, String)]) -> Vec<String> {
+    let mut ids: Vec<String> = Vec::new();
+    for (key, value) in pairs {
+        let value = value.trim();
+        if key == "id" && !value.is_empty() && !ids.iter().any(|id| id == value) {
+            ids.push(value.to_string());
+        }
+    }
+    ids
+}
+
+/// What a section's action did, said to whoever asked for it.
+#[derive(Default)]
+struct Told(Vec<(FlashLevel, Text)>);
+
+impl Told {
+    fn say(&mut self, level: FlashLevel, text: Text) {
+        self.0.push((level, text));
+    }
+
+    /// A save's refusal or failure, as its messages.
+    fn refuse(&mut self, error: crate::persist::SaveError, failed: &mut usize) {
+        match error {
+            crate::persist::SaveError::Invalid(bag) => {
+                for (_, messages) in bag.iter() {
+                    for message in messages {
+                        self.say(FlashLevel::Error, message.clone());
+                    }
+                }
+            }
+            crate::persist::SaveError::Failed(e) => {
+                tracing::error!(error = %e, "a relation action failed");
+                *failed += 1;
+            }
+        }
+    }
+}
+
+/// Answers a section's action. A scripted request gets the list region again,
+/// with the messages raised beside it; a plain post returns to the parent's
+/// page, where they show.
+#[allow(clippy::too_many_arguments)]
+async fn answered(
+    state: &AdminState,
+    rel: &PreparedRelation,
+    parent_id: &str,
+    user: &AuthenticatedUser,
+    shell: &Shell,
+    session: &SessionHandle,
+    headers: &axum::http::HeaderMap,
+    told: Told,
+) -> Response {
+    if !form::is_htmx(headers) {
+        for (level, text) in told.0 {
+            session.push_flash(level, text);
+        }
+        return form::saved_response(false, &rel.parent_edit(parent_id));
+    }
+    let Ok(html) = rel.region(state, parent_id, user, shell).await else {
+        return render_error();
+    };
+    let mut response = axum::response::Html(html.into_string()).into_response();
+    if !told.0.is_empty() {
+        let items: Vec<serde_json::Value> = told
+            .0
+            .iter()
+            .map(|(level, text)| {
+                let level = match level {
+                    FlashLevel::Success => "success",
+                    FlashLevel::Error => "error",
+                    FlashLevel::Info => "info",
+                };
+                serde_json::json!({ "level": level, "text": shell.tt(text) })
+            })
+            .collect();
+        // A header holds ASCII, so anything past it goes as a JSON escape.
+        let mut value = String::new();
+        for c in serde_json::json!({ "lat:flash": { "items": items } })
+            .to_string()
+            .chars()
+        {
+            if c.is_ascii() {
+                value.push(c);
+            } else {
+                let mut units = [0u16; 2];
+                for unit in c.encode_utf16(&mut units) {
+                    value.push_str(&format!("\\u{unit:04x}"));
+                }
+            }
+        }
+        if let Ok(value) = axum::http::HeaderValue::from_str(&value) {
+            response.headers_mut().insert("HX-Trigger", value);
+        }
+    }
+    response
+}
+
+/// Joins existing records to the parent: a has-many's take its id, a
+/// many-to-many's get a pivot row. One already joined is passed over.
+#[allow(clippy::too_many_arguments)]
+pub(crate) async fn add(
+    State(state): State<AdminState>,
+    Extension(shell): Extension<Shell>,
+    Extension(user): Extension<AuthenticatedUser>,
+    Extension(session): Extension<SessionHandle>,
+    Path(parent_id): Path<String>,
+    headers: axum::http::HeaderMap,
+    Form(pairs): Form<Vec<(String, String)>>,
+    rel: Arc<PreparedRelation>,
+) -> Response {
+    if !rel.offers(RelationButton::Add) || rel.lookup.is_none() {
+        return not_found();
+    }
+    match rel.parent_exists(&state.db, &parent_id).await {
+        Ok(true) => {}
+        Ok(false) => return not_found(),
+        Err(_) => return render_error(),
+    }
+    let actor = Actor::from(&user);
+    let (mut added, mut failed) = (0i64, 0usize);
+    let mut told = Told::default();
+    for id in posted_ids(&pairs) {
+        let Ok(numeric) = id.parse::<i64>() else {
+            continue;
+        };
+        let saved = match &rel.kind {
+            Kind::HasMany { foreign_key } => {
+                match rel.owned(&state.db, &parent_id, &id).await {
+                    Ok(false) => {}
+                    Ok(true) => continue,
+                    Err(_) => return render_error(),
+                }
+                let handle =
+                    form::FormHandle::new(state.db.clone(), state.cache.clone(), rel.form.clone());
+                match handle.load(numeric).await {
+                    Ok(Some(mut data)) => {
+                        data.insert(foreign_key.clone(), parent_id.clone());
+                        data.extend(rel.also.iter().cloned());
+                        handle.update(numeric, data, &actor).await
+                    }
+                    Ok(None) => continue,
+                    Err(e) => Err(e),
+                }
+            }
+            Kind::ManyToMany { pivot, attach } => {
+                let present = rel
+                    .exists(
+                        &state.db,
+                        &rel.config.entity,
+                        &[(&rel.config.list.id_field, &id)],
+                    )
+                    .await;
+                let mut pairs: Vec<(&str, &str)> = vec![
+                    (pivot.parent_key.as_str(), parent_id.as_str()),
+                    (pivot.related_key.as_str(), id.as_str()),
+                ];
+                pairs.extend(rel.also.iter().map(|(c, v)| (c.as_str(), v.as_str())));
+                let attached = rel.exists(&state.db, &pivot.table, &pairs).await;
+                match (present, attached) {
+                    (Ok(true), Ok(false)) => {}
+                    (Ok(_), Ok(_)) => continue,
+                    _ => return render_error(),
+                }
+                let mut data: HashMap<String, String> = HashMap::new();
+                data.insert(pivot.parent_key.clone(), parent_id.clone());
+                data.insert(pivot.related_key.clone(), id.clone());
+                data.extend(rel.also.iter().cloned());
+                form::FormHandle::new(state.db.clone(), state.cache.clone(), attach.clone())
+                    .create(data, &actor)
+                    .await
+                    .map(|_| ())
+            }
+        };
+        match saved {
+            Ok(()) => added += 1,
+            Err(e) => told.refuse(e, &mut failed),
+        }
+    }
+    if added > 0 {
+        told.say(
+            FlashLevel::Success,
+            laterite_core::tn!("Added {n} record.", "Added {n} records.", n = added),
+        );
+    }
+    if failed > 0 {
+        told.say(FlashLevel::Error, t!("Some records could not be added."));
+    }
+    answered(
+        &state, &rel, &parent_id, &user, &shell, &session, &headers, told,
+    )
+    .await
+}
+
+/// Takes the selected records out of a has-many: each one's foreign key is
+/// cleared and the record stays.
+#[allow(clippy::too_many_arguments)]
+pub(crate) async fn remove(
+    State(state): State<AdminState>,
+    Extension(shell): Extension<Shell>,
+    Extension(user): Extension<AuthenticatedUser>,
+    Extension(session): Extension<SessionHandle>,
+    Path(parent_id): Path<String>,
+    headers: axum::http::HeaderMap,
+    Form(pairs): Form<Vec<(String, String)>>,
+    rel: Arc<PreparedRelation>,
+) -> Response {
+    let Kind::HasMany { foreign_key } = &rel.kind else {
+        return not_found();
+    };
+    if !rel.offers(RelationButton::Remove) {
+        return not_found();
+    }
+    let actor = Actor::from(&user);
+    let (mut removed, mut failed) = (0i64, 0usize);
+    let mut told = Told::default();
+    let handle = form::FormHandle::new(state.db.clone(), state.cache.clone(), rel.form.clone());
+    for id in posted_ids(&pairs) {
+        let Ok(numeric) = id.parse::<i64>() else {
+            continue;
+        };
+        match rel.owned(&state.db, &parent_id, &id).await {
+            Ok(true) => {}
+            Ok(false) => continue,
+            Err(_) => return render_error(),
+        }
+        let saved = match handle.load(numeric).await {
+            Ok(Some(mut data)) => {
+                data.insert(foreign_key.clone(), String::new());
+                for (column, _) in &rel.also {
+                    data.insert(column.clone(), String::new());
+                }
+                handle.update(numeric, data, &actor).await
+            }
+            Ok(None) => continue,
+            Err(e) => Err(e),
+        };
+        match saved {
+            Ok(()) => removed += 1,
+            Err(e) => told.refuse(e, &mut failed),
+        }
+    }
+    if removed > 0 {
+        told.say(
+            FlashLevel::Success,
+            laterite_core::tn!("Removed {n} record.", "Removed {n} records.", n = removed),
+        );
+    }
+    if failed > 0 {
+        told.say(FlashLevel::Error, t!("Some records could not be removed."));
+    }
+    answered(
+        &state, &rel, &parent_id, &user, &shell, &session, &headers, told,
+    )
+    .await
+}
+
 /// Removes the selected rows (a has-many's records, a many-to-many's
-/// memberships), then shows the parent page again.
+/// memberships), then shows the section again.
 #[allow(clippy::too_many_arguments)]
 pub(crate) async fn delete(
     State(state): State<AdminState>,
@@ -1122,22 +1582,24 @@ pub(crate) async fn delete(
     Form(pairs): Form<Vec<(String, String)>>,
     rel: Arc<PreparedRelation>,
 ) -> Response {
-    let ids: Vec<String> = pairs
-        .iter()
-        .filter(|(k, _)| k == "id")
-        .map(|(_, v)| v.trim().to_string())
-        .filter(|v| !v.is_empty())
-        .collect();
+    let offered = match &rel.kind {
+        Kind::HasMany { .. } => rel.offers(RelationButton::Delete),
+        Kind::ManyToMany { .. } => rel.offers(RelationButton::Remove),
+    };
+    if !offered {
+        return not_found();
+    }
     let mut owned = Vec::new();
-    for id in &ids {
-        match rel.owned(&state.db, &parent_id, id).await {
-            Ok(true) => owned.push(id.clone()),
+    for id in posted_ids(&pairs) {
+        match rel.owned(&state.db, &parent_id, &id).await {
+            Ok(true) => owned.push(id),
             Ok(false) => {}
             Err(_) => return render_error(),
         }
     }
     let actor = Actor::from(&user);
     let outcome = bulk::delete_selected(&state.db, &state.cache, &rel.bulk, &owned, &actor).await;
+    let mut told = Told::default();
     if outcome.deleted > 0 {
         let n = outcome.deleted as i64;
         let message = match &rel.kind {
@@ -1148,15 +1610,16 @@ pub(crate) async fn delete(
                 laterite_core::tn!("Removed {n} record.", "Removed {n} records.", n = n)
             }
         };
-        session.push_flash(FlashLevel::Success, message);
+        told.say(FlashLevel::Success, message);
     }
     for message in outcome.refused {
-        session.push_flash(FlashLevel::Error, message);
+        told.say(FlashLevel::Error, message);
     }
     if outcome.failed > 0 {
-        session.push_flash(FlashLevel::Error, t!("Some records could not be deleted."));
+        told.say(FlashLevel::Error, t!("Some records could not be deleted."));
     }
-    // Back to the parent page whole, so the flash saying what happened shows.
-    let _ = shell;
-    form::saved_response(form::is_htmx(&headers), &rel.parent_edit(&parent_id))
+    answered(
+        &state, &rel, &parent_id, &user, &shell, &session, &headers, told,
+    )
+    .await
 }

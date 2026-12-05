@@ -17,7 +17,7 @@
           {% endif %}
         </th>
         {% endfor %}
-        {% if edit_base.is_some() || delete_path.is_some() %}<th></th>{% endif %}
+        {% if edit_base.is_some() || !row_actions.is_empty() %}<th></th>{% endif %}
       </tr></thead>
       <tbody>
         {% if rows.is_empty() %}

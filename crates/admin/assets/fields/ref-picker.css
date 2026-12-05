@@ -17,10 +17,3 @@
 .lat-refpicker__browse:hover{color:var(--accent);border-color:var(--accent);z-index:1}
 .lat-refpicker__browse:focus-visible{outline:0;border-color:var(--accent);box-shadow:var(--ring-focus);z-index:1}
 .lat-refpicker__browse svg{width:16px;height:16px}
-.lat-dialog.lat-dialog--lookup .lat-dialog__body{padding:0;max-height:min(70vh,640px);overflow:auto}
-.lat-dialog--lookup .lat-page{padding:0}
-.lat-dialog--lookup .lat-listcard{margin:0}
-.lat-dialog--lookup .lat-listfoot{border-radius:0}
-.lat-dialog--lookup .lat-listcard{border:0;border-radius:0;box-shadow:none}
-.lat-dialog--lookup tr[data-lat-href]{cursor:pointer}
-.lat-dialog--lookup .lat-lookup__wait{padding:32px;text-align:center;color:var(--text-muted)}

@@ -4751,9 +4751,15 @@ fn mount_resource(
         ),
     );
 
-    // The list as a record finder shows it: a reference field's Browse.
-    {
-        let (cfg, pick_path) = (cell_cfg.for_picking(&base), format!("{base}/pick"));
+    // The list as a lookup shows it: one record for a reference field, or
+    // several ticked for a relation's Add.
+    for several in [false, true] {
+        let mut cfg = cell_cfg.for_picking(&base);
+        cfg.checkboxes = several;
+        let pick_path = match several {
+            true => format!("{base}/pick/many"),
+            false => format!("{base}/pick"),
+        };
         router = router.route(
             &pick_path.clone(),
             get(
@@ -5038,8 +5044,16 @@ fn mount_resource(
                     let path = list_path.clone();
                     async move {
                         list::reorder_handler(
-                            &state, &cfg, &path, "lat-list", None, &user, &session, shell,
-                            &headers, &pairs,
+                            &state,
+                            &cfg,
+                            &path,
+                            "lat-list",
+                            Vec::new(),
+                            &user,
+                            &session,
+                            shell,
+                            &headers,
+                            &pairs,
                         )
                         .await
                     }
@@ -5503,6 +5517,42 @@ fn mount_resource(
                     let r = r_delete.clone();
                     async move {
                         relation::delete(state, shell, user, session, id, headers, pairs, r).await
+                    }
+                },
+            ),
+        );
+        let r_add = rel.clone();
+        routes = routes.route(
+            &format!("{base}/{{id}}/{name}/add"),
+            post(
+                move |state: State<AdminState>,
+                      shell: Extension<Shell>,
+                      user: Extension<AuthenticatedUser>,
+                      session: Extension<session::SessionHandle>,
+                      id: Path<String>,
+                      headers: axum::http::HeaderMap,
+                      pairs: Form<Vec<(String, String)>>| {
+                    let r = r_add.clone();
+                    async move {
+                        relation::add(state, shell, user, session, id, headers, pairs, r).await
+                    }
+                },
+            ),
+        );
+        let r_remove = rel.clone();
+        routes = routes.route(
+            &format!("{base}/{{id}}/{name}/remove"),
+            post(
+                move |state: State<AdminState>,
+                      shell: Extension<Shell>,
+                      user: Extension<AuthenticatedUser>,
+                      session: Extension<session::SessionHandle>,
+                      id: Path<String>,
+                      headers: axum::http::HeaderMap,
+                      pairs: Form<Vec<(String, String)>>| {
+                    let r = r_remove.clone();
+                    async move {
+                        relation::remove(state, shell, user, session, id, headers, pairs, r).await
                     }
                 },
             ),

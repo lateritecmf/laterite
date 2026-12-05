@@ -40,6 +40,13 @@ impl Style {
 enum Action {
     Link(String),
     Post(String),
+    /// Opens the list at `list` in a dialog and posts what was ticked to
+    /// `post`, which answers with the region `region`.
+    Lookup {
+        list: String,
+        post: String,
+        region: String,
+    },
 }
 
 /// A button: a link styled as one, or a one-field form that posts.
@@ -71,6 +78,28 @@ impl Button {
         Self {
             label: label.into(),
             action: Action::Post(action.into()),
+            style: Style::Secondary,
+            small: false,
+            icon: None,
+            confirm: None,
+        }
+    }
+
+    /// A button that opens a resource's list to choose several records from
+    /// and posts the chosen ids to `post`.
+    pub(crate) fn lookup(
+        label: impl Into<Text>,
+        list: impl Into<String>,
+        post: impl Into<String>,
+        region: impl Into<String>,
+    ) -> Self {
+        Self {
+            label: label.into(),
+            action: Action::Lookup {
+                list: list.into(),
+                post: post.into(),
+                region: region.into(),
+            },
             style: Style::Secondary,
             small: false,
             icon: None,
@@ -133,6 +162,14 @@ impl Button {
             Action::Link(href) => format!(
                 r#"<a class="{class}" href="{}">{icon}{label}</a>"#,
                 escape_attr(href)
+            ),
+            Action::Lookup { list, post, region } => format!(
+                r#"<button type="button" class="{class}" data-lat-widget="lookup-add" data-lookup="{}" data-post="{}" data-region="{}" data-csrf="{}" data-title="{label}" data-add="{}">{icon}{label}</button>"#,
+                escape_attr(list),
+                escape_attr(post),
+                escape_attr(region),
+                escape_attr(&shell.csrf_token),
+                escape_attr(&shell.t("Add selected")),
             ),
             Action::Post(action) => {
                 let confirm = self

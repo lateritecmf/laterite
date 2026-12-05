@@ -4273,14 +4273,14 @@ async fn show(
         // for its children and gets the rows alone.
         Some(page_view) => {
             if crate::form::is_htmx(headers) && children && page_view.tree.is_some() {
-                render(rows_of(page_view, "lat-list", None))
+                render(rows_of(page_view, "lat-list", Vec::new()))
             } else if crate::form::is_htmx(headers) {
                 let mut page_view = page_view;
                 let refreshed = std::mem::take(&mut page_view.filters)
                     .into_iter()
                     .filter(|f| following.contains(&f.param))
                     .collect();
-                let mut fragment = fragment_of(page_view, "lat-list", None);
+                let mut fragment = fragment_of(page_view, "lat-list", Vec::new());
                 fragment.refreshed = refreshed;
                 render(fragment)
             } else {
@@ -4637,7 +4637,7 @@ async fn build_page(
                 filtered: !active.is_empty() || !q.trim().is_empty(),
                 carry: carry.clone(),
                 region: "lat-list".to_string(),
-                delete_path: None,
+                row_actions: Vec::new(),
                 reorder: reorder.filter(|_| !trashed),
                 tree,
                 crumbs,
@@ -4921,7 +4921,7 @@ pub(crate) async fn reorder_handler(
     config: &ListConfig,
     path: &str,
     region: &str,
-    row_action: Option<RowAction>,
+    row_actions: Vec<RowAction>,
     user: &laterite_auth::AuthenticatedUser,
     session: &crate::session::SessionHandle,
     shell: crate::Shell,
@@ -5036,9 +5036,9 @@ pub(crate) async fn reorder_handler(
             return render_error();
         };
         return if parent.is_some() && view.tree.is_some() {
-            render(rows_of(view, region, row_action))
+            render(rows_of(view, region, row_actions))
         } else {
-            render(fragment_of(view, region, row_action))
+            render(fragment_of(view, region, row_actions))
         };
     }
     let back = match parent {
@@ -5389,7 +5389,7 @@ pub(crate) async fn cell_handler(
 }
 
 /// The list region alone, cut out of a built page.
-fn fragment_of(page: ListTemplate, region: &str, delete_path: Option<RowAction>) -> ListFragment {
+fn fragment_of(page: ListTemplate, region: &str, row_actions: Vec<RowAction>) -> ListFragment {
     ListFragment {
         shell: page.shell,
         columns: page.columns,
@@ -5409,7 +5409,7 @@ fn fragment_of(page: ListTemplate, region: &str, delete_path: Option<RowAction>)
         no_records_message: page.no_records_message,
         path: page.path,
         region: region.to_string(),
-        delete_path,
+        row_actions,
         reorder: page.reorder,
         tree: page.tree,
         refreshed: Vec::new(),
@@ -5417,7 +5417,7 @@ fn fragment_of(page: ListTemplate, region: &str, delete_path: Option<RowAction>)
 }
 
 /// The rows alone, cut out of a built page.
-fn rows_of(page: ListTemplate, region: &str, delete_path: Option<RowAction>) -> RowsFragment {
+fn rows_of(page: ListTemplate, region: &str, row_actions: Vec<RowAction>) -> RowsFragment {
     RowsFragment {
         shell: page.shell,
         rows: page.rows,
@@ -5428,7 +5428,7 @@ fn rows_of(page: ListTemplate, region: &str, delete_path: Option<RowAction>) -> 
         preview_only: page.preview_only,
         pickable: page.pickable,
         region: region.to_string(),
-        delete_path,
+        row_actions,
         reorder: page.reorder,
         tree: page.tree,
     }
@@ -5436,7 +5436,7 @@ fn rows_of(page: ListTemplate, region: &str, delete_path: Option<RowAction>) -> 
 
 /// A list rendered as a region for another page to hold: a relation section on
 /// a form. The query, sorting, paging and search work from `path`, and a
-/// per-row delete posts to `delete_path` when there is one.
+/// per-row actions post to `row_actions`.
 #[allow(clippy::too_many_arguments)]
 pub(crate) async fn fragment(
     state: &AdminState,
@@ -5447,14 +5447,14 @@ pub(crate) async fn fragment(
     user: &laterite_auth::AuthenticatedUser,
     shell: crate::Shell,
     region: &str,
-    delete_path: Option<RowAction>,
+    row_actions: Vec<RowAction>,
 ) -> Result<crate::html::Markup, ()> {
     let loaded = config.with_choices(state, raw, &shell).await;
     let config: &ListConfig = &loaded;
     let page = build_page(state, config, path, params, raw, user, shell)
         .await
         .ok_or(())?;
-    crate::html::Markup::from_template(&fragment_of(page, region, delete_path)).map_err(|_| ())
+    crate::html::Markup::from_template(&fragment_of(page, region, row_actions)).map_err(|_| ())
 }
 
 /// Stores which columns this operator wants on this list.
@@ -5634,7 +5634,7 @@ struct ListTemplate {
     /// The list region's element id; a page's own list is `lat-list`.
     region: String,
     /// A per-row action, for a list with no action bar; a page's list has the bar.
-    delete_path: Option<RowAction>,
+    row_actions: Vec<RowAction>,
     /// The grip and Move buttons, when the list is in its own order.
     reorder: Option<ReorderView>,
     /// The tree, when the list shows one: the toggles and the Move to link.
@@ -5845,7 +5845,7 @@ struct ListFragment {
     region: String,
     /// A per-row action, posted with the row's id, for a list with no action
     /// bar of its own.
-    delete_path: Option<RowAction>,
+    row_actions: Vec<RowAction>,
     /// The grip and Move buttons, when the list is in its own order.
     reorder: Option<ReorderView>,
     tree: Option<TreeView>,
@@ -5868,7 +5868,7 @@ struct RowsFragment {
     preview_only: bool,
     pickable: bool,
     region: String,
-    delete_path: Option<RowAction>,
+    row_actions: Vec<RowAction>,
     reorder: Option<ReorderView>,
     tree: Option<TreeView>,
 }
