@@ -123,7 +123,7 @@ a:hover{color:var(--text-link-hover);text-decoration:underline;text-underline-of
 .lat-page{padding:var(--page-gutter)}
 
 .lat-cell-link{display:inline-flex;align-items:center;gap:6px;color:var(--accent);text-decoration:none}
-.lat-cell-link:hover{text-decoration:underline}
+.lat-table td a:not(.lat-btn):hover{text-decoration:none;background:var(--accent-quiet);box-shadow:0 0 0 3px var(--accent-quiet);border-radius:2px}
 .lat-cell-link svg{width:18px;height:18px;flex:0 0 auto}
 .lat-cell-images{display:inline-flex;align-items:center;gap:4px;vertical-align:middle}
 .lat-cell-image{display:block;border-radius:6px;object-fit:cover;background:var(--surface-input);border:1px solid var(--border-default)}
@@ -582,7 +582,7 @@ textarea.lat-input[rows]:not([data-lat-grow="off"]){min-height:calc(var(--rows) 
 .lat-rowactions>form{display:inline-flex;margin:0}
 .lat-rowactions .lat-btn--icon{width:28px;height:28px;border-radius:6px}
 .lat-rowactions .lat-btn--icon:hover{background:var(--accent-quiet);color:var(--accent)}
-.lat-rowactions__edit{color:var(--accent)}
+.lat-rowactions__edit{color:var(--text-muted)}.lat-rowactions .lat-rowactions__edit:hover{background:var(--attention-subtle);color:var(--attention-text)}
 .lat-table__empty{padding:28px 16px;text-align:center;color:var(--text-muted)}
 .lat-setup-done{display:flex;gap:12px;align-items:flex-start;margin-bottom:16px}
 .lat-setup-done__icon{flex:none;color:var(--success);display:inline-flex}

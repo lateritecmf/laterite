@@ -309,6 +309,60 @@ impl Badge {
     }
 }
 
+/// The cell that ends a table row a screen builds by hand: the pencil that
+/// opens the record, and any other link the row offers, as the icon buttons a
+/// descriptor list renders.
+#[derive(Clone, Debug, Default)]
+pub struct RowActions {
+    links: Vec<(Text, String, String, bool)>,
+}
+
+impl RowActions {
+    /// Returns a cell holding the pencil that opens `href`.
+    pub fn edit(href: impl Into<String>) -> Self {
+        Self {
+            links: vec![(Text::from("Edit"), "pencil".to_string(), href.into(), true)],
+        }
+    }
+
+    /// Adds an icon link named `label`, shown before the pencil.
+    pub fn link(
+        mut self,
+        label: impl Into<Text>,
+        icon: impl Into<String>,
+        href: impl Into<String>,
+    ) -> Self {
+        let at = self
+            .links
+            .iter()
+            .position(|l| l.3)
+            .unwrap_or(self.links.len());
+        self.links
+            .insert(at, (label.into(), icon.into(), href.into(), false));
+        self
+    }
+
+    /// Renders the `<td>`, its labels localized.
+    pub fn render(&self, shell: &Shell) -> Markup {
+        let inner: String = self
+            .links
+            .iter()
+            .map(|(label, icon, href, edit)| {
+                let label = escape_attr(&shell.tt(label));
+                format!(
+                    r#"<a class="lat-btn lat-btn--ghost lat-btn--sm lat-btn--icon{}" href="{}" data-lat-tooltip="{label}" aria-label="{label}">{}</a>"#,
+                    if *edit { " lat-rowactions__edit" } else { "" },
+                    escape_attr(href),
+                    shell.icon(icon),
+                )
+            })
+            .collect();
+        Markup::from_override(format!(
+            r#"<td class="lat-table__actions"><span class="lat-rowactions">{inner}</span></td>"#
+        ))
+    }
+}
+
 /// A card: the panel's framed block, around whatever it is given.
 #[derive(Clone, Debug)]
 pub struct Card {
@@ -333,6 +387,20 @@ impl Card {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn row_actions_end_with_the_pencil() {
+        let shell = Shell::test();
+        let html = RowActions::edit("/admin/keys/7/edit")
+            .link("Usage", "activity", "/admin/keys/7/usage")
+            .render(&shell)
+            .into_string();
+        assert!(html.starts_with(r#"<td class="lat-table__actions">"#));
+        let usage = html.find("/admin/keys/7/usage").unwrap();
+        let edit = html.find("lat-rowactions__edit").unwrap();
+        assert!(usage < edit, "the pencil is last");
+        assert!(html.contains(r#"aria-label="Edit""#));
+    }
 
     #[test]
     fn a_link_button_carries_its_style_size_and_icon() {

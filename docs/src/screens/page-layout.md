@@ -115,7 +115,7 @@ Class | Renders
 ## Compose chrome
 
 ```rust
-use laterite_admin::ui::{Badge, Button, Card, Toolbar};
+use laterite_admin::ui::{Badge, Button, Card, RowActions, Toolbar};
 
 let body = Toolbar::new("Reports")
     .button(Button::link("New report", format!("{}/reports/new", ctx.admin_path())).primary())
@@ -123,6 +123,7 @@ let body = Toolbar::new("Reports")
     .render(&shell);
 let card = Card::new(Markup::from_override(table_html)).render();
 let state = Badge::new("Stale").render(&shell);
+let cell = RowActions::edit(format!("{}/reports/7/edit", ctx.admin_path())).render(&shell);
 ```
 
 Element | Builders | Renders
@@ -132,6 +133,7 @@ Element | Builders | Renders
 `Toolbar::new(title)`, `Toolbar::section(title)` | `.button(..)` | A page or section heading, its buttons in the band under it.
 `Badge::new(label)` | | A small label.
 `Card::new(markup)` | | The panel's framed block around what it is given.
+`RowActions::edit(href)` | `.link(label, icon, href)` | The `<td>` that ends a table row: the pencil that opens the record, other icon links before it.
 
 ## Put a checklist on a screen
 

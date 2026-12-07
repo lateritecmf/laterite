@@ -17,6 +17,7 @@ versions follow [Semantic Versioning](https://semver.org/) as Cargo reads it: be
 
 ### Changed
 
+- A list row's pencil is grey and turns orange under the pointer; a link in a table cell is highlighted under the pointer, with no underline.
 - A flash message is a filled surface in its level's colour (green, red, amber) in both colour modes, so it stands apart from the bar and the page.
 - A locked related record's buttons close its field, as an input group does; the pencil unlocks and becomes a tick that locks again, and Escape puts the values back.
 - A `method="post"` form in an admin page, `Button::post` included, posts in the background and redraws the page's content with its messages; the pressed button is disabled until the answer arrives. `data-lat-reload` keeps the browser's own submit.
@@ -25,6 +26,7 @@ versions follow [Semantic Versioning](https://semver.org/) as Cargo reads it: be
 
 ### Added
 
+- `ui::RowActions` renders the cell that ends a hand-built table row: the pencil that opens the record, with other icon links before it.
 - A many-to-many relation with `lookup` and fields of its own asks them once for every record ticked, and its `create` button makes a related record through the lookup resource's form and attaches it.
 - A `through` relation lists rows reached through a table between, to read, and `checkboxes` on a section's list adds Remove and Delete for the ticked rows.
 - `reorder` on a many-to-many relation's list orders its memberships by a pivot column, with the grip and arrows a has-many has.
