@@ -18,6 +18,7 @@ versions follow [Semantic Versioning](https://semver.org/) as Cargo reads it: be
 
 ### Changed
 
+- On a narrow window a form's buttons stack at full width, and a table that scrolls sideways fades at the edge that has more.
 - A list row's pencil is grey and turns orange under the pointer; a link in a table cell is highlighted under the pointer, with no underline.
 - A flash message is a filled surface in its level's colour (green, red, amber) in both colour modes, so it stands apart from the bar and the page.
 - A locked related record's buttons close its field, as an input group does; the pencil unlocks and becomes a tick that locks again, and Escape puts the values back.

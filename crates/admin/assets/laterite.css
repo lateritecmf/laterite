@@ -844,7 +844,10 @@ form.htmx-request .lat-btn--ghost{pointer-events:none;opacity:.5}
 @media (max-width:768px){
 .lat-page{padding:18px}
 .lat-topnav__wordmark{display:none}
-.lat-tablewrap{overflow-x:auto}
+.lat-tablewrap{overflow-x:auto;--lat-fade:rgba(42,33,28,.2);background:linear-gradient(to right,var(--surface-card) 30%,transparent) left center/40px 100% no-repeat local,linear-gradient(to left,var(--surface-card) 30%,transparent) right center/40px 100% no-repeat local,linear-gradient(to right,var(--lat-fade),transparent) left center/16px 100% no-repeat scroll,linear-gradient(to left,var(--lat-fade),transparent) right center/16px 100% no-repeat scroll,var(--surface-card)}
+[data-theme="dark"] .lat-tablewrap{--lat-fade:rgba(0,0,0,.55)}
+.lat-actions{flex-direction:column;align-items:stretch}
+.lat-actions>.lat-btn,.lat-actions>form,.lat-actions>form>.lat-btn{width:100%}
 .lat-toolbar h1{font-size:var(--fs-20)}
 /* The action row wraps here, and a right-pushed search stub on its own line
    reads as a mistake: give the tools the whole line and let the box fill it. */
