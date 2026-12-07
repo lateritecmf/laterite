@@ -364,6 +364,26 @@ async fn a_wrong_current_password_changes_nothing_and_counts_as_a_failure() {
     );
 }
 
+/// The right current password with a new one the policy refuses is no guess.
+#[tokio::test]
+async fn a_refused_new_password_does_not_count_toward_the_lockout() {
+    let (db, _guard) = test_db().await;
+    let (svc, id) = setup(&db).await;
+    let here = sign_in(&svc).await;
+    let ctx = RequestContext::default();
+
+    for _ in 0..=AuthConfig::default().max_failures {
+        let refused = svc.change_own_password(id, OLD, "short", &here, &ctx).await;
+        assert!(
+            refused.is_err() && !matches!(refused, Err(laterite_auth::AuthError::TooManyAttempts)),
+            "{refused:?}"
+        );
+    }
+    svc.change_own_password(id, OLD, NEW, &here, &ctx)
+        .await
+        .unwrap();
+}
+
 /// One policy, read from the config, for every place a password is set.
 #[tokio::test]
 async fn the_policy_applies_wherever_a_password_is_set() {

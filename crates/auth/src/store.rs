@@ -1120,6 +1120,110 @@ pub async fn insert_access_log(
     Ok(())
 }
 
+/// Records that a password is about to be checked and returns the row, so
+/// attempts made at the same moment see one another before any is checked.
+pub(crate) async fn reserve_attempt(
+    db: &Db,
+    user_id: Option<i64>,
+    username_attempted: &str,
+    ip_address: Option<&str>,
+    user_agent: Option<&str>,
+) -> Result<i64, AuthError> {
+    let stmt = Query::insert()
+        .into_table(BackendAccessLog::Table)
+        .columns([
+            BackendAccessLog::BackendUserId,
+            BackendAccessLog::UsernameAttempted,
+            BackendAccessLog::Event,
+            BackendAccessLog::IpAddress,
+            BackendAccessLog::UserAgent,
+            BackendAccessLog::CreatedAt,
+        ])
+        .values_panic([
+            user_id.into(),
+            normalize_key(username_attempted).into(),
+            AccessEvent::LoginAttempt.as_str().into(),
+            ip_address.map(str::to_string).into(),
+            user_agent.map(str::to_string).into(),
+            now_ts().into(),
+        ])
+        .to_owned();
+    Ok(insert_returning_id(db, stmt, BackendAccessLog::Id).await?)
+}
+
+/// Turns a reserved attempt into its outcome.
+pub(crate) async fn settle_attempt(
+    db: &Db,
+    id: i64,
+    user_id: Option<i64>,
+    event: AccessEvent,
+) -> Result<(), AuthError> {
+    let (sql, values) = build(
+        db.backend,
+        Query::update()
+            .table(BackendAccessLog::Table)
+            .value(BackendAccessLog::BackendUserId, user_id)
+            .value(BackendAccessLog::Event, event.as_str())
+            .and_where(Expr::col(BackendAccessLog::Id).eq(id))
+            .to_owned(),
+    );
+    bind_values(sqlx::query(&sql), values)
+        .execute(&db.pool)
+        .await?;
+    Ok(())
+}
+
+/// Removes a reserved attempt that turned out to be no guess at all.
+pub(crate) async fn discard_attempt(db: &Db, id: i64) -> Result<(), AuthError> {
+    let (sql, values) = build(
+        db.backend,
+        Query::delete()
+            .from_table(BackendAccessLog::Table)
+            .and_where(Expr::col(BackendAccessLog::Id).eq(id))
+            .to_owned(),
+    );
+    bind_values(sqlx::query(&sql), values)
+        .execute(&db.pool)
+        .await?;
+    Ok(())
+}
+
+/// Failed sign-ins and passwords still being checked since `since`, leaving
+/// out the attempt `own`: for `username` from `address`, or from `address`
+/// whatever the username when `username` is `None`.
+pub(crate) async fn count_attempts_before(
+    db: &Db,
+    username: Option<&str>,
+    address: Option<&str>,
+    since: DateTime<Utc>,
+    own: i64,
+) -> Result<i64, AuthError> {
+    let (sql, values) = {
+        let mut query = Query::select()
+            .expr(Expr::col(BackendAccessLog::Id).count())
+            .from(BackendAccessLog::Table)
+            .and_where(Expr::col(BackendAccessLog::Event).is_in([
+                AccessEvent::LoginFailure.as_str(),
+                AccessEvent::LoginAttempt.as_str(),
+            ]))
+            .and_where(Expr::col(BackendAccessLog::CreatedAt).gte(ts(since)))
+            .and_where(Expr::col(BackendAccessLog::Id).ne(own))
+            .and_where(address_is(address))
+            .to_owned();
+        if let Some(username) = username {
+            query.and_where(
+                Expr::col(BackendAccessLog::UsernameAttempted).eq(normalize_key(username)),
+            );
+        }
+        build(db.backend, query)
+    };
+    let count: i64 = bind_values_as(sqlx::query_as::<_, (i64,)>(&sql), values)
+        .fetch_one(&db.pool)
+        .await?
+        .0;
+    Ok(count)
+}
+
 /// One row of the access log, newest first from [`recent_access_log`].
 #[derive(Debug, Clone)]
 #[non_exhaustive]

@@ -47,6 +47,7 @@ Event | Recorded when
 `locked_out` | An attempt was refused by the lockout.
 `logout` | An operator signed out.
 `password_changed` | An operator changed their own password.
+`login_attempt` | A password check began and did not finish; it counts toward the lockout.
 
 Clear removes every row, for a user holding `backend.manage_users`; the audit log records it. Rows older than `access_log_retention_days` (see [Authentication](../configuration/authentication.md)) are purged hourly.
 

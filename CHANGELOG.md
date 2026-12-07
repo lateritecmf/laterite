@@ -107,6 +107,7 @@ versions follow [Semantic Versioning](https://semver.org/) as Cargo reads it: be
 ### Fixed
 
 - A list search or text filter over a number column matches by its digits; on Postgres it failed with a server error.
+- Sign-in guesses sent at the same moment share the lockout limit; all of them used to be checked. The access log gains a `login_attempt` event for a check that never finished.
 - A filter option written without a `label` is offered under its value; it used to switch the whole filter off.
 - A list column aligned right or centre now aligns its header too.
 - A value its field type refuses (a time outside its limits, an unreadable date and time) shows as that field's error; the save used to fail with no message.

@@ -90,6 +90,9 @@ pub enum AccessEvent {
     Logout,
     /// The operator changed their own password, from the address recorded.
     PasswordChanged,
+    /// A password is being checked: the row is written before the check and
+    /// becomes its outcome. One left in this state counts toward the lockout.
+    LoginAttempt,
 }
 
 impl AccessEvent {
@@ -101,6 +104,7 @@ impl AccessEvent {
             AccessEvent::LockedOut => "locked_out",
             AccessEvent::Logout => "logout",
             AccessEvent::PasswordChanged => "password_changed",
+            AccessEvent::LoginAttempt => "login_attempt",
         }
     }
 }

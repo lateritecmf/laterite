@@ -24,6 +24,7 @@ list:
         - { value: login_success, label: Signed in }
         - { value: login_failure, label: Failed }
         - { value: locked_out, label: Locked out }
+        - { value: login_attempt, label: Unfinished }
         - { value: logout, label: Signed out }
         - { value: password_changed, label: Password changed }
     ip_address:         { label: Address, searchable: true }
@@ -36,6 +37,7 @@ list:
         - { value: login_success, label: Signed in }
         - { value: login_failure, label: Failed }
         - { value: locked_out, label: Locked out }
+        - { value: login_attempt, label: Unfinished }
         - { value: logout, label: Signed out }
         - { value: password_changed, label: Password changed }
     username_attempted: { label: Username, type: text }

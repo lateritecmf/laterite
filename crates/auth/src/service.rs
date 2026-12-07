@@ -628,8 +628,9 @@ impl AuthService {
         let now = Utc::now();
         let since = now - chrono_from_std(self.config.failure_window);
 
-        if self.locked_out(username, ctx, since).await? {
-            self.log(None, username, AccessEvent::LockedOut, ctx)
+        let attempt = self.reserve(None, username, ctx).await?;
+        if self.locked_out(username, ctx, since, attempt).await? {
+            self.settle(attempt, None, username, AccessEvent::LockedOut, ctx)
                 .await?;
             return Err(AuthError::TooManyAttempts);
         }
@@ -637,21 +638,33 @@ impl AuthService {
         let user = match store::find_user_by_username(&self.db, username).await? {
             Some(user) => user,
             None => {
-                self.log(None, username, AccessEvent::LoginFailure, ctx)
+                self.settle(attempt, None, username, AccessEvent::LoginFailure, ctx)
                     .await?;
                 return Err(AuthError::InvalidCredentials);
             }
         };
 
         if !password::verify_password(password, &user.password_hash)? {
-            self.log(Some(user.id), username, AccessEvent::LoginFailure, ctx)
-                .await?;
+            self.settle(
+                attempt,
+                Some(user.id),
+                username,
+                AccessEvent::LoginFailure,
+                ctx,
+            )
+            .await?;
             return Err(AuthError::InvalidCredentials);
         }
 
         if !user.is_active {
-            self.log(Some(user.id), username, AccessEvent::LoginFailure, ctx)
-                .await?;
+            self.settle(
+                attempt,
+                Some(user.id),
+                username,
+                AccessEvent::LoginFailure,
+                ctx,
+            )
+            .await?;
             return Err(AuthError::InactiveAccount);
         }
 
@@ -666,8 +679,14 @@ impl AuthService {
             ctx.user_agent.as_deref(),
         )
         .await?;
-        self.log(Some(user.id), username, AccessEvent::LoginSuccess, ctx)
-            .await?;
+        self.settle(
+            attempt,
+            Some(user.id),
+            username,
+            AccessEvent::LoginSuccess,
+            ctx,
+        )
+        .await?;
         store::touch_last_login(&self.db, user.id).await?;
 
         Ok(IssuedSession {
@@ -1014,25 +1033,58 @@ impl AuthService {
         store::any_address_locked(&self.db, username, since, self.config.max_failures).await
     }
 
-    /// Whether this request may try a password: its address has not reached
-    /// the per-address ceiling across every username, nor the limit for this
-    /// username in particular.
+    /// Whether the reserved `attempt` must be turned away: its address has
+    /// reached the per-address ceiling across every username, or the limit for
+    /// this username in particular. Passwords still being checked count, so
+    /// guesses sent at once cannot outrun the limit.
     async fn locked_out(
         &self,
         username: &str,
         ctx: &RequestContext,
         since: DateTime<Utc>,
+        attempt: i64,
     ) -> Result<bool, AuthError> {
         let address = ctx.ip_address.as_deref();
-        if store::count_recent_failures_by_address(&self.db, address, since).await?
+        if store::count_attempts_before(&self.db, None, address, since, attempt).await?
             >= self.config.max_failures_per_address
         {
             return Ok(true);
         }
         Ok(
-            store::count_recent_failures_from(&self.db, username, address, since).await?
+            store::count_attempts_before(&self.db, Some(username), address, since, attempt).await?
                 >= self.config.max_failures,
         )
+    }
+
+    /// Writes the access-log row for a password about to be checked.
+    async fn reserve(
+        &self,
+        user_id: Option<i64>,
+        username: &str,
+        ctx: &RequestContext,
+    ) -> Result<i64, AuthError> {
+        store::reserve_attempt(
+            &self.db,
+            user_id,
+            username,
+            ctx.ip_address.as_deref(),
+            ctx.user_agent.as_deref(),
+        )
+        .await
+    }
+
+    /// Gives a reserved attempt its outcome and announces it.
+    async fn settle(
+        &self,
+        attempt: i64,
+        user_id: Option<i64>,
+        username: &str,
+        event: AccessEvent,
+        ctx: &RequestContext,
+    ) -> Result<(), AuthError> {
+        store::settle_attempt(&self.db, attempt, user_id, event).await?;
+        self.announce(user_id, username, event, ctx).await;
+        Ok(())
     }
 
     /// Clears the failed sign-ins that locked the username out, so it can sign
@@ -1155,13 +1207,21 @@ impl AuthService {
             .await?
             .ok_or(AuthError::SessionInvalid)?;
         let since = Utc::now() - chrono_from_std(self.config.failure_window);
-        if self.locked_out(&user.username, ctx, since).await? {
-            self.log(Some(user.id), &user.username, AccessEvent::LockedOut, ctx)
-                .await?;
+        let attempt = self.reserve(Some(user.id), &user.username, ctx).await?;
+        if self.locked_out(&user.username, ctx, since, attempt).await? {
+            self.settle(
+                attempt,
+                Some(user.id),
+                &user.username,
+                AccessEvent::LockedOut,
+                ctx,
+            )
+            .await?;
             return Err(AuthError::TooManyAttempts);
         }
         if !password::verify_password(current_password, &user.password_hash)? {
-            self.log(
+            self.settle(
+                attempt,
                 Some(user.id),
                 &user.username,
                 AccessEvent::LoginFailure,
@@ -1170,14 +1230,21 @@ impl AuthService {
             .await?;
             return Err(AuthError::InvalidCredentials);
         }
-        self.change_password(
-            user.id,
-            new_password,
-            Some(keep_token),
-            &Actor::user(user.id, user.username.as_str()),
-        )
-        .await?;
-        self.log(
+        let changed = self
+            .change_password(
+                user.id,
+                new_password,
+                Some(keep_token),
+                &Actor::user(user.id, user.username.as_str()),
+            )
+            .await;
+        if let Err(refused) = changed {
+            // The current password was right: a refused new one is no guess.
+            store::discard_attempt(&self.db, attempt).await?;
+            return Err(refused);
+        }
+        self.settle(
+            attempt,
             Some(user.id),
             &user.username,
             AccessEvent::PasswordChanged,
@@ -1496,8 +1563,19 @@ impl AuthService {
             ctx.user_agent.as_deref(),
         )
         .await?;
-        // Announced from the one place the access log is written, so the log
-        // and the bus cannot disagree about what happened.
+        self.announce(user_id, username, event, ctx).await;
+        Ok(())
+    }
+
+    /// Announces an access-log row on the bus. Called only where a row is
+    /// written, so the log and the bus cannot disagree about what happened.
+    async fn announce(
+        &self,
+        user_id: Option<i64>,
+        username: &str,
+        event: AccessEvent,
+        ctx: &RequestContext,
+    ) {
         match (event, user_id) {
             (AccessEvent::LoginSuccess, Some(id)) => {
                 self.events
@@ -1518,7 +1596,6 @@ impl AuthService {
             // change goes through; this row is only the operator's own.
             _ => {}
         }
-        Ok(())
     }
 }
 

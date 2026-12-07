@@ -83,3 +83,30 @@ async fn an_address_is_limited_across_usernames() {
         "only that address is refused"
     );
 }
+
+/// Guesses sent at once are held to the same limit as guesses sent in turn.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn guesses_sent_at_once_share_the_limit() {
+    let (db, _guard) = test_db().await;
+    seed(&db, "ada").await;
+    let svc = std::sync::Arc::new(AuthService::new(db.clone(), AuthConfig::default()));
+    let max = AuthConfig::default().max_failures;
+
+    let mut guesses = tokio::task::JoinSet::new();
+    for _ in 0..max * 4 {
+        let svc = svc.clone();
+        guesses.spawn(async move {
+            svc.authenticate("ada", "wrong-guess", &from("203.0.113.5"))
+                .await
+        });
+    }
+    let mut tried = 0_i64;
+    while let Some(outcome) = guesses.join_next().await {
+        match outcome.unwrap() {
+            Err(AuthError::InvalidCredentials) => tried += 1,
+            Err(AuthError::TooManyAttempts) => {}
+            other => panic!("unexpected outcome: {other:?}"),
+        }
+    }
+    assert!(tried <= max, "{tried} passwords were checked");
+}
