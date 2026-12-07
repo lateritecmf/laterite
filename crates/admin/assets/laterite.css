@@ -481,13 +481,13 @@ textarea.lat-input[rows]:not([data-lat-grow="off"]){min-height:calc(var(--rows) 
 .lat-alert__detail{margin-top:8px;font-size:var(--fs-12)}.lat-alert__detail summary{cursor:pointer}.lat-alert__detail pre{margin:8px 0 0;white-space:pre-wrap;word-break:break-word;font-family:var(--font-mono)}
 .lat-alert--ok{background:var(--success-subtle);color:var(--success)}
 .lat-flashes{position:fixed;top:16px;left:50%;transform:translateX(-50%);z-index:200;display:flex;flex-direction:column;gap:10px;width:min(520px,calc(100vw - 32px));pointer-events:none}
-.lat-flash{pointer-events:auto;position:relative;display:flex;align-items:center;gap:10px;padding:12px 40px 12px 14px;border-radius:var(--radius-card);border-left:4px solid var(--bone-400);background:var(--ferro-800);color:var(--bone-100);font-size:var(--fs-13);line-height:1.4;box-shadow:var(--shadow-lg);animation:lat-flash-in .18s var(--ease-standard)}
-.lat-flash::before{content:"";flex:0 0 auto;width:8px;height:8px;border-radius:50%;background:var(--bone-400)}
-[data-theme="dark"] .lat-flash{background:var(--bone-100);color:var(--ferro-800);box-shadow:var(--shadow-lg)}
+.lat-flash{pointer-events:auto;position:relative;display:flex;align-items:center;gap:10px;padding:12px 40px 12px 14px;border-radius:var(--radius-card);border:1px solid rgba(255,247,242,.22);background:var(--ocean-500);color:#FFF7F2;font-size:var(--fs-13);font-weight:500;line-height:1.4;box-shadow:0 12px 32px rgba(22,15,12,.32);animation:lat-flash-in .18s var(--ease-standard)}
+.lat-flash::before{content:"";flex:0 0 auto;width:8px;height:8px;border-radius:50%;background:currentColor;opacity:.85}
+/* A flash is a filled surface in its level's colour, the same in both themes, so it never matches the bar or page behind it. */
 .lat-flash.is-leaving{animation:lat-flash-out .18s var(--ease-standard) forwards}
-.lat-flash.is-success{border-left-color:var(--green-300)}.lat-flash.is-success::before{background:var(--green-300)}[data-theme="dark"] .lat-flash.is-success{border-left-color:var(--green-500)}[data-theme="dark"] .lat-flash.is-success::before{background:var(--green-500)}
-.lat-flash.is-error{border-left-color:var(--red-300)}.lat-flash.is-error::before{background:var(--red-300)}[data-theme="dark"] .lat-flash.is-error{border-left-color:var(--danger-500)}[data-theme="dark"] .lat-flash.is-error::before{background:var(--danger-500)}
-.lat-flash.is-info{border-left-color:var(--ochre-300)}.lat-flash.is-info::before{background:var(--ochre-300)}[data-theme="dark"] .lat-flash.is-info{border-left-color:var(--ochre-600)}[data-theme="dark"] .lat-flash.is-info::before{background:var(--ochre-600)}
+.lat-flash.is-success{background:var(--green-500)}
+.lat-flash.is-error{background:var(--danger-500)}
+.lat-flash.is-info{background:var(--ochre-500);color:var(--ferro-900);border-color:rgba(30,23,20,.18)}
 .lat-flash__close{position:absolute;top:50%;right:6px;transform:translateY(-50%);display:flex;align-items:center;justify-content:center;width:32px;height:32px;border-radius:var(--radius-sm);background:none;border:0;padding:0;color:inherit;font-size:20px;line-height:1;cursor:pointer;opacity:.7;transition:opacity var(--dur-fast) var(--ease-standard)}
 .lat-flash__close:hover{opacity:1}
 @keyframes lat-flash-in{from{opacity:0;transform:translateY(-10px)}to{opacity:1;transform:none}}

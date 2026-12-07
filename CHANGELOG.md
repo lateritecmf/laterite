@@ -17,6 +17,7 @@ versions follow [Semantic Versioning](https://semver.org/) as Cargo reads it: be
 
 ### Changed
 
+- A flash message is a filled surface in its level's colour (green, red, amber) in both colour modes, so it stands apart from the bar and the page.
 - A locked related record's buttons close its field, as an input group does; the pencil unlocks and becomes a tick that locks again, and Escape puts the values back.
 - A `method="post"` form in an admin page, `Button::post` included, posts in the background and redraws the page's content with its messages; the pressed button is disabled until the answer arrives. `data-lat-reload` keeps the browser's own submit.
 - The command palette is one box: pages, records and abilities share its list, and a send button passes what was typed to the mode that answers. The mode tabs are gone; a busy bar shows while a request runs.
