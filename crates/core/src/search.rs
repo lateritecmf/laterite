@@ -276,11 +276,26 @@ fn swap_token(text: &str, from: &str, to: &str) -> String {
 
 /// What a matcher is given: the column to match and the candidate terms, already
 /// folded, expanded and escaped.
+#[non_exhaustive]
 pub struct MatchCx<'a> {
     /// Name of the column to match against.
     pub column: &'a str,
     /// Candidate terms, folded, expanded and escaped for `LIKE`.
     pub candidates: &'a [String],
+    /// The SQL type to cast the column to before matching, when the column
+    /// may not hold text (see [`crate::query::text_cast`]).
+    pub cast: Option<&'a str>,
+}
+
+impl MatchCx<'_> {
+    /// The column as a matcher reads it: cast to text when a cast is set.
+    pub fn column_expr(&self) -> sea_query::SimpleExpr {
+        let col = Expr::col(Alias::new(self.column));
+        match self.cast {
+            Some(cast) => col.cast_as(Alias::new(cast)),
+            None => col.into(),
+        }
+    }
 }
 
 /// Builds the SQL condition for a set of candidates.
@@ -313,7 +328,7 @@ impl Matcher for LikeMatcher {
         let mut any = Condition::any();
         for term in cx.candidates {
             any = any.add(
-                Expr::expr(sea_query::Func::lower(Expr::col(Alias::new(cx.column))))
+                Expr::expr(sea_query::Func::lower(cx.column_expr()))
                     .like(LikeExpr::new(format!("%{term}%")).escape('\\')),
             );
         }
@@ -446,6 +461,19 @@ impl SearchProfile {
         column: &str,
         q: &str,
     ) -> Option<Condition> {
+        self.condition_as(caps, column, q, None)
+    }
+
+    /// As [`condition`](Self::condition), matching the column cast to the SQL
+    /// type `cast` first: a number column is then matched by its digits, where
+    /// Postgres refuses a text match on the bare column.
+    pub fn condition_as(
+        &self,
+        caps: &crate::capabilities::CapabilitySet,
+        column: &str,
+        q: &str,
+        cast: Option<&str>,
+    ) -> Option<Condition> {
         let candidates = self.candidates(q);
         if candidates.is_empty() {
             return None;
@@ -453,6 +481,7 @@ impl SearchProfile {
         Some(self.matcher(caps).condition(&MatchCx {
             column,
             candidates: &candidates,
+            cast,
         }))
     }
 }

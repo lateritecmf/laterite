@@ -9,6 +9,7 @@ versions follow [Semantic Versioning](https://semver.org/) as Cargo reads it: be
 
 ### Breaking
 
+- `search::MatchCx` is `#[non_exhaustive]` and carries `cast`: a matcher reads the column through `MatchCx::column_expr`.
 - `mail::Message` and `Envelope` are `#[non_exhaustive]` and carry `sender`, `priority` and `inline`: build a message with `Message::template` or `Message::raw`, not a struct literal. `Attachment` is unchanged.
 - `laterite_media::library::Sort` is `#[non_exhaustive]`: match it with a `_` arm.
 - `settings::SettingsAction` is `#[non_exhaustive]` and carries `wizard`.
@@ -104,6 +105,7 @@ versions follow [Semantic Versioning](https://semver.org/) as Cargo reads it: be
 
 ### Fixed
 
+- A list search or text filter over a number column matches by its digits; on Postgres it failed with a server error.
 - A filter option written without a `label` is offered under its value; it used to switch the whole filter off.
 - A list column aligned right or centre now aligns its header too.
 - A value its field type refuses (a time outside its limits, an unreadable date and time) shows as that field's error; the save used to fail with no message.

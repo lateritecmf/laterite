@@ -3837,7 +3837,12 @@ fn filter_condition(
                 FilterMatch::Equals(value) => col.eq(value.clone()).into_condition(),
                 // A term that folds away to nothing narrows nothing.
                 FilterMatch::Contains(term) => {
-                    match SearchProfile::new().condition(&caps, column, term) {
+                    match SearchProfile::new().condition_as(
+                        &caps,
+                        column,
+                        term,
+                        Some(text_cast(backend)),
+                    ) {
                         Some(cond) => cond,
                         None => continue,
                     }
@@ -3910,13 +3915,13 @@ fn search_condition(
     }
     let words: Vec<&str> = q.split_whitespace().collect();
     match config.search.mode {
-        SearchMode::Exact => phrase_condition(config, q),
+        SearchMode::Exact => phrase_condition(config, q, backend),
         // A word no column can match fails the row for `all`, and is left
         // out of `any`.
         SearchMode::All => {
             let mut all = sea_query::Condition::all();
             for word in words {
-                all = all.add(phrase_condition(config, word)?);
+                all = all.add(phrase_condition(config, word, backend)?);
             }
             Some(all)
         }
@@ -3924,7 +3929,7 @@ fn search_condition(
             let mut any = sea_query::Condition::any();
             let mut matched = false;
             for word in words {
-                if let Some(cond) = phrase_condition(config, word) {
+                if let Some(cond) = phrase_condition(config, word, backend) {
                     any = any.add(cond);
                     matched = true;
                 }
@@ -3935,7 +3940,11 @@ fn search_condition(
 }
 
 /// One phrase matched across the searchable columns.
-fn phrase_condition(config: &ListConfig, q: &str) -> Option<sea_query::Condition> {
+fn phrase_condition(
+    config: &ListConfig,
+    q: &str,
+    backend: DbBackend,
+) -> Option<sea_query::Condition> {
     // Capability-gated matchers are deferred and `Db` carries no
     // capability set yet, so the portable default applies. Descriptor-named
     // profiles are PR4; until then a list folds case, like the picker.
@@ -3949,7 +3958,9 @@ fn phrase_condition(config: &ListConfig, q: &str) -> Option<sea_query::Condition
         .filter(|c| c.is_searchable())
         .flat_map(|c| c.stored_columns().into_iter().map(move |s| (c, s)))
     {
-        let Some(cond) = profile.condition(&caps, stored, q) else {
+        // Cast to text, so a text column over a number is matched by its
+        // digits on every backend.
+        let Some(cond) = profile.condition_as(&caps, stored, q, Some(text_cast(backend))) else {
             continue;
         };
         match related_of(config, column) {
@@ -7259,6 +7270,32 @@ mod tests {
         assert!(!c.columns[1].is_searchable(), "is_superuser is a boolean");
         // The stored superuser flag is `1`, but searching it finds nothing.
         assert_eq!(query(&db, &c, &searched(&c, "1")).await.unwrap().total, 0);
+    }
+
+    /// A text column over a number column is matched by its digits; Postgres
+    /// refuses a text match on the bare column.
+    #[tokio::test]
+    async fn search_matches_a_number_column_by_its_digits() {
+        let (db, _guard) = test_db().await;
+        let hash = laterite_auth::password::hash_password("x").unwrap();
+        let id = laterite_auth::store::create_user(
+            &db,
+            "ada",
+            "a@example.test",
+            "Ada",
+            None,
+            &hash,
+            true,
+        )
+        .await
+        .unwrap();
+        let mut c = config();
+        c.columns = vec![ListColumn::new("id", "Number")];
+        let found = query(&db, &c, &searched(&c, &id.to_string()))
+            .await
+            .unwrap();
+        assert_eq!(found.total, 1);
+        assert_eq!(query(&db, &c, &searched(&c, "zz")).await.unwrap().total, 0);
     }
 
     #[test]
