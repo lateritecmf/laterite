@@ -1,0 +1,35 @@
+{% extends "base.html" %}
+{% block title %}{{ shell.t("Notifications") }} - {{ shell.brand }}{% endblock %}
+{% block content %}
+<div class="lat-toolbar">
+  <h1>{{ shell.t("Notifications") }}</h1>
+  {% if any_unread %}<form class="lat-toolbar__actions" method="post" action="{{ shell.base }}/inbox/read-all">
+    {% include "_csrf.html" %}
+    <button class="lat-btn lat-btn--secondary lat-btn--sm" type="submit">{{ shell.t("Mark all read") }}</button>
+  </form>{% endif %}
+</div>
+{% if notices.is_empty() %}
+<p class="lat-note">{{ shell.t("Nothing here yet.") }}</p>
+{% else %}
+<ul class="lat-inbox">
+  {% for n in notices %}
+  <li class="lat-inbox__item is-{{ n.level }}{% if n.unread %} is-unread{% endif %}">
+    <a class="lat-inbox__link" href="{{ shell.base }}/inbox/{{ n.id }}/open">
+      <span class="lat-inbox__mark" aria-hidden="true">{{ n.icon|safe }}</span>
+      <span class="lat-inbox__text">
+        <span class="lat-inbox__title">{% if n.unread %}<span class="lat-visually-hidden">{{ shell.t("Unread") }}: </span>{% endif %}{{ n.title }}</span>
+        {% if !n.body.is_empty() %}<span class="lat-inbox__body">{{ n.body }}</span>{% endif %}
+      </span>
+      <time class="lat-inbox__when" datetime="{{ n.at }}">{{ n.when }}</time>
+    </a>
+  </li>
+  {% endfor %}
+</ul>
+{% if newer.is_some() || older.is_some() %}
+<nav class="lat-actions" aria-label='{{ shell.t("Pages") }}'>
+  {% if let Some(p) = newer %}<a class="lat-btn lat-btn--secondary lat-btn--sm" href="{{ shell.base }}/inbox?page={{ p }}">{{ shell.t("Newer") }}</a>{% endif %}
+  {% if let Some(p) = older %}<a class="lat-btn lat-btn--secondary lat-btn--sm" href="{{ shell.base }}/inbox?page={{ p }}">{{ shell.t("Older") }}</a>{% endif %}
+</nav>
+{% endif %}
+{% endif %}
+{% endblock %}

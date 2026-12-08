@@ -447,6 +447,22 @@ textarea.lat-input[rows]:not([data-lat-grow="off"]){min-height:calc(var(--rows) 
 .lat-listbar__count[hidden]{display:none}
 .lat-menucount{display:inline-flex;align-items:center;justify-content:center;flex:0 0 auto;min-width:18px;height:18px;padding:0 5px;margin-left:6px;border-radius:999px;background:var(--accent);color:var(--text-on-accent);font-size:var(--fs-11);font-weight:var(--fw-semibold);line-height:1;letter-spacing:0;font-variant-numeric:tabular-nums}
 .lat-menucount[hidden]{display:none}
+.lat-topnav__bell{position:relative}
+.lat-topnav__bell>.lat-menucount{position:absolute;top:-5px;right:-5px;margin:0;min-width:16px;height:16px;padding:0 4px;font-size:var(--fs-10,10px)}
+.lat-inbox{list-style:none;margin:0;padding:0;background:var(--surface-card);border:1px solid var(--border-subtle,var(--border-input));border-radius:var(--radius-card,10px);overflow:hidden}
+.lat-inbox__item+.lat-inbox__item{border-top:1px solid var(--border-subtle,var(--border-input))}
+.lat-inbox__link{display:flex;align-items:flex-start;gap:12px;padding:12px 16px;color:var(--text-body);text-decoration:none}
+.lat-inbox__link:hover{background:var(--accent-quiet);text-decoration:none;color:var(--text-body)}
+.lat-inbox__mark{flex:0 0 auto;width:20px;height:20px;display:inline-flex;align-items:center;justify-content:center;color:var(--text-muted)}
+.lat-inbox__mark:empty::before{content:"";width:8px;height:8px;border-radius:50%;background:var(--text-muted)}
+.lat-inbox__item.is-success .lat-inbox__mark{color:var(--success)}.lat-inbox__item.is-success .lat-inbox__mark:empty::before{background:var(--success)}
+.lat-inbox__item.is-warning .lat-inbox__mark{color:var(--attention-text)}.lat-inbox__item.is-warning .lat-inbox__mark:empty::before{background:var(--attention)}
+.lat-inbox__item.is-error .lat-inbox__mark{color:var(--danger)}.lat-inbox__item.is-error .lat-inbox__mark:empty::before{background:var(--danger)}
+.lat-inbox__text{flex:1 1 auto;min-width:0;display:flex;flex-direction:column;gap:2px}
+.lat-inbox__title{font-weight:var(--fw-regular,400)}
+.lat-inbox__item.is-unread .lat-inbox__title{font-weight:var(--fw-semibold)}
+.lat-inbox__body{color:var(--text-muted);font-size:var(--fs-13)}
+.lat-inbox__when{flex:0 0 auto;color:var(--text-muted);font-size:var(--fs-12);white-space:nowrap}
 .lat-sidebar__item>.lat-menucount,.lat-settings-inline__item>.lat-menucount,.lat-drawer__sub>.lat-menucount{margin-left:auto;align-self:center}
 .lat-badge{display:inline-block;font-size:var(--fs-12);color:var(--text-muted);border:1px solid var(--border-subtle);border-radius:999px;padding:1px 8px;margin-left:6px}
 .lat-field__error{font-size:var(--fs-12);color:var(--danger);margin:4px 0 0}

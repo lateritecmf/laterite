@@ -38,6 +38,7 @@ pub mod html;
 pub mod http_cache;
 mod icons;
 pub mod import;
+pub mod inbox;
 mod jobs;
 pub(crate) mod keyed;
 pub mod list;
@@ -809,6 +810,8 @@ pub struct Shell {
     pub(crate) code_editor: Option<String>,
     /// Whether forms keep what is typed and not saved.
     pub(crate) keep_unsaved: bool,
+    /// Notices in the operator's inbox they have not read.
+    pub(crate) inbox_unread: u64,
     /// The timezone this operator's timestamps render in, resolved once per
     /// request: the operator's own preference if set and valid, else the
     /// deployment default. List and detail screens format dates in it.
@@ -1056,6 +1059,7 @@ impl Shell {
             avatar: None,
             code_editor: None,
             keep_unsaved: true,
+            inbox_unread: 0,
             perms: user.permissions.clone(),
             full_name,
             initial,
@@ -1141,6 +1145,11 @@ impl Shell {
     /// own (a repeater's sub-field labels) rather than only the label it is given.
     pub fn i18n(&self) -> &Translator {
         &self.i18n
+    }
+
+    /// The bell's number as it is shown: the count, or `99+`.
+    pub(crate) fn inbox_count(&self) -> String {
+        counter::text(self.inbox_unread)
     }
 
     /// The active locale (most specific in the chain), for `<html lang>`.
@@ -1294,6 +1303,7 @@ impl Shell {
             avatar: None,
             code_editor: None,
             keep_unsaved: true,
+            inbox_unread: 0,
             perms: Default::default(),
             csrf_token: "test-csrf-token".to_string(),
             flash: Vec::new(),
@@ -2217,6 +2227,7 @@ pub fn builtin_modules() -> Vec<Box<dyn laterite_core::Module>> {
         Box::new(laterite_core::mail::MailModule),
         Box::new(requestlog::RequestLogModule),
         Box::new(eventlog::EventLogModule),
+        Box::new(inbox::InboxModule),
         Box::new(plugins::PluginsModule),
         Box::new(laterite_media::MediaModule),
         Box::new(medialib::MediaLibraryModule),
@@ -3649,6 +3660,12 @@ pub fn router(
         scheduled::PERMISSION,
     ));
     protected = protected
+        .route(&format!("{admin_path}/inbox"), get(inbox::index))
+        .route(
+            &format!("{admin_path}/inbox/read-all"),
+            post(inbox::read_all),
+        )
+        .route(&format!("{admin_path}/inbox/{{id}}/open"), get(inbox::open))
         .route(&format!("{admin_path}/settings"), get(settings_index))
         .route(
             &format!("{admin_path}/preferences"),
@@ -6146,6 +6163,21 @@ async fn require_auth(
     } else {
         counter::Badges::new()
     };
+    // The bell's number, counted with the page's other numbers and returned
+    // with them when the chrome asks again.
+    let mut badges = badges;
+    let inbox_unread = if safe && !fragment {
+        inbox::unread(&state.db, user.user.id).await.unwrap_or(0)
+    } else {
+        0
+    };
+    badges.insert(
+        inbox::COUNTER.to_string(),
+        counter::Badge {
+            count: inbox_unread,
+            label: String::new(),
+        },
+    );
     let mut sidebar = sidebar;
     for item in sidebar.iter_mut().flat_map(|g| g.items.iter_mut()) {
         if let Some(badge) = badges.get(&item.key) {
@@ -6180,6 +6212,7 @@ async fn require_auth(
     shell.tabs = tabs;
     shell.code_editor = own.code_editor.clone();
     shell.keep_unsaved = state.keep_unsaved;
+    shell.inbox_unread = inbox_unread;
     shell.avatar = own
         .avatar
         .clone()
