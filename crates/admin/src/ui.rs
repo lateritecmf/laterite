@@ -325,6 +325,17 @@ impl RowActions {
         }
     }
 
+    /// Returns a cell with no links yet, for rows that open something other
+    /// than an edit form.
+    pub fn new() -> Self {
+        Self { links: Vec::new() }
+    }
+
+    /// Returns a cell holding the eye that opens the read-only page `href`.
+    pub fn view(href: impl Into<String>) -> Self {
+        Self::new().link("Preview", "eye", href)
+    }
+
     /// Adds an icon link named `label`, shown before the pencil.
     pub fn link(
         mut self,
@@ -400,6 +411,15 @@ mod tests {
         let edit = html.find("lat-rowactions__edit").unwrap();
         assert!(usage < edit, "the pencil is last");
         assert!(html.contains(r#"aria-label="Edit""#));
+    }
+
+    #[test]
+    fn a_read_only_row_ends_with_the_eye() {
+        let html = RowActions::view("/admin/keys/7")
+            .render(&Shell::test())
+            .into_string();
+        assert!(html.contains(r#"data-lat-tooltip="Preview""#), "{html}");
+        assert!(!html.contains("lat-rowactions__edit"));
     }
 
     #[test]

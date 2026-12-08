@@ -200,8 +200,8 @@ document.addEventListener('htmx:beforeSwap', function (e) {
   document.addEventListener('htmx:load', function (ev) { scan(ev.target); });
 })();
 
-// Tooltips: an element with data-lat-tooltip shows that text after a short
-// hover, and at once when it takes keyboard focus. data-lat-tooltip-position
+// Tooltips: an element with data-lat-tooltip, or a title, shows that text after
+// a short hover, and at once when it takes keyboard focus. data-lat-tooltip-position
 // picks the side (top, bottom, left or right; bottom by default), and
 // data-lat-tooltip-hotkey lists shortcuts, comma separated, written with Ctrl
 // and shown with the Mac symbols on a Mac. One bubble serves the page, bound at
@@ -294,8 +294,22 @@ document.addEventListener('htmx:beforeSwap', function (e) {
     }
     anchor = el;
   }
+  // A plain title attribute is taken over the first time it is met, so every
+  // hint on the page is the same bubble and none shows twice. Where the title
+  // was the only name an element had, it stays as the element's label.
   function owner(n) {
-    return n && n.closest ? n.closest('[data-lat-tooltip]') : null;
+    var el = n && n.closest ? n.closest('[data-lat-tooltip],[title]') : null;
+    if (!el || el.hasAttribute('data-lat-tooltip')) return el;
+    if (!(el instanceof HTMLElement) || el.tagName === 'IFRAME') return null;
+    var text = el.getAttribute('title');
+    el.removeAttribute('title');
+    if (!text) return null;
+    el.setAttribute('data-lat-tooltip', text);
+    if (!el.hasAttribute('aria-label') && !el.hasAttribute('aria-labelledby') && !el.textContent.trim() && !el.querySelector('img[alt]')) {
+      el.setAttribute('aria-label', text);
+      if (!el.hasAttribute('role') && !/^(A|BUTTON|INPUT|SELECT|TEXTAREA|SUMMARY|IMG)$/.test(el.tagName)) el.setAttribute('role', 'img');
+    }
+    return el;
   }
   document.addEventListener('pointerover', function (e) {
     if (e.pointerType === 'touch') return;

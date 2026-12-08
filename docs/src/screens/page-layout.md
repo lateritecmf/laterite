@@ -134,6 +134,8 @@ Element | Builders | Renders
 `Badge::new(label)` | | A small label.
 `Card::new(markup)` | | The panel's framed block around what it is given.
 `RowActions::edit(href)` | `.link(label, icon, href)` | The `<td>` that ends a table row: the pencil that opens the record, other icon links before it.
+`RowActions::view(href)` | `.link(label, icon, href)` | The same cell ending in the eye, for a row that opens a read-only page.
+`RowActions::new()` | `.link(label, icon, href)` | The same cell holding only the icon links given.
 
 ## Put a checklist on a screen
 

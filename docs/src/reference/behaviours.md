@@ -114,6 +114,7 @@ Event | On | When
 Attribute | Values | Default
 --- | --- | ---
 `data-lat-tooltip` | The text to show. | No tooltip.
+`title` | The text to show, on any element. | No tooltip.
 `data-lat-tooltip-position` | `top`, `bottom`, `left`, `right` | `bottom`, or the opposite side when the chosen one has no room.
 `data-lat-tooltip-hotkey` | Shortcuts, comma separated, written with `Ctrl`, `Alt`, `Shift`. | None. A Mac shows `⌘`, `⌥`, `⇧`.
 
