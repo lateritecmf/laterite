@@ -2840,6 +2840,26 @@ window.lat.widget('copy', function (btn) {
       });
       return out;
     }
+    // The form as the server drew it, in the shape `pairs` gives: read from
+    // each control's default, which neither typing nor a browser putting its
+    // own remembered values back can move.
+    function served(form) {
+      var out = [];
+      Array.prototype.forEach.call(form.elements, function (el) {
+        if (!el.name || el.name === '_csrf' || el.disabled || secret(el)) return;
+        if (/^(submit|button|reset|image)$/.test(el.type) || el.tagName === 'FIELDSET' || el.tagName === 'OUTPUT') return;
+        if (el.type === 'checkbox' || el.type === 'radio') {
+          if (el.defaultChecked) out.push([el.name, el.value]);
+        } else if (el.tagName === 'SELECT') {
+          var picked = Array.prototype.filter.call(el.options, function (o) { return o.defaultSelected; });
+          if (!picked.length && !el.multiple && el.options.length) picked = [el.options[0]];
+          picked.forEach(function (o) { out.push([el.name, o.value]); });
+        } else {
+          out.push([el.name, el.defaultValue]);
+        }
+      });
+      return JSON.stringify(out);
+    }
     function keyOf(form) {
       var action = form.getAttribute('action') || '';
       var same = Array.prototype.filter.call(document.querySelectorAll('main form'), function (f) {
@@ -2860,7 +2880,7 @@ window.lat.widget('copy', function (btn) {
       var now = JSON.stringify(pairs(t.form));
       try {
         if (now === t.opened || now.length > LIMIT) { store.removeItem(t.key); return; }
-        store.setItem(t.key, JSON.stringify({ at: Date.now(), opened: t.opened, fields: now, sent: !!sent }));
+        store.setItem(t.key, JSON.stringify({ at: Date.now(), opened: t.opened, served: t.served, fields: now, sent: !!sent }));
       } catch (e) {}
     }
     function drop(t) { try { store.removeItem(t.key); } catch (e) {} }
@@ -2937,26 +2957,33 @@ window.lat.widget('copy', function (btn) {
         })
         .catch(function () { done(false); });
     }
-    function restore(t, kept) {
-      var fields = JSON.parse(kept.fields);
+    function put(t, fields, done) {
       t.asking = true;
       redraw(t.form, fields, function () {
         fill(t.form, fields);
-        t.opened = kept.opened;
         t.asking = false;
+        done();
+      });
+    }
+    function restore(t, kept) {
+      t.opened = kept.opened;
+      t.served = kept.served;
+      put(t, JSON.parse(kept.fields), function () {
         write(t, false);
         window.lat.flash(body.getAttribute('data-lat-kept') || 'Restored what you had not saved.', 'info', {
           sticky: true,
+          // Back to how the form opened, in place: a reload would let the
+          // browser put the discarded values in again.
           action: {
             label: body.getAttribute('data-lat-kept-discard') || 'Discard',
-            run: function () { drop(t); leaving = true; location.replace(location.href); }
+            run: function () { put(t, JSON.parse(kept.opened), function () { drop(t); }); }
           }
         });
       });
     }
     function open(form) {
       if (!wanted(form) || tracked.some(function (t) { return t.form === form; })) return;
-      var t = { form: form, key: keyOf(form), opened: null, asking: false, timer: null };
+      var t = { form: form, key: keyOf(form), opened: null, served: served(form), asking: false, timer: null };
       tracked = tracked.filter(function (x) { return document.body.contains(x.form); });
       tracked.push(t);
       // Read once the page's other islands have settled, as the leave
@@ -2966,17 +2993,18 @@ window.lat.widget('copy', function (btn) {
         var kept = read(t.key);
         if (!kept) { t.opened = now; return; }
         // A refused save came back holding the values: they are still unsaved.
-        if (form.hasAttribute('data-lat-refused') || now === kept.fields) {
-          if (kept.sent && !form.hasAttribute('data-lat-refused')) { drop(t); t.opened = now; return; }
+        if (form.hasAttribute('data-lat-refused')) {
           t.opened = kept.opened;
+          t.served = kept.served;
           write(t, false);
           return;
         }
-        if (now === kept.opened) return restore(t, kept);
-        // Neither as it was opened nor as it was left. Sent, the save went
-        // through and tidied a value; otherwise the record moved underneath.
-        if (kept.sent) { drop(t); t.opened = now; return; }
+        // Drawn as it was when the values were typed: nothing saved them.
+        if (t.served === kept.served) return restore(t, kept);
+        // Drawn differently. Sent, the save went through; otherwise the
+        // record moved underneath, and the operator chooses.
         t.opened = now;
+        if (kept.sent) { drop(t); return; }
         t.asking = true;
         window.lat.confirm(
           body.getAttribute('data-lat-kept-ask') || 'This page changed since you were last here. Put back what you had not saved?',
@@ -2988,6 +3016,7 @@ window.lat.widget('copy', function (btn) {
             t.asking = false;
             if (!yes) { drop(t); return; }
             kept.opened = now;
+            kept.served = t.served;
             restore(t, kept);
           }
         );
