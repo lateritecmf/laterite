@@ -139,6 +139,11 @@ impl Worker {
                 tracing::info!(worker = %self.options.name, "restart asked; worker leaving");
                 return Ok(processed);
             }
+            // Listening starts before the claim, so a job pushed between an
+            // empty claim and the wait below still wakes this worker.
+            let wake = self.queue.wake().notified();
+            tokio::pin!(wake);
+            wake.as_mut().enable();
             let paused = control::paused(&db).await.unwrap_or_default();
             let open: Vec<String> = queues
                 .iter()
@@ -167,7 +172,7 @@ impl Worker {
                         return Ok(processed);
                     }
                     tokio::select! {
-                        _ = self.queue.wake().notified() => {}
+                        _ = &mut wake => {}
                         _ = tokio::time::sleep(self.queue.poll()) => {}
                         _ = stop.changed() => {}
                     }

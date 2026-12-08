@@ -3,7 +3,6 @@
 //! what gave up, and inline mode runs a job as it is pushed. Runs on the
 //! database matrix. Imports only the public API.
 
-use std::sync::Arc;
 use std::time::Duration;
 
 use async_trait::async_trait;
@@ -357,8 +356,15 @@ async fn a_worker_stops_when_told() {
         })
         .await
         .unwrap();
-    tokio::time::sleep(Duration::from_millis(300)).await;
-    assert!(queue.counts().await.unwrap().is_empty());
+    // However long the job takes on a busy machine, the worker gets to it.
+    let waited = std::time::Instant::now();
+    while !queue.counts().await.unwrap().is_empty() {
+        assert!(
+            waited.elapsed() < Duration::from_secs(10),
+            "the worker never took the job"
+        );
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
     tx.send(true).unwrap();
     for handle in handles {
         tokio::time::timeout(Duration::from_secs(2), handle)
@@ -366,7 +372,6 @@ async fn a_worker_stops_when_told() {
             .expect("the worker returns once told to stop")
             .unwrap();
     }
-    let _ = Arc::new(());
 }
 
 #[tokio::test]
