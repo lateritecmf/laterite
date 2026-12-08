@@ -9,7 +9,7 @@
   <div class="lat-field{{ field.layout }}"{% if !field.enter.is_empty() %} data-lat-enter="{{ field.enter }}"{% endif %}{{ field.attrs|safe }} data-lat-field="{{ field.id }}">
     <label class="lat-field__label" for="{{ field.id }}">{{ field.label }}{% if field.required %}<span class="lat-field__req">*</span>{% endif %}</label>
     {{ field.control|safe }}
-    {% if let Some(help) = field.help %}<p class="lat-field__help">{% if field.help_html %}{{ help|safe }}{% else %}{{ help }}{% endif %}</p>{% endif %}
-    {% for message in field.errors %}<p class="lat-field__error">{{ message }}</p>{% endfor %}
+    {% if let Some(help) = field.help %}<p class="lat-field__help" id="{{ field.id }}-help">{% if field.help_html %}{{ help|safe }}{% else %}{{ help }}{% endif %}</p>{% endif %}
+    {% if !field.errors.is_empty() %}<div id="{{ field.id }}-error">{% for message in field.errors %}<p class="lat-field__error">{{ message }}</p>{% endfor %}</div>{% endif %}
   </div>
   {% endif %}

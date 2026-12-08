@@ -110,6 +110,7 @@ versions follow [Semantic Versioning](https://semver.org/) as Cargo reads it: be
 ### Fixed
 
 - A list search or text filter over a number column matches by its digits; on Postgres it failed with a server error.
+- Accessibility: a field's help and errors are tied to its control (`aria-describedby`, `aria-invalid`), table headers carry a scope, the menus are named regions, and input borders, links on the page background and subtle text meet their contrast minimums in both modes.
 - Sign-in guesses sent at the same moment share the lockout limit; all of them used to be checked. The access log gains a `login_attempt` event for a check that never finished.
 - A job pushed just as a worker found its queues empty is taken at once; it used to wait out a full poll interval.
 - A filter option written without a `label` is offered under its value; it used to switch the whole filter off.

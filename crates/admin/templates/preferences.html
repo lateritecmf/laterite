@@ -109,11 +109,11 @@
   <table class="lat-table">
     <thead>
       <tr>
-        <th>{{ shell.t("Device") }}</th>
-        <th>{{ shell.t("Signed in") }}</th>
-        <th>{{ shell.t("Last active") }}</th>
-        <th>{{ shell.t("Expires") }}</th>
-        <th></th>
+        <th scope="col">{{ shell.t("Device") }}</th>
+        <th scope="col">{{ shell.t("Signed in") }}</th>
+        <th scope="col">{{ shell.t("Last active") }}</th>
+        <th scope="col">{{ shell.t("Expires") }}</th>
+        <th scope="col"></th>
       </tr>
     </thead>
     <tbody>
@@ -164,7 +164,7 @@
   <form method="post" data-lat-reload action="{{ shell.base }}/preferences/menu/moves" id="lat-menu-moves">
     {% include "_csrf.html" %}
     <table class="lat-table">
-      <thead><tr><th>{{ shell.t("Entry") }}</th><th>{{ shell.t("Belongs in") }}</th><th>{{ shell.t("Shown in") }}</th></tr></thead>
+      <thead><tr><th scope="col">{{ shell.t("Entry") }}</th><th scope="col">{{ shell.t("Belongs in") }}</th><th scope="col">{{ shell.t("Shown in") }}</th></tr></thead>
       <tbody>
         {% for e in menu_entries %}
         <tr>

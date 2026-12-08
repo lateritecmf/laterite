@@ -4,13 +4,13 @@
     <div class="lat-pane__body">
       <table class="lat-media-facts">
         <tbody>
-          <tr><th>{{ shell.t("Type") }}</th><td>{{ file.content_type }}</td></tr>
-          <tr><th>{{ shell.t("Size") }}</th><td>{{ file.size }}</td></tr>
-          {% if !dimensions.is_empty() %}<tr><th>{{ shell.t("Dimensions") }}</th><td>{{ dimensions }}</td></tr>{% endif %}
-          <tr><th>{{ shell.t("Uploaded") }}</th><td>{{ uploaded }}</td></tr>
-          <tr><th>{{ shell.t("Disk") }}</th><td>{{ disk }}</td></tr>
-          <tr><th>{{ shell.t("URL") }}</th><td><code>{{ file.url }}</code></td></tr>
-          <tr><th>{{ shell.t("Hash") }}</th><td><code>{{ hash }}</code></td></tr>
+          <tr><th scope="col">{{ shell.t("Type") }}</th><td>{{ file.content_type }}</td></tr>
+          <tr><th scope="col">{{ shell.t("Size") }}</th><td>{{ file.size }}</td></tr>
+          {% if !dimensions.is_empty() %}<tr><th scope="col">{{ shell.t("Dimensions") }}</th><td>{{ dimensions }}</td></tr>{% endif %}
+          <tr><th scope="col">{{ shell.t("Uploaded") }}</th><td>{{ uploaded }}</td></tr>
+          <tr><th scope="col">{{ shell.t("Disk") }}</th><td>{{ disk }}</td></tr>
+          <tr><th scope="col">{{ shell.t("URL") }}</th><td><code>{{ file.url }}</code></td></tr>
+          <tr><th scope="col">{{ shell.t("Hash") }}</th><td><code>{{ hash }}</code></td></tr>
         </tbody>
       </table>
     </div>

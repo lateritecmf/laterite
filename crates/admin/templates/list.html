@@ -144,7 +144,7 @@
   <div class="lat-filterbar__filter lat-groupfilter" data-lat-widget="group-filter" data-any="{{ shell.t("Any") }}" data-many="{{ shell.t("{n} chosen") }}">
     <span class="lat-filterbar__label" id="lat-filter-{{ f.param }}-label">{{ f.label }}</span>
     <details class="lat-groupfilter__box">
-      <summary class="lat-input lat-select" aria-labelledby="lat-filter-{{ f.param }}-label" data-group-summary>{{ f.summary }}</summary>
+      <summary class="lat-input lat-select" id="lat-filter-{{ f.param }}-summary" aria-labelledby="lat-filter-{{ f.param }}-label lat-filter-{{ f.param }}-summary" data-group-summary>{{ f.summary }}</summary>
       <div class="lat-groupfilter__menu">
         {% if f.options.len() > 7 %}<input class="lat-groupfilter__search" type="search" placeholder="{{ shell.t("Search") }}" aria-label="{{ shell.t("Search") }}" autocomplete="off" data-group-search>{% endif %}
         <ul class="lat-groupfilter__list" id="lat-filter-{{ f.param }}-list" role="group" aria-labelledby="lat-filter-{{ f.param }}-label">

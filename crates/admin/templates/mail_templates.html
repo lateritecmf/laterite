@@ -15,9 +15,9 @@
 <div class="lat-tablewrap">
   <table class="lat-table">
     <thead><tr>
-      <th>{{ shell.t("Code") }}</th>
-      <th>{% if kind == "templates" %}{{ shell.t("Description") }}{% else %}{{ shell.t("Name") }}{% endif %}</th>
-      <th>{{ shell.t("Source") }}</th>
+      <th scope="col">{{ shell.t("Code") }}</th>
+      <th scope="col">{% if kind == "templates" %}{{ shell.t("Description") }}{% else %}{{ shell.t("Name") }}{% endif %}</th>
+      <th scope="col">{{ shell.t("Source") }}</th>
     </tr></thead>
     <tbody>
       {% if rows.is_empty() %}

@@ -8,10 +8,10 @@
 <div class="lat-tablewrap">
   <table class="lat-table lat-plugins">
     <thead><tr>
-      <th>{{ shell.t("Plugin") }}</th>
-      <th>{{ shell.t("Version") }}</th>
-      <th>{{ shell.t("Status") }}</th>
-      <th></th>
+      <th scope="col">{{ shell.t("Plugin") }}</th>
+      <th scope="col">{{ shell.t("Version") }}</th>
+      <th scope="col">{{ shell.t("Status") }}</th>
+      <th scope="col"></th>
     </tr></thead>
     <tbody>
       {% if plugins.is_empty() %}

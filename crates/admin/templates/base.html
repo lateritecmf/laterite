@@ -35,7 +35,7 @@
     </a>
     <div class="lat-topnav__rail" data-lat-widget="topnav-scroll">
       <button class="lat-topnav__step lat-topnav__step--back" type="button" tabindex="-1" aria-hidden="true" data-step="-1">{{ shell.icon("chevron-left")|safe }}</button>
-      <nav class="lat-topnav__nav" data-lat-widget="menu-order" data-menu-post="{{ shell.base }}/preferences/menu" data-menu-csrf="{{ shell.csrf_token }}">
+      <nav class="lat-topnav__nav" aria-label='{{ shell.t("Main") }}' data-lat-widget="menu-order" data-menu-post="{{ shell.base }}/preferences/menu" data-menu-csrf="{{ shell.csrf_token }}">
         {% for item in shell.nav %}<a class="lat-topnav__section{% if item.active %} is-active{% endif %}" href="{{ item.path }}" data-lat-key="{{ item.key }}"{% if item.key != "dashboard" && item.key != "settings" %} draggable="true"{% endif %}{% if item.active %} aria-current="page"{% endif %}>{% if !item.icon.is_empty() %}<span class="lat-topnav__ico">{{ item.icon|safe }}</span>{% endif %}<span>{{ item.label }}</span><span class="lat-menucount" data-lat-count="{{ item.key }}"{% if !item.badge.label.is_empty() %} title="{{ item.badge.label }}"{% endif %}{% if item.badge.count == 0 %} hidden{% endif %}>{{ item.badge.text() }}</span></a>{% endfor %}
       </nav>
       <button class="lat-topnav__step lat-topnav__step--on" type="button" tabindex="-1" aria-hidden="true" data-step="1">{{ shell.icon("chevron-right")|safe }}</button>
@@ -62,7 +62,7 @@
   </header>
   <div class="lat-drawer" id="lat-menu">
     <div class="lat-drawer__backdrop" data-lat-drawer></div>
-    <nav class="lat-drawer__panel">
+    <nav class="lat-drawer__panel" aria-label='{{ shell.t("Menu") }}'>
       <div class="lat-drawer__brand">{% if let Some(logo) = shell.brand_nav_logo() %}<img src="{{ logo }}" alt="">{% else %}<img src="{{ shell.asset("mark.png") }}" alt="">{% endif %}<span>{{ shell.brand }}</span></div>
       {% for item in shell.nav %}<a class="lat-drawer__item{% if item.active %} is-active{% endif %}" href="{{ item.path }}"{% if item.active %} aria-current="page"{% endif %}>{{ item.label }}<span class="lat-menucount" data-lat-count="{{ item.key }}"{% if !item.badge.label.is_empty() %} title="{{ item.badge.label }}"{% endif %}{% if item.badge.count == 0 %} hidden{% endif %}>{{ item.badge.text() }}</span></a>
       {% if item.active %}{% include "_drawer_section.html" %}{% endif %}{% endfor %}

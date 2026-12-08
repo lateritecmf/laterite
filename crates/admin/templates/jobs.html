@@ -8,10 +8,10 @@
 <div class="lat-tablewrap" style="margin-bottom:24px">
   <table class="lat-table lat-queues">
     <thead><tr>
-      <th>{{ shell.t("Queue") }}</th>
-      <th>{{ shell.t("Waiting") }}</th>
-      <th>{{ shell.t("Running") }}</th>
-      <th></th>
+      <th scope="col">{{ shell.t("Queue") }}</th>
+      <th scope="col">{{ shell.t("Waiting") }}</th>
+      <th scope="col">{{ shell.t("Running") }}</th>
+      <th scope="col"></th>
     </tr></thead>
     <tbody>
       {% if queues.is_empty() %}
@@ -54,10 +54,10 @@
 <div class="lat-tablewrap">
   <table class="lat-table">
     <thead><tr>
-      <th>{{ shell.t("Failed at") }}</th>
-      <th>{{ shell.t("Job") }}</th>
-      <th>{{ shell.t("Error") }}</th>
-      <th></th>
+      <th scope="col">{{ shell.t("Failed at") }}</th>
+      <th scope="col">{{ shell.t("Job") }}</th>
+      <th scope="col">{{ shell.t("Error") }}</th>
+      <th scope="col"></th>
     </tr></thead>
     <tbody>
       {% if failed.is_empty() %}

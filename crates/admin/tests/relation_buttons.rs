@@ -848,7 +848,7 @@ async fn rows_take_a_class_and_stay_shut_by_what_they_hold() {
     // value, and a cell that does not open its row.
     assert!(
         body.contains(r#"data-lat-tooltip="As printed on the spine""#)
-            && body.contains(r#"<th class="is-shelf">"#)
+            && body.contains(r#"<th scope="col" class="is-shelf">"#)
             && body.contains(r#"<td class="is-title">"#),
         "{body}"
     );

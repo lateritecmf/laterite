@@ -7,12 +7,12 @@
 <div class="lat-tablewrap">
   <table class="lat-table">
     <thead><tr>
-      <th>{{ shell.t("Entry") }}</th>
-      <th>{{ shell.t("Schedule") }}</th>
-      <th>{{ shell.t("Next run") }}</th>
-      <th>{{ shell.t("Last run") }}</th>
-      <th>{{ shell.t("Status") }}</th>
-      <th></th>
+      <th scope="col">{{ shell.t("Entry") }}</th>
+      <th scope="col">{{ shell.t("Schedule") }}</th>
+      <th scope="col">{{ shell.t("Next run") }}</th>
+      <th scope="col">{{ shell.t("Last run") }}</th>
+      <th scope="col">{{ shell.t("Status") }}</th>
+      <th scope="col"></th>
     </tr></thead>
     <tbody>
       {% if entries.is_empty() %}

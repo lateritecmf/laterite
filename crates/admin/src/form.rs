@@ -4071,6 +4071,32 @@ pub(crate) fn page(
     ))
 }
 
+/// Ties a control to the help and the errors drawn beside it, so a screen
+/// reader says them with the field: the element the label points at names
+/// them in `aria-describedby`, and is marked invalid while it has an error.
+fn described(control: String, id: &str, help: bool, invalid: bool) -> String {
+    if !help && !invalid {
+        return control;
+    }
+    let marker = format!(r#"id="{}""#, escape_attr(id));
+    let Some(at) = control.find(&marker) else {
+        return control;
+    };
+    let mut ids = Vec::new();
+    if help {
+        ids.push(format!("{}-help", escape_attr(id)));
+    }
+    if invalid {
+        ids.push(format!("{}-error", escape_attr(id)));
+    }
+    let mut attrs = format!(r#" aria-describedby="{}""#, ids.join(" "));
+    if invalid {
+        attrs.push_str(r#" aria-invalid="true""#);
+    }
+    let end = at + marker.len();
+    format!("{}{attrs}{}", &control[..end], &control[end..])
+}
+
 /// The 422 for a submission the list's own checks refused, shaped like a
 /// failed save: the form again with the messages against their fields.
 #[allow(clippy::too_many_arguments)]
@@ -4339,6 +4365,9 @@ fn build(
                 _ => control,
             };
             let stores = pf.field_type.stores();
+            // Localize each per-field message through the request translator.
+            let errors: Vec<String> = bag.messages(&f.name).iter().map(|m| shell.tt(m)).collect();
+            let control = described(control, &f.name, f.help.is_some(), !errors.is_empty());
             FieldView {
                 id: f.name.clone(),
                 label,
@@ -4354,8 +4383,7 @@ fn build(
                 attrs: behaviour_attrs(f),
                 hidden: f.hidden,
                 chrome: None,
-                // Localize each per-field message through the request translator.
-                errors: bag.messages(&f.name).iter().map(|m| shell.tt(m)).collect(),
+                errors,
             }
         })
         .collect();

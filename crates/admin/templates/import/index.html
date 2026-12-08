@@ -37,15 +37,15 @@
 <div class="lat-card">
   <table class="lat-table">
     <thead><tr>
-      <th>{{ shell.t("Run") }}</th>
-      <th>{{ shell.t("Kind") }}</th>
-      <th>{{ shell.t("Status") }}</th>
-      <th>{{ shell.t("Created") }}</th>
-      <th>{{ shell.t("Updated") }}</th>
-      <th>{{ shell.t("Skipped") }}</th>
-      <th>{{ shell.t("Refused") }}</th>
-      <th>{{ shell.t("Started") }}</th>
-      <th>{{ shell.t("By") }}</th>
+      <th scope="col">{{ shell.t("Run") }}</th>
+      <th scope="col">{{ shell.t("Kind") }}</th>
+      <th scope="col">{{ shell.t("Status") }}</th>
+      <th scope="col">{{ shell.t("Created") }}</th>
+      <th scope="col">{{ shell.t("Updated") }}</th>
+      <th scope="col">{{ shell.t("Skipped") }}</th>
+      <th scope="col">{{ shell.t("Refused") }}</th>
+      <th scope="col">{{ shell.t("Started") }}</th>
+      <th scope="col">{{ shell.t("By") }}</th>
     </tr></thead>
     <tbody>
       {% if runs.is_empty() %}
