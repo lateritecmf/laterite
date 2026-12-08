@@ -660,7 +660,7 @@ pub(crate) async fn test(
                 FlashLevel::Error,
                 t!(
                     "The test message could not be sent: {error}",
-                    error = e.to_string()
+                    error = crate::settings::mail::said(&e)
                 ),
             );
         }

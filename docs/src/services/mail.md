@@ -111,7 +111,7 @@ from = "Acme <no-reply@acme.example>"
 [mail.smtp]
 host = "smtp.acme.example"
 port = 587
-encryption = "starttls"    # starttls | tls | none
+encryption = "auto"        # auto | starttls | tls | none
 username = "apikey"
 password = ""              # or LAT__MAIL__SMTP__PASSWORD
 timeout_seconds = 30
@@ -123,6 +123,13 @@ Key | Description
 `mail.from` | The sender. Default `Laterite <no-reply@localhost>`.
 `mail.to` | A development override: every message goes to this address instead of its recipients.
 `mail.smtp.*` | The server, port, encryption, credentials and timeout.
+
+`encryption` | Port 465 | Port 587 | Another port
+--- | --- | --- | ---
+`auto` | TLS from the start | STARTTLS | STARTTLS; none for `localhost`
+`starttls` | TLS from the start | STARTTLS | STARTTLS
+`tls` | TLS from the start | STARTTLS | TLS from the start
+`none` | None | None | None
 
 The Mail settings under **Settings → System → Mail** lay over these: a blank field keeps the configured value, the password is sealed under the application key, and a save switches the transport at once. Gated by `backend.manage_mail`.
 

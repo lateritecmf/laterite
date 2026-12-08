@@ -13,27 +13,98 @@ use crate::error::{CoreError, CoreResult};
 /// Sends through an SMTP server.
 pub struct SmtpMailer {
     transport: AsyncSmtpTransport<Tokio1Executor>,
+    host: String,
+    port: u16,
+}
+
+/// How a connection to an SMTP server is secured.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Security {
+    /// TLS from the first byte: port 465.
+    Implicit,
+    /// A plain greeting, then STARTTLS, required: port 587.
+    StartTls,
+    /// No encryption: a local catcher.
+    None,
+}
+
+/// The security `encryption` asks for on `port` of `host`.
+///
+/// `auto` (and blank) goes by the port: TLS from the start on 465, none for a
+/// catcher on this machine, STARTTLS anywhere else. A named mode is kept,
+/// except where the port cannot speak it: 587 greets in plain text and 465
+/// never does, so `tls` on 587 is STARTTLS and `starttls` on 465 is TLS from
+/// the start. `ssl` and `smtps` read as `tls`.
+fn security(encryption: &str, port: u16, host: &str) -> CoreResult<Security> {
+    let local = matches!(host, "localhost" | "127.0.0.1" | "::1" | "[::1]");
+    Ok(match encryption.trim().to_ascii_lowercase().as_str() {
+        "" | "auto" => match port {
+            465 => Security::Implicit,
+            587 => Security::StartTls,
+            _ if local => Security::None,
+            _ => Security::StartTls,
+        },
+        "tls" | "ssl" | "smtps" => match port {
+            587 => Security::StartTls,
+            _ => Security::Implicit,
+        },
+        "starttls" => match port {
+            465 => Security::Implicit,
+            _ => Security::StartTls,
+        },
+        "none" => Security::None,
+        other => {
+            return Err(CoreError::Config(format!(
+                "mail.smtp.encryption `{other}` is not one of auto, starttls, tls, none"
+            )))
+        }
+    })
+}
+
+/// What went wrong with a send, in words that say what to change.
+fn explain(error: &lettre::transport::smtp::Error, host: &str, port: u16) -> String {
+    let said = error.to_string();
+    let lower = said.to_lowercase();
+    if lower.contains("invalidcontenttype") || lower.contains("corrupt message") {
+        return format!(
+            "{host} did not answer with TLS on port {port}. Port 587 starts in plain text (STARTTLS); port 465 is TLS from the start. Set the encryption to Automatic, or match it to the port"
+        );
+    }
+    if error.is_timeout() {
+        return format!("{host} did not answer on port {port} in time. Check the host, the port, and that the server allows this machine");
+    }
+    if lower.contains("connection refused") {
+        return format!("{host} refused the connection on port {port}. Check the port");
+    }
+    if lower.contains("dns") || lower.contains("failed to lookup") || lower.contains("resolve") {
+        return format!("the host {host} could not be found. Check its spelling");
+    }
+    if lower.contains("certificate") {
+        return format!("{host}'s certificate was not accepted: {said}");
+    }
+    if error.is_permanent() && (lower.contains("535") || lower.contains("auth")) {
+        return format!("{host} refused the username or password: {said}");
+    }
+    if lower.contains("starttls") {
+        return format!("{host} does not offer STARTTLS on port {port}: {said}");
+    }
+    said
 }
 
 impl SmtpMailer {
-    /// A transport for `config`; `encryption` is `starttls`, `tls` or
-    /// `none`.
+    /// A transport for `config`; `encryption` is `auto`, `starttls`, `tls`
+    /// or `none`.
     pub fn from_config(config: &SmtpConfig) -> CoreResult<Self> {
         let host = config.host.trim();
         if host.is_empty() {
             return Err(CoreError::Config("mail.smtp.host is empty".to_string()));
         }
-        let builder = match config.encryption.as_str() {
-            "starttls" => AsyncSmtpTransport::<Tokio1Executor>::starttls_relay(host),
-            "tls" => AsyncSmtpTransport::<Tokio1Executor>::relay(host),
-            "none" => Ok(AsyncSmtpTransport::<Tokio1Executor>::builder_dangerous(
+        let builder = match security(&config.encryption, config.port, host)? {
+            Security::StartTls => AsyncSmtpTransport::<Tokio1Executor>::starttls_relay(host),
+            Security::Implicit => AsyncSmtpTransport::<Tokio1Executor>::relay(host),
+            Security::None => Ok(AsyncSmtpTransport::<Tokio1Executor>::builder_dangerous(
                 host,
             )),
-            other => {
-                return Err(CoreError::Config(format!(
-                    "mail.smtp.encryption `{other}` is not one of starttls, tls, none"
-                )))
-            }
         }
         .map_err(|e| CoreError::Config(format!("mail.smtp: {e}")))?;
         let mut builder = builder
@@ -49,6 +120,8 @@ impl SmtpMailer {
         }
         Ok(Self {
             transport: builder.build(),
+            host: host.to_string(),
+            port: config.port,
         })
     }
 }
@@ -149,11 +222,61 @@ impl Mailer for SmtpMailer {
 
     async fn deliver(&self, envelope: &Envelope) -> CoreResult<()> {
         let message = build_message(envelope)?;
-        self.transport
-            .send(message)
-            .await
-            .map(|_| ())
-            .map_err(|e| CoreError::Internal(format!("smtp: {e}")))
+        self.transport.send(message).await.map(|_| ()).map_err(|e| {
+            CoreError::Internal(format!("smtp: {}", explain(&e, &self.host, self.port)))
+        })
+    }
+}
+
+#[cfg(test)]
+mod security_tests {
+    use super::{security, Security};
+
+    #[test]
+    fn automatic_goes_by_the_port() {
+        assert_eq!(
+            security("auto", 465, "smtp.acme.com").unwrap(),
+            Security::Implicit
+        );
+        assert_eq!(
+            security("", 587, "smtp.acme.com").unwrap(),
+            Security::StartTls
+        );
+        assert_eq!(
+            security("auto", 2525, "smtp.acme.com").unwrap(),
+            Security::StartTls
+        );
+        assert_eq!(security("auto", 1025, "localhost").unwrap(), Security::None);
+        assert_eq!(
+            security("auto", 587, "localhost").unwrap(),
+            Security::StartTls
+        );
+    }
+
+    #[test]
+    fn a_mode_the_port_cannot_speak_is_read_as_the_one_it_can() {
+        // What most mail screens call TLS on 587 is STARTTLS.
+        assert_eq!(
+            security("tls", 587, "smtp.acme.com").unwrap(),
+            Security::StartTls
+        );
+        assert_eq!(
+            security("ssl", 465, "smtp.acme.com").unwrap(),
+            Security::Implicit
+        );
+        assert_eq!(
+            security("starttls", 465, "smtp.acme.com").unwrap(),
+            Security::Implicit
+        );
+        assert_eq!(
+            security("starttls", 25, "smtp.acme.com").unwrap(),
+            Security::StartTls
+        );
+        assert_eq!(
+            security("none", 587, "smtp.acme.com").unwrap(),
+            Security::None
+        );
+        assert!(security("tsl", 587, "smtp.acme.com").is_err());
     }
 }
 

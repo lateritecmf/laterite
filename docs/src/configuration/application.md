@@ -104,7 +104,7 @@ from = "Acme <no-reply@acme.example>"
 [mail.smtp]
 host = "smtp.acme.example"
 port = 587
-encryption = "starttls"
+encryption = "auto"
 username = ""
 password = ""
 ```
@@ -114,7 +114,7 @@ Key | Description
 `mail.driver` | `smtp`, `log` or `stub`; the Mail settings screen lays over it. See [Mail](../services/mail.md).
 `mail.from` | The sender, `Name <address>`.
 `mail.to` | A development override for every recipient.
-`mail.smtp.*` | `host`, `port`, `encryption` (`starttls`, `tls`, `none`), `username`, `password`, `timeout_seconds`.
+`mail.smtp.*` | `host`, `port`, `encryption` (`auto`, `starttls`, `tls`, `none`), `username`, `password`, `timeout_seconds`.
 
 ## Set `[theme]`
 

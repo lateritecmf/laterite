@@ -332,7 +332,7 @@ pub struct SmtpConfig {
     pub host: String,
     /// Port of the SMTP server.
     pub port: u16,
-    /// `starttls`, `tls` or `none`.
+    /// `auto` (the default: by the port), `starttls`, `tls` or `none`.
     pub encryption: String,
     /// Username to authenticate with; empty sends no credentials.
     pub username: String,
@@ -347,7 +347,7 @@ impl Default for SmtpConfig {
         Self {
             host: "localhost".to_string(),
             port: 587,
-            encryption: "starttls".to_string(),
+            encryption: "auto".to_string(),
             username: String::new(),
             password: String::new(),
             timeout_seconds: 30,
