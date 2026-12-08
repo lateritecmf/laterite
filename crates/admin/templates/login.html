@@ -35,6 +35,7 @@
         <p class="lat-login__lead">{% if let Some(prompt) = look.login_prompt %}{{ prompt }}{% else %}{{ self.t("Sign in to continue.") }}{% endif %}</p>
         {% if let Some(message) = error %}<div class="lat-alert">{{ message }}</div>{% endif %}
         <form method="post" action="{{ base }}/login">
+          {% if !next.is_empty() %}<input type="hidden" name="next" value="{{ next }}">{% endif %}
           <div class="lat-field">
             <label class="lat-field__label" for="username">{{ self.t("Username") }}</label>
             <input class="lat-input" type="text" id="username" name="username" autocomplete="username" autofocus required>

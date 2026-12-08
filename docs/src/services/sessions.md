@@ -273,3 +273,24 @@ Code | Shown when
 `password_changed` | `AuthService::change_password` ended every other session.
 `deactivated` | The account was deactivated.
 `signed_out_elsewhere` | One device, or every other device, was signed out.
+
+## Return after the sign-in
+
+```text
+GET /admin/acme/orders?page=2          (signed out)
+303 /admin/login?next=%2Fadmin%2Facme%2Forders%3Fpage%3D2
+POST /admin/login                      (username, password, next)
+303 /admin/acme/orders?page=2
+```
+
+Request | `next` is
+--- | ---
+A page load | The page asked for.
+An htmx request | The page it was made from (`HX-Current-URL`).
+Any other request | The page it was made from (`Referer`).
+
+`next` | After the sign-in
+--- | ---
+A path under the admin mount | That page.
+Another site, a path outside the mount, the login, logout or setup screens | The dashboard.
+Missing | The dashboard.

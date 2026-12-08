@@ -105,6 +105,11 @@ async fn a_form_with_no_keys_gets_every_default() {
     let form = form_tag(&html);
     assert!(form.contains(r#"data-lat-focus="first""#), "{form}");
     assert!(!form.contains("data-lat-confirm-leave"), "asks: {form}");
+    assert!(!form.contains("data-lat-keep"), "keeps: {form}");
+    assert!(
+        html.contains(r#"data-lat-user=""#),
+        "the body names whose it is"
+    );
     assert!(!form.contains("data-lat-refused"), "{form}");
 
     let code = control(&html, "code");
@@ -133,6 +138,7 @@ async fn every_default_has_a_key_that_changes_it() {
 
     let form = form_tag(&html);
     assert!(form.contains(r#"data-lat-confirm-leave="off""#), "{form}");
+    assert!(form.contains(r#"data-lat-keep="off""#), "{form}");
     assert!(form.contains(r#"data-lat-focus="off""#), "{form}");
 
     let name = control(&html, "name");
@@ -228,7 +234,7 @@ fn the_keys_are_checked_when_the_file_is_read() {
 
     assert!(descriptor::from_yaml(
         &file(
-            "  confirm_leave: false\n  focus: off\n",
+            "  confirm_leave: false\n  keep_unsaved: false\n  focus: off\n",
             "{ type: textarea, grow: false }"
         ),
         "x.yaml"

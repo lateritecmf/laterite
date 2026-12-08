@@ -155,6 +155,9 @@ pub struct SettingsItem {
     pub hint: Option<Text>,
     /// Ask before leaving this screen with changes unsaved. Default `true`.
     pub confirm_leave: bool,
+    /// Keep what is typed and not saved, and put it back when the operator
+    /// returns to the form in the same tab. Default `true`.
+    pub keep_unsaved: bool,
     /// The band the item belongs to; see [`laterite_core::arrange::slot`].
     /// The application band unless the item says otherwise.
     pub slot: i32,
@@ -246,6 +249,7 @@ impl SettingsItem {
             category: Text::from(""),
             hint: None,
             confirm_leave: true,
+            keep_unsaved: true,
             slot: laterite_core::arrange::slot::APPLICATION,
             order: 0,
             icon: None,
@@ -360,6 +364,13 @@ impl SettingsItem {
     /// `true`.
     pub fn confirm_leave(mut self, ask: bool) -> Self {
         self.confirm_leave = ask;
+        self
+    }
+
+    /// Whether values typed and not saved are kept in the browser tab and put
+    /// back when the operator returns. Default `true`.
+    pub fn keep_unsaved(mut self, keep: bool) -> Self {
+        self.keep_unsaved = keep;
         self
     }
 
@@ -1131,6 +1142,7 @@ fn build(
         fields,
         tabs,
         leave_off: !item.confirm_leave,
+        keep_off: !item.keep_unsaved,
         actions: item
             .actions
             .iter()
@@ -1227,6 +1239,8 @@ struct SettingsFormTemplate {
     tabs: Vec<TabView>,
     /// Leaving with changes unsaved does not ask.
     leave_off: bool,
+    /// What is typed and not saved is not kept.
+    keep_off: bool,
     actions: Vec<ActionView>,
 }
 
@@ -1307,6 +1321,7 @@ mod field_system_tests {
             category: Text::new(""),
             hint: None,
             confirm_leave: true,
+            keep_unsaved: true,
             slot: laterite_core::arrange::slot::APPLICATION,
             order: 0,
             icon: None,
@@ -1462,6 +1477,7 @@ mod tests {
             category: "Logs".into(),
             hint: None,
             confirm_leave: true,
+            keep_unsaved: true,
             slot: laterite_core::arrange::slot::APPLICATION,
             order: 10,
             icon: None,
@@ -1512,6 +1528,7 @@ mod tests {
                 category: "System".into(),
                 hint: None,
                 confirm_leave: true,
+                keep_unsaved: true,
                 slot: laterite_core::arrange::slot::APPLICATION,
                 order: 20,
                 icon: None,
@@ -1533,6 +1550,7 @@ mod tests {
                 category: "System".into(),
                 hint: None,
                 confirm_leave: true,
+                keep_unsaved: true,
                 slot: laterite_core::arrange::slot::APPLICATION,
                 order: 10,
                 icon: None,
@@ -1554,6 +1572,7 @@ mod tests {
                 category: "Logs".into(),
                 hint: None,
                 confirm_leave: true,
+                keep_unsaved: true,
                 slot: laterite_core::arrange::slot::APPLICATION,
                 order: 5,
                 icon: None,

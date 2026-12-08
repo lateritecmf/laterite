@@ -187,6 +187,7 @@ FormField::text("token", t!("Token")).context([FormContext::Create]);
 form:
   enter: off
   confirm_leave: false
+  keep_unsaved: false
   focus: off
   timestamps: true
   footprints: true
@@ -206,6 +207,7 @@ Key | On | Values | Default
 `title` | The form | text | The resource's `title`
 `enter` | The form | `submit`, `off` | `submit`: Enter submits; Cmd/Ctrl+Enter submits from a textarea as well
 `confirm_leave` | The form | `true`, `false` | `true`: leaving with changes unsaved asks first
+`keep_unsaved` | The form | `true`, `false` | `true`: what is typed and not saved is kept in the browser tab and put back when the operator returns. A `password` field is never kept
 `focus` | The form | `auto`, `off` | `auto`: a new record opens with the cursor in its first field, a refused save in the first field it refused
 `timestamps` | The form | `true`, `false` | `false`; `true` stamps `created_at` and `updated_at` on write
 `footprints` | The form | `true`, `false` | `false`; `true` stamps `created_user_id` and `updated_user_id`. See [Model listeners](../database/model-listeners.md#record-who-changed-a-row)

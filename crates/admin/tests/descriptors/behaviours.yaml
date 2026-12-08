@@ -8,6 +8,7 @@ list:
 form:
   title: Note
   confirm_leave: false
+  keep_unsaved: false
   focus: off
   actions:
     - { label: Reset to default, action: "acme/notes/{id}/reset", confirm: Reset this note? }

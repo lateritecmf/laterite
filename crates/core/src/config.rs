@@ -451,6 +451,10 @@ pub struct BackendConfig {
     /// The largest file the admin takes in one upload, in megabytes (default
     /// `256`). A field's own `max_size` can only be smaller.
     pub max_upload_mb: u32,
+    /// Whether the admin keeps what is typed into a form and not saved, in
+    /// the browser tab, and puts it back when the operator returns (default
+    /// `true`). A form or a field can turn it off for itself.
+    pub keep_unsaved: bool,
     /// What an account with no picture shows: `initial` (the default) for the
     /// first letter of its name, or the address of an image (`/img/user.png`,
     /// `https://cdn.acme.com/user.png`).
@@ -479,6 +483,7 @@ impl Default for BackendConfig {
             skin: "standard".to_string(),
             upload_extensions: Vec::new(),
             max_upload_mb: 256,
+            keep_unsaved: true,
             default_avatar: "initial".to_string(),
             brand: BrandConfig::default(),
             origin_check_except: Vec::new(),

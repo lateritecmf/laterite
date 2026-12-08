@@ -647,6 +647,7 @@ mod pipeline_tests {
             panels: Vec::new(),
             enter: Default::default(),
             confirm_leave: true,
+            keep_unsaved: true,
             focus: Default::default(),
             entity: "samples".to_string(),
             title: "Sample".into(),

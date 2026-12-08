@@ -94,7 +94,7 @@ async fn an_htmx_request_on_an_expired_session_is_told_and_a_page_is_redirected(
     assert_eq!(resp.status(), StatusCode::SEE_OTHER);
     assert_eq!(
         header_of(&resp, "location").as_deref(),
-        Some("/admin/login?ended=expired")
+        Some("/admin/login?ended=expired&next=%2Fadmin%2Fusers")
     );
 }
 

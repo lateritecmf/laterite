@@ -341,6 +341,8 @@ struct SettingsFile {
     per_operator: bool,
     #[serde(default)]
     confirm_leave: Option<bool>,
+    #[serde(default)]
+    keep_unsaved: Option<bool>,
     #[serde(default, deserialize_with = "crate::keyed::deserialize")]
     fields: Vec<FormField>,
 }
@@ -396,6 +398,9 @@ pub fn settings_from_yaml(
     }
     if let Some(ask) = file.confirm_leave {
         item = item.confirm_leave(ask);
+    }
+    if let Some(keep) = file.keep_unsaved {
+        item = item.keep_unsaved(keep);
     }
     if file.per_operator {
         item = item.per_operator();

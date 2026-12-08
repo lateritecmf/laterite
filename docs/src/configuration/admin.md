@@ -14,6 +14,7 @@ skin = "standard"
 upload_extensions = []
 max_upload_mb = 256              # the largest file one upload may be
 default_avatar = "initial"
+keep_unsaved = true              # forms keep what is typed and not saved
 origin_check_except = ["/webhooks/*"]
 
 [backend.brand]                  # see Branding
@@ -37,6 +38,7 @@ Key | Description
 `secure_cookie` | Sets the Secure flag on cookies and sends `Strict-Transport-Security` (one year, subdomains included). `true` behind HTTPS.
 `timezone` | Default display timezone until a user picks their own. See [Dates and Timezones](dates-and-timezones.md).
 `path` | URL path the admin mounts under.
+`keep_unsaved` | `false` stops every form keeping unsaved values in the browser tab. A form sets its own with `keep_unsaved`.
 `trusted_proxies` | CIDR ranges. `X-Forwarded-For` is read only from a peer inside one. Empty records the peer address.
 `paths` | Remounts a module's screens, or one screen, at another path. Two claims on one path abort the boot.
 `upload_extensions` | The file extensions an upload may carry, lowercased. Empty applies the default list (images, documents, audio, video, fonts, archives). See [Media Library](../media/library.md).

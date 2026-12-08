@@ -30,6 +30,8 @@ versions follow [Semantic Versioning](https://semver.org/) as Cargo reads it: be
 
 - `ui::RowActions` renders the cell that ends a hand-built table row: the pencil (`edit`), the eye for a read-only page (`view`), or only the icon links given (`new`).
 - A `title` attribute anywhere in the admin shows as the standard tooltip.
+- Signing in again returns to the page the operator was on; an address outside the admin is refused.
+- A form keeps what is typed and not saved in the browser tab and puts it back on return. Off with `keep_unsaved: false`, `data-lat-keep="off"` or `backend.keep_unsaved = false`.
 - A many-to-many relation with `lookup` and fields of its own asks them once for every record ticked, and its `create` button makes a related record through the lookup resource's form and attaches it.
 - A `through` relation lists rows reached through a table between, to read, and `checkboxes` on a section's list adds Remove and Delete for the ticked rows.
 - `reorder` on a many-to-many relation's list orders its memberships by a pivot column, with the grip and arrows a has-many has.

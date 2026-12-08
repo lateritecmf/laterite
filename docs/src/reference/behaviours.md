@@ -13,6 +13,8 @@ A repeater | Past 3 fields a row, rows collapse to the line naming them; fewer s
 A repeater row | Moves up and down, copies into a new row beneath it, and is removed. | `reorder: false`, `duplicate: false`.
 A refused save | The form returns with its errors, values kept (a repeater's rows and a checklist's ticks included), and the cursor in the first field it refused. | `focus: off`.
 A new record | Opens with the cursor in its first field. | `focus: off`.
+Returning to a form left unsaved (after signing in again, a reload, a dropped tab) | Puts back what was typed, with a Discard button. Kept in the tab only, never a password or a file, and gone on save, sign-out or closing the tab. | `keep_unsaved: false`; `data-lat-keep="off"` on a form or around a field of your own; `backend.keep_unsaved = false`.
+A form left unsaved whose record changed meanwhile | Asks before putting anything back. | None.
 Leaving with changes unsaved | Asks first, with the cursor on Stay. Typing and undoing it is not a change. | `confirm_leave: false`.
 Save and continue editing | Offered beside Save on a resource with relations; the save lands on the edit page. A create page names the sections it will have. | Declare no relations.
 A field with a `max_length` rule | The control holds the limit, and a count appears once four fifths of it are used. | `counter: true` or `false`.

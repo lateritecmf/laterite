@@ -457,6 +457,7 @@ impl Default for FormConfig {
             secondary_tabs: None,
             enter: EnterPolicy::default(),
             confirm_leave: true,
+            keep_unsaved: true,
             focus: FormFocus::default(),
             persist: None,
             timestamps: false,
@@ -1222,6 +1223,9 @@ pub struct FormConfig {
     pub enter: EnterPolicy,
     /// Ask before leaving the form with changes unsaved. Default `true`.
     pub confirm_leave: bool,
+    /// Keep what is typed and not saved, and put it back when the operator
+    /// returns to the form in the same tab. Default `true`.
+    pub keep_unsaved: bool,
     /// Where the cursor goes when the form opens. Default `auto`.
     pub focus: FormFocus,
     /// The registered persister that writes this form (a dotted `vendor.name`),
@@ -1290,6 +1294,7 @@ impl FormConfig {
         Self {
             enter: Default::default(),
             confirm_leave: true,
+            keep_unsaved: true,
             focus: FormFocus::default(),
             entity: entity.into(),
             title: title.into(),
@@ -1324,6 +1329,13 @@ impl FormConfig {
     /// Whether leaving the form with changes unsaved asks first. Default `true`.
     pub fn confirm_leave(mut self, ask: bool) -> Self {
         self.confirm_leave = ask;
+        self
+    }
+
+    /// Whether values typed and not saved are kept in the browser tab and put
+    /// back when the operator returns. Default `true`.
+    pub fn keep_unsaved(mut self, keep: bool) -> Self {
+        self.keep_unsaved = keep;
         self
     }
 
@@ -4102,6 +4114,7 @@ fn invalid_response(
             enter_off: page.enter_off,
             refused: page.refused,
             leave_off: page.leave_off,
+            keep_off: page.keep_off,
             focus: page.focus,
         })
     } else {
@@ -4408,6 +4421,7 @@ fn build(
         enter_off: form.config.enter == EnterPolicy::Off,
         refused,
         leave_off: !form.config.confirm_leave,
+        keep_off: !form.config.keep_unsaved,
         focus: match form.config.focus {
             FormFocus::Off => "off",
             // A new record has nothing in it yet, so the first field is where
@@ -4745,6 +4759,8 @@ struct FormFragment {
     refused: bool,
     /// Leaving with changes unsaved does not ask.
     leave_off: bool,
+    /// What is typed and not saved is not kept.
+    keep_off: bool,
     /// `first`, `off`, or empty for the default.
     focus: &'static str,
 }
@@ -4786,6 +4802,8 @@ struct FormTemplate {
     refused: bool,
     /// Leaving with changes unsaved does not ask.
     leave_off: bool,
+    /// What is typed and not saved is not kept.
+    keep_off: bool,
     /// `first`, `off`, or empty for the default.
     focus: &'static str,
 }
@@ -5081,6 +5099,7 @@ mod tests {
             secondary_tabs: None,
             enter: Default::default(),
             confirm_leave: true,
+            keep_unsaved: true,
             focus: Default::default(),
             entity: "samples".to_string(),
             title: "Sample".into(),
@@ -5146,6 +5165,7 @@ mod tests {
                 secondary_tabs: None,
                 enter: Default::default(),
                 confirm_leave: true,
+                keep_unsaved: true,
                 focus: Default::default(),
                 entity: "samples".to_string(),
                 title: "Sample".into(),
@@ -5440,6 +5460,7 @@ mod tests {
                 secondary_tabs: None,
                 enter: Default::default(),
                 confirm_leave: true,
+                keep_unsaved: true,
                 focus: Default::default(),
                 entity: "samples".to_string(),
                 title: "Sample".into(),
@@ -5505,6 +5526,7 @@ mod tests {
             secondary_tabs: None,
             enter: Default::default(),
             confirm_leave: true,
+            keep_unsaved: true,
             focus: Default::default(),
             entity: "samples".to_string(),
             title: "Sample".into(),
@@ -5545,6 +5567,7 @@ mod tests {
             secondary_tabs: None,
             enter: Default::default(),
             confirm_leave: true,
+            keep_unsaved: true,
             focus: Default::default(),
             entity: "samples".to_string(),
             title: "Sample".into(),
@@ -5636,6 +5659,7 @@ mod tests {
             secondary_tabs: None,
             enter: Default::default(),
             confirm_leave: true,
+            keep_unsaved: true,
             focus: Default::default(),
             entity: "samples".to_string(),
             title: "Sample".into(),
@@ -5746,6 +5770,7 @@ mod timestamp_tests {
             secondary_tabs: None,
             enter: Default::default(),
             confirm_leave: true,
+            keep_unsaved: true,
             focus: Default::default(),
             entity: "samples".to_string(),
             title: "Sample".into(),
@@ -5851,6 +5876,7 @@ mod htmx_tests {
                 secondary_tabs: None,
                 enter: Default::default(),
                 confirm_leave: true,
+                keep_unsaved: true,
                 focus: Default::default(),
                 entity: "samples".to_string(),
                 title: "Sample".into(),

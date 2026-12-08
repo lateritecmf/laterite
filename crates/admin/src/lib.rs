@@ -363,6 +363,8 @@ pub(crate) struct AdminState {
     /// mount, or `/` when a module registered the site, so the site can tell
     /// an operator from a visitor (a preview, maintenance mode).
     cookie_path: Arc<str>,
+    /// Whether forms keep what is typed and not saved.
+    keep_unsaved: bool,
     /// The deployment's storage directory (`backend.storage`).
     storage_dir: Arc<str>,
     /// The key tokens are signed with.
@@ -491,6 +493,7 @@ impl AdminState {
             sprite_url: Arc::from(""),
             admin_path: Arc::from("/admin"),
             cookie_path: Arc::from("/admin"),
+            keep_unsaved: true,
             storage_dir: Arc::from("storage"),
             crypt: Arc::new(laterite_core::Crypt::ephemeral()),
             order: std::collections::BTreeMap::new(),
@@ -627,6 +630,9 @@ pub struct AdminConfig {
     /// The largest file one upload may be, in megabytes
     /// (`backend.max_upload_mb`, default `256`).
     pub max_upload_mb: u32,
+    /// Whether forms keep what is typed and not saved (`backend.keep_unsaved`,
+    /// default `true`).
+    pub keep_unsaved: bool,
     /// What an account with no picture shows (`backend.default_avatar`):
     /// `initial`, or the address of an image.
     pub default_avatar: String,
@@ -681,6 +687,7 @@ impl Default for AdminConfig {
             skin: "standard".to_string(),
             upload_extensions: Vec::new(),
             max_upload_mb: 256,
+            keep_unsaved: true,
             default_avatar: "initial".to_string(),
             brand: Default::default(),
             origin_check_except: Vec::new(),
@@ -800,6 +807,8 @@ pub struct Shell {
     pub(crate) avatar: Option<String>,
     /// The operator's code editor preferences as stored JSON, when saved.
     pub(crate) code_editor: Option<String>,
+    /// Whether forms keep what is typed and not saved.
+    pub(crate) keep_unsaved: bool,
     /// The timezone this operator's timestamps render in, resolved once per
     /// request: the operator's own preference if set and valid, else the
     /// deployment default. List and detail screens format dates in it.
@@ -1046,6 +1055,7 @@ impl Shell {
             viewing_as: None,
             avatar: None,
             code_editor: None,
+            keep_unsaved: true,
             perms: user.permissions.clone(),
             full_name,
             initial,
@@ -1283,6 +1293,7 @@ impl Shell {
             viewing_as: None,
             avatar: None,
             code_editor: None,
+            keep_unsaved: true,
             perms: Default::default(),
             csrf_token: "test-csrf-token".to_string(),
             flash: Vec::new(),
@@ -3123,6 +3134,7 @@ pub fn router(
         storage_dir: Arc::from(config.storage_dir.trim_end_matches('/')),
         crypt,
         order: config.order.clone(),
+        keep_unsaved: config.keep_unsaved,
         cookie_path: if app_public.iter().any(|r| r.is_site()) {
             Arc::from("/")
         } else {
@@ -5947,12 +5959,13 @@ async fn require_auth(
         None => None,
     };
     let htmx = request.headers().contains_key("hx-request");
+    let back = return_address(&state.admin_path, &request, htmx);
     let (token, resolved, recalled) = match live {
         Some((token, resolved)) => (token, resolved, None),
         // Ended on purpose: the stay-signed-in credential was dropped with it,
         // and recalling past a deliberate sign-out would undo it anyway.
         None if matches!(ended, Some(laterite_auth::SessionEnd::Revoked(_))) => {
-            return signed_out(&state, jar, &login, ended, htmx);
+            return signed_out(&state, jar, &login, ended, htmx, back);
         }
         None => match recall(&state, &jar, &client_ctx).await {
             Some((token, resolved, credential)) => (token, resolved, Some(credential)),
@@ -5965,7 +5978,7 @@ async fn require_auth(
                         ended = Some(laterite_auth::SessionEnd::Revoked(reason));
                     }
                 }
-                return signed_out(&state, jar, &login, ended, htmx);
+                return signed_out(&state, jar, &login, ended, htmx, back);
             }
         },
     };
@@ -6166,6 +6179,7 @@ async fn require_auth(
     shell.nav_logo = state.nav_logo().await;
     shell.tabs = tabs;
     shell.code_editor = own.code_editor.clone();
+    shell.keep_unsaved = state.keep_unsaved;
     shell.avatar = own
         .avatar
         .clone()
@@ -6353,6 +6367,8 @@ async fn enforce_origin(State(state): State<AdminState>, request: Request, next:
 #[derive(Deserialize)]
 struct LoginQuery {
     ended: Option<String>,
+    /// Where to go once signed in.
+    next: Option<String>,
 }
 
 async fn login_form(
@@ -6379,6 +6395,11 @@ async fn login_form(
                 skin: state.skin.clone(),
                 error: None,
                 notice,
+                next: query
+                    .next
+                    .as_deref()
+                    .and_then(|raw| safe_return(&state.admin_path, raw))
+                    .unwrap_or_default(),
                 i18n,
             })
         }
@@ -6393,6 +6414,9 @@ struct LoginForm {
     /// The "Stay signed in" box. Present only when ticked, as a checkbox is.
     #[serde(default)]
     remember: Option<String>,
+    /// Where to go once signed in, as the login page was told.
+    #[serde(default)]
+    next: Option<String>,
 }
 
 async fn login_submit(
@@ -6461,7 +6485,12 @@ async fn login_submit(
                     }
                 }
             }
-            (jar, Redirect::to(&state.admin_path)).into_response()
+            let to = form
+                .next
+                .as_deref()
+                .and_then(|raw| safe_return(&state.admin_path, raw))
+                .unwrap_or_else(|| state.admin_path.to_string());
+            (jar, Redirect::to(&to)).into_response()
         }
         Err(_) => {
             let i18n = pre_auth_translator(&state, &headers);
@@ -6482,6 +6511,11 @@ async fn login_submit(
                 skin: state.skin.clone(),
                 error: Some(error),
                 notice: None,
+                next: form
+                    .next
+                    .as_deref()
+                    .and_then(|raw| safe_return(&state.admin_path, raw))
+                    .unwrap_or_default(),
                 i18n,
             })
         }
@@ -6525,6 +6559,71 @@ fn remember_cookie(
         .build()
 }
 
+/// Where a signed-out request should come back to after the sign-in: the page
+/// asked for, or the page the request was made from when it was not a page
+/// load. `None` when that is nowhere inside the admin.
+fn return_address(admin_path: &str, request: &Request, htmx: bool) -> Option<String> {
+    let header = |name: &str| {
+        request
+            .headers()
+            .get(name)
+            .and_then(|v| v.to_str().ok())
+            .map(local_part)
+    };
+    let raw = if htmx {
+        header("hx-current-url")?
+    } else if request.method() == axum::http::Method::GET {
+        request
+            .uri()
+            .path_and_query()
+            .map(|pq| pq.as_str().to_string())?
+    } else {
+        header("referer")?
+    };
+    safe_return(admin_path, &raw)
+}
+
+/// The path and query of an absolute address, or the text itself when it is
+/// already one.
+fn local_part(address: &str) -> String {
+    match address.split_once("://") {
+        Some((_, rest)) => match rest.find('/') {
+            Some(at) => rest[at..].to_string(),
+            None => "/".to_string(),
+        },
+        None => address.to_string(),
+    }
+}
+
+/// `raw` when it is a page inside the admin worth returning to: a path under
+/// the mount, not the sign-in screens themselves, and nothing a browser could
+/// read as another site. Anything else is refused, so a crafted sign-in link
+/// cannot send an operator elsewhere.
+fn safe_return(admin_path: &str, raw: &str) -> Option<String> {
+    let raw = raw.split('#').next().unwrap_or_default();
+    if raw.len() > 2000
+        || !raw.starts_with('/')
+        || raw.starts_with("//")
+        || raw.contains('\\')
+        || raw.chars().any(char::is_control)
+    {
+        return None;
+    }
+    let path = raw.split('?').next().unwrap_or_default();
+    let inside = path
+        .strip_prefix(admin_path)
+        .filter(|rest| rest.starts_with('/'))?;
+    let first = inside.trim_start_matches('/').split('/').next()?;
+    if first.is_empty()
+        || path.contains("/../")
+        || path.ends_with("/..")
+        || ["login", "logout", "setup", "forgot", "session"].contains(&first)
+    {
+        return None;
+    }
+    Some(raw.to_string())
+}
+
 /// Sends a signed-out request to the login screen, carrying why when known.
 ///
 /// Both cookies are cleared: a credential that failed once fails every time,
@@ -6537,10 +6636,18 @@ fn signed_out(
     login: &str,
     ended: Option<laterite_auth::SessionEnd>,
     htmx: bool,
+    back: Option<String>,
 ) -> Response {
-    let to = match ended.map(laterite_auth::SessionEnd::code) {
-        Some(code) => format!("{login}?ended={code}"),
-        None => login.to_string(),
+    let mut query = form_urlencoded::Serializer::new(String::new());
+    if let Some(code) = ended.map(laterite_auth::SessionEnd::code) {
+        query.append_pair("ended", code);
+    }
+    if let Some(back) = &back {
+        query.append_pair("next", back);
+    }
+    let to = match query.finish() {
+        query if query.is_empty() => login.to_string(),
+        query => format!("{login}?{query}"),
     };
     let on_purpose = matches!(ended, Some(laterite_auth::SessionEnd::Revoked(_)));
     let jar = jar
@@ -7889,6 +7996,8 @@ struct LoginTemplate {
     error: Option<String>,
     /// Why the previous session ended, when the redirect said.
     notice: Option<String>,
+    /// Where the sign-in goes afterwards; empty for the dashboard.
+    next: String,
     /// Whether the page offers the reset link.
     allow_reset: bool,
     /// The pre-auth translator (config locale, then `Accept-Language`); no operator
@@ -8145,6 +8254,7 @@ mod tests {
             panels: Vec::new(),
             enter: Default::default(),
             confirm_leave: true,
+            keep_unsaved: true,
             focus: Default::default(),
             entity: "widgets".to_string(),
             title: "Widgets".into(),
@@ -8513,6 +8623,7 @@ mod tests {
     async fn brand_setting_overrides_config_and_blank_falls_back() {
         let (db, _guard) = laterite_core::testing::connect_test(&[settings::migrations()]).await;
         let state = AdminState {
+            keep_unsaved: true,
             entity_links: Arc::new(HashMap::new()),
             scopes: Arc::new(HashMap::new()),
             auth: AuthService::new(db.clone(), laterite_auth::AuthConfig::default()),
@@ -8608,6 +8719,7 @@ mod tests {
             category: "General".into(),
             hint: None,
             confirm_leave: true,
+            keep_unsaved: true,
             slot: laterite_core::arrange::slot::APPLICATION,
             order: 1,
             icon: None,

@@ -2723,7 +2723,8 @@ window.lat.widget('copy', function (btn) {
 // is not a change. A form that came back refused (`data-lat-refused`) opens
 // changed, since what it holds was never saved.
 // `data-lat-confirm-leave="off"` stops the question;
-// `data-lat-focus="off"` leaves the cursor alone.
+// `data-lat-focus="off"` leaves the cursor alone. It also keeps what is typed
+// and not saved, and puts it back: see Unsaved values below.
 (function () {
   var guarded = [];
   var leaving = false;
@@ -2780,6 +2781,248 @@ window.lat.widget('copy', function (btn) {
       settle: function () { state.refused = false; state.opened = snapshot(form); }
     };
   });
+
+
+  // Unsaved values: what is typed into a form and not saved is kept in the
+  // tab's own storage, under the operator and the page, and put back when
+  // they return: after signing in again, a reload, a tab the browser dropped.
+  // A password, a file and anything inside `data-lat-keep="off"` is never
+  // kept. The copy goes when the form is saved or discarded, on a sign-out
+  // and with the tab. `data-lat-keep="off"` on the form or the body stops it.
+  (function () {
+    var body = document.body;
+    var user = body.getAttribute('data-lat-user');
+    var store = null;
+    try { store = window.sessionStorage; store.getItem('lat-keep'); } catch (e) { store = null; }
+    var PREFIX = 'lat-keep:';
+    var LIMIT = 400000;
+    var DAY = 24 * 60 * 60 * 1000;
+    var tracked = [];
+
+    function wipe(mine) {
+      if (!store) return;
+      for (var i = store.length - 1; i >= 0; i--) {
+        var k = store.key(i);
+        if (k && k.indexOf(PREFIX) === 0 && mine(k)) store.removeItem(k);
+      }
+    }
+    // Signing out on purpose ends the tab's copies with the session.
+    document.addEventListener('submit', function (e) {
+      var action = e.target.getAttribute ? e.target.getAttribute('action') || '' : '';
+      if (/\/logout$/.test(action)) wipe(function () { return true; });
+    }, true);
+    if (!store || !user || body.getAttribute('data-lat-keep') === 'off') return;
+
+    function typed(el) {
+      if (el.tagName === 'TEXTAREA' || el.tagName === 'SELECT') return true;
+      return el.tagName === 'INPUT' && !/^(hidden|submit|button|reset|image|checkbox|radio|file|password)$/.test(el.type);
+    }
+    function secret(el) {
+      if (el.type === 'password' || el.type === 'file') return true;
+      if (/password|one-time-code|^cc-/.test(el.getAttribute('autocomplete') || '')) return true;
+      return !!(el.closest && el.closest('[data-lat-keep="off"]'));
+    }
+    function wanted(form) {
+      if ((form.getAttribute('method') || '').toLowerCase() !== 'post' || form.hasAttribute('hidden') || form.hasAttribute('data-lat-discards')) return false;
+      if (form.getAttribute('data-lat-keep') === 'off' || form.closest('dialog') || !form.closest('main')) return false;
+      // A form in a table row belongs to a row, and rows move; one that saves
+      // itself on a change has nothing unsaved to keep.
+      if (form.closest('td') || /change/.test(form.getAttribute('hx-trigger') || '')) return false;
+      if (form.getAttribute('data-lat-widget') === 'form') return true;
+      return Array.prototype.some.call(form.elements, function (el) { return el.name && typed(el) && !secret(el); });
+    }
+    function pairs(form) {
+      var skip = {};
+      Array.prototype.forEach.call(form.elements, function (el) { if (el.name && secret(el)) skip[el.name] = true; });
+      var out = [];
+      new FormData(form).forEach(function (value, key) {
+        if (typeof value === 'string' && key !== '_csrf' && !skip[key]) out.push([key, value]);
+      });
+      return out;
+    }
+    function keyOf(form) {
+      var action = form.getAttribute('action') || '';
+      var same = Array.prototype.filter.call(document.querySelectorAll('main form'), function (f) {
+        return (f.getAttribute('action') || '') === action;
+      });
+      return PREFIX + user + '|' + location.pathname + '|' + action + '|' + same.indexOf(form);
+    }
+    function read(key) {
+      try {
+        var kept = JSON.parse(store.getItem(key) || 'null');
+        if (kept && Date.now() - kept.at < DAY) return kept;
+        if (kept) store.removeItem(key);
+      } catch (e) {}
+      return null;
+    }
+    function write(t, sent) {
+      if (!document.body.contains(t.form) || t.opened === null || t.asking) return;
+      var now = JSON.stringify(pairs(t.form));
+      try {
+        if (now === t.opened || now.length > LIMIT) { store.removeItem(t.key); return; }
+        store.setItem(t.key, JSON.stringify({ at: Date.now(), opened: t.opened, fields: now, sent: !!sent }));
+      } catch (e) {}
+    }
+    function drop(t) { try { store.removeItem(t.key); } catch (e) {} }
+
+    // Puts values back by name: what a hand-built form gets, and what the
+    // fields a redraw does not cover get.
+    function fill(form, fields) {
+      var by = {};
+      fields.forEach(function (p) { (by[p[0]] = by[p[0]] || []).push(p[1]); });
+      var taken = {};
+      Array.prototype.forEach.call(form.elements, function (el) {
+        if (!el.name || el.name === '_csrf' || secret(el) || /^(submit|button|reset|image)$/.test(el.type)) return;
+        var values = by[el.name] || [];
+        var before, after;
+        if (el.type === 'checkbox' || el.type === 'radio') {
+          before = el.checked;
+          el.checked = values.indexOf(el.value) !== -1;
+          after = el.checked;
+        } else if (el.tagName === 'SELECT' && el.multiple) {
+          before = after = '';
+          Array.prototype.forEach.call(el.options, function (o) {
+            before += o.selected ? '1' : '0';
+            o.selected = values.indexOf(o.value) !== -1;
+            after += o.selected ? '1' : '0';
+          });
+        } else {
+          var n = taken[el.name] = (taken[el.name] || 0) + 1;
+          if (values.length < n) return;
+          before = el.value;
+          el.value = values[n - 1];
+          after = el.value;
+        }
+        if (before !== after) {
+          el.dispatchEvent(new Event('input', { bubbles: true }));
+          el.dispatchEvent(new Event('change', { bubbles: true }));
+        }
+      });
+    }
+    // A descriptor's form is drawn again by the server from the kept values,
+    // so a repeater, a tag list or a picker comes back whole.
+    function redraw(form, fields, done) {
+      var wrappers = Array.prototype.slice.call(form.querySelectorAll('[data-lat-field]'));
+      var action = form.getAttribute('action');
+      var token = form.querySelector('input[name="_csrf"]');
+      if (!wrappers.length || !action || !token) return done(false);
+      var names = wrappers.map(function (w) { return w.getAttribute('data-lat-field'); });
+      var data = new URLSearchParams();
+      fields.forEach(function (p) { data.append(p[0], p[1]); });
+      data.set('_csrf', token.value);
+      data.set('_fields', names.join(','));
+      fetch(action + '/refresh', {
+        method: 'POST',
+        credentials: 'same-origin',
+        headers: { 'X-Requested-With': 'fetch', 'X-CSRF-Token': token.value, 'Content-Type': 'application/x-www-form-urlencoded' },
+        body: data.toString()
+      })
+        .then(function (r) { if (!r.ok) throw new Error(String(r.status)); return r.text(); })
+        .then(function (html) {
+          var box = document.createElement('template');
+          box.innerHTML = html;
+          names.forEach(function (name) {
+            var pick = function (root) {
+              return Array.prototype.filter.call(root.querySelectorAll('[data-lat-field]'), function (w) {
+                return w.getAttribute('data-lat-field') === name;
+              })[0];
+            };
+            var fresh = pick(box.content), old = pick(form);
+            if (!fresh || !old) return;
+            old.parentNode.replaceChild(fresh, old);
+            if (window.htmx) window.htmx.process(fresh);
+            window.lat.scan(fresh);
+          });
+          done(true);
+        })
+        .catch(function () { done(false); });
+    }
+    function restore(t, kept) {
+      var fields = JSON.parse(kept.fields);
+      t.asking = true;
+      redraw(t.form, fields, function () {
+        fill(t.form, fields);
+        t.opened = kept.opened;
+        t.asking = false;
+        write(t, false);
+        window.lat.flash(body.getAttribute('data-lat-kept') || 'Restored what you had not saved.', 'info', {
+          sticky: true,
+          action: {
+            label: body.getAttribute('data-lat-kept-discard') || 'Discard',
+            run: function () { drop(t); leaving = true; location.replace(location.href); }
+          }
+        });
+      });
+    }
+    function open(form) {
+      if (!wanted(form) || tracked.some(function (t) { return t.form === form; })) return;
+      var t = { form: form, key: keyOf(form), opened: null, asking: false, timer: null };
+      tracked = tracked.filter(function (x) { return document.body.contains(x.form); });
+      tracked.push(t);
+      // Read once the page's other islands have settled, as the leave
+      // question's own snapshot is.
+      setTimeout(function () {
+        var now = JSON.stringify(pairs(form));
+        var kept = read(t.key);
+        if (!kept) { t.opened = now; return; }
+        // A refused save came back holding the values: they are still unsaved.
+        if (form.hasAttribute('data-lat-refused') || now === kept.fields) {
+          if (kept.sent && !form.hasAttribute('data-lat-refused')) { drop(t); t.opened = now; return; }
+          t.opened = kept.opened;
+          write(t, false);
+          return;
+        }
+        if (now === kept.opened) return restore(t, kept);
+        // Neither as it was opened nor as it was left. Sent, the save went
+        // through and tidied a value; otherwise the record moved underneath.
+        if (kept.sent) { drop(t); t.opened = now; return; }
+        t.opened = now;
+        t.asking = true;
+        window.lat.confirm(
+          body.getAttribute('data-lat-kept-ask') || 'This page changed since you were last here. Put back what you had not saved?',
+          {
+            go: body.getAttribute('data-lat-kept-use') || 'Put back',
+            cancel: body.getAttribute('data-lat-kept-discard') || 'Discard'
+          },
+          function (yes) {
+            t.asking = false;
+            if (!yes) { drop(t); return; }
+            kept.opened = now;
+            restore(t, kept);
+          }
+        );
+      }, 0);
+    }
+    function find(el) {
+      var form = el && (el.form || (el.closest && el.closest('form')));
+      return form ? tracked.filter(function (t) { return t.form === form; })[0] : null;
+    }
+    function later(e) {
+      var t = find(e.target);
+      if (!t) return;
+      clearTimeout(t.timer);
+      t.timer = setTimeout(function () { write(t, false); }, 400);
+    }
+    function sweep(root) {
+      if (root.tagName === 'FORM') open(root);
+      Array.prototype.forEach.call(root.querySelectorAll ? root.querySelectorAll('form') : [], open);
+    }
+    document.addEventListener('input', later);
+    document.addEventListener('change', later);
+    document.addEventListener('submit', function (e) {
+      var t = find(e.target);
+      if (t) { clearTimeout(t.timer); write(t, true); }
+    });
+    window.addEventListener('pagehide', function () {
+      tracked.forEach(function (t) {
+        var kept = read(t.key);
+        if (!(kept && kept.sent)) write(t, false);
+      });
+    });
+    if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', function () { sweep(document); });
+    else sweep(document);
+    document.addEventListener('htmx:load', function (e) { sweep(e.target); });
+  })();
 
   // A form that discards the page's record (its Delete) has already asked.
   document.addEventListener('submit', function (e) {

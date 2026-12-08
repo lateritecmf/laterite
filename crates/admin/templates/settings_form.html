@@ -12,7 +12,7 @@
 {% if editable %}
 <div class="lat-card lat-card--form">
   {% if let Some(message) = error %}<div class="lat-alert">{{ message }}</div>{% endif %}
-  <form method="post" action="{{ action }}" data-lat-widget="form"{% if error.is_some() %} data-lat-refused{% endif %}{% if leave_off %} data-lat-confirm-leave="off"{% endif %}>
+  <form method="post" action="{{ action }}" data-lat-widget="form"{% if error.is_some() %} data-lat-refused{% endif %}{% if leave_off %} data-lat-confirm-leave="off"{% endif %}{% if keep_off %} data-lat-keep="off"{% endif %}>
     {% include "_csrf.html" %}
     {# Each control is rendered by its own field type, the same way a descriptor
        form renders: one field system, so a module's type works on both. #}

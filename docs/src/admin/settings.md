@@ -86,6 +86,7 @@ Key | Default | Meaning
 `order`, `slot` | `0`, `application` | Sort within the band; the band (`laterite_core::arrange::slot`).
 `per_operator` | `false` | A value kept per operator; see below.
 `confirm_leave` | `true` | Ask before leaving with changes unsaved.
+`keep_unsaved` | `true` | Keep what is typed and not saved, and put it back when the operator returns.
 
 The same screen, built in Rust:
 
@@ -121,6 +122,7 @@ Builder | Description
 `permission(code)` | Hides the item from operators without the grant.
 `link(path)` | Places an existing screen in the settings menu, with no form.
 `confirm_leave(false)` | Leaving the screen with changes unsaved does not ask.
+`keep_unsaved(false)` | What is typed and not saved is not kept.
 `counter(name)` | The [counter](navigation.md#count-what-waits) shown beside the item.
 `counter_label(text)` | The counter's tooltip.
 `no_counter()` | No number; an item of tabs shows the sum of its tabs' unless set.
