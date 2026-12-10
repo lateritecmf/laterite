@@ -104,6 +104,26 @@ Event | On | When
 `lat:content:redrawn` | `#lat-content` | The content was redrawn in place.
 `lat:inline-saved` | The `data-lat-inline-save` region | A form inside it saved. Detail: `to`, where the save would have gone.
 
+## Pictures
+
+```html
+<div data-lat-view-group>
+  <a href="/storage/acme/poster.jpg" data-lat-view><img src="/storage/acme/poster-thumb.jpg" alt="The poster"></a>
+  <a href="/storage/acme/flyer.jpg" data-lat-view><img src="/storage/acme/flyer-thumb.jpg" alt="The flyer"></a>
+</div>
+```
+
+Attribute | On | Does
+--- | --- | ---
+`data-lat-view` | A link to a picture | Opens the picture over the page; the thumbnail's `alt` is its caption.
+`data-lat-view-group` | An element around several | The arrows move among these alone; with none, among every `data-lat-view` on the page.
+
+Where | Default | Change it
+--- | --- | ---
+The close button, Escape, a click outside the picture | Closes it. | None.
+The arrows and the arrow keys | Move to the next and the previous picture. | One picture in the group shows none.
+Scripting off | The link opens the picture. | None.
+
 ## Tooltips
 
 ```html

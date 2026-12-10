@@ -980,6 +980,67 @@ document.addEventListener('htmx:sendError', latRequestFailed);
   });
 })();
 
+// Pictures: a link carrying data-lat-view opens the picture it points at over
+// the page, with a close button in the corner; Escape and a click outside the
+// picture close it too. With several on the page (or inside one
+// data-lat-view-group), the arrows and the arrow keys move between them. With
+// scripting off the link opens the picture as any link does.
+(function () {
+  var dialog = null, img, cap, prev, next, group = [], at = 0;
+  function button(cls, label, text, run) {
+    var b = document.createElement('button');
+    b.type = 'button';
+    b.className = 'lat-view__btn ' + cls;
+    b.setAttribute('aria-label', label);
+    b.setAttribute('data-lat-tooltip', label);
+    b.textContent = text;
+    b.addEventListener('click', function (e) { e.stopPropagation(); run(); });
+    dialog.appendChild(b);
+    return b;
+  }
+  function show(i) {
+    at = (i + group.length) % group.length;
+    var link = group[at], inner = link.querySelector('img');
+    img.src = link.href;
+    img.alt = (inner && inner.alt) || link.getAttribute('aria-label') || '';
+    cap.textContent = group.length > 1 ? (at + 1) + ' / ' + group.length + (img.alt ? '  ·  ' + img.alt : '') : img.alt;
+    prev.hidden = next.hidden = group.length < 2;
+  }
+  function build() {
+    if (dialog) return;
+    var body = document.body;
+    dialog = document.createElement('dialog');
+    dialog.className = 'lat-dialog lat-view';
+    img = document.createElement('img');
+    cap = document.createElement('p');
+    cap.className = 'lat-view__cap';
+    dialog.appendChild(img);
+    dialog.appendChild(cap);
+    prev = button('lat-view__prev', body.getAttribute('data-lat-view-prev') || 'Previous', '\u2039', function () { show(at - 1); });
+    next = button('lat-view__next', body.getAttribute('data-lat-view-next') || 'Next', '\u203A', function () { show(at + 1); });
+    button('lat-view__close', body.getAttribute('data-lat-view-close') || 'Close', '\u00D7', function () { dialog.close(); });
+    dialog.addEventListener('keydown', function (e) {
+      if (group.length < 2) return;
+      if (e.key === 'ArrowLeft') show(at - 1);
+      if (e.key === 'ArrowRight') show(at + 1);
+    });
+    dialog.addEventListener('close', function () { img.removeAttribute('src'); });
+    body.appendChild(dialog);
+  }
+  document.addEventListener('click', function (e) {
+    var link = e.target.closest ? e.target.closest('a[data-lat-view]') : null;
+    if (!link || e.button !== 0 || e.metaKey || e.ctrlKey || e.shiftKey || e.altKey) return;
+    if (typeof HTMLDialogElement === 'undefined') return;
+    e.preventDefault();
+    var scope = link.closest('[data-lat-view-group]') || document;
+    group = Array.prototype.slice.call(scope.querySelectorAll('a[data-lat-view]'));
+    build();
+    show(group.indexOf(link));
+    dialog.showModal();
+    dialog.querySelector('.lat-view__close').focus();
+  });
+})();
+
 // Session expiry: the body carries when the session ends; a toast two minutes
 // before offers to stay signed in (a request, which renews it), and once it has
 // ended the re-login dialog opens over the page. An htmx request that finds the

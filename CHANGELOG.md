@@ -30,6 +30,7 @@ versions follow [Semantic Versioning](https://semver.org/) as Cargo reads it: be
 
 - `ui::RowActions` renders the cell that ends a hand-built table row: the pencil (`edit`), the eye for a read-only page (`view`), or only the icon links given (`new`).
 - A `title` attribute anywhere in the admin shows as the standard tooltip.
+- A link carrying `data-lat-view` opens its picture over the page, with a close button and arrows among the pictures of a `data-lat-view-group`.
 - An inbox for every operator: `inbox::send(db, user_id, &Notice::new(..))` from any module, a bell in the top bar with the unread count, and a screen that marks a notice read as it opens.
 - Signing in again returns to the page the operator was on; an address outside the admin is refused.
 - A form keeps what is typed and not saved in the browser tab and puts it back on return. Off with `keep_unsaved: false`, `data-lat-keep="off"` or `backend.keep_unsaved = false`.
