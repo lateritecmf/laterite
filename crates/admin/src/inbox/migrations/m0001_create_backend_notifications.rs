@@ -33,7 +33,7 @@ impl laterite_core::Migration for Migration {
                 .col(key_col(BackendNotifications::Level).not_null())
                 .col(key_col(BackendNotifications::Source))
                 .col(ColumnDef::new(BackendNotifications::Data).text())
-                .col(ColumnDef::new(BackendNotifications::ReadAt).text())
+                .col(key_col(BackendNotifications::ReadAt))
                 .col(ColumnDef::new(BackendNotifications::CreatedAt).text().not_null())
                 .to_owned(),
         )

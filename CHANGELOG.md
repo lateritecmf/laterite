@@ -127,6 +127,7 @@ versions follow [Semantic Versioning](https://semver.org/) as Cargo reads it: be
 - A settings screen with only actions shows no empty form, a selected sidebar icon stays visible under a dark brand accent, and the wizard dialog opens wide.
 - A colour field left blank stores no colour: it was submitted as black, so saving Admin Branding without an accent turned the panel black.
 - Saving a user preference no longer fails when two saves arrive together, as folding sidebar groups quickly did.
+- The inbox's table is created on MySQL and MariaDB, which refused its index on an unbounded column.
 
 ## [0.12.3] - 2026-11-27
 
