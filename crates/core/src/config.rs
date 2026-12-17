@@ -257,8 +257,8 @@ pub struct QueueConfig {
     pub workers: usize,
     /// The queues a worker takes from, in priority order.
     pub queues: Vec<String>,
-    /// Seconds after which a claimed job counts as abandoned and is claimed
-    /// again. Longer than any job's timeout.
+    /// Seconds after which a claimed job whose worker stopped renewing the
+    /// claim counts as abandoned and is claimed again.
     pub retry_after_seconds: u64,
     /// Seconds an idle worker waits before looking again.
     pub poll_seconds: u64,

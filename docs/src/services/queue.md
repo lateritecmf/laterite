@@ -124,7 +124,7 @@ Key | Description
 `queue.mode` | `worker` runs the workers in the application process; `external` leaves them to `queue work`; `inline` runs a job as it is pushed.
 `queue.workers` | How many workers the process runs in `worker` mode. Default `2`.
 `queue.queues` | The queues a worker takes from, in priority order: a job waiting on an earlier queue is taken first. Default `["default"]`.
-`queue.retry_after_seconds` | After this long a claimed job counts as abandoned and is claimed again. Longer than any job's timeout. Default `90`.
+`queue.retry_after_seconds` | A claimed job whose worker stopped for this long is claimed again; a running job keeps its claim. Default `90`.
 `queue.poll_seconds` | How long an idle worker waits before looking again. Default `1`.
 
 ## Run a worker apart

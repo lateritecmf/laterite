@@ -80,7 +80,7 @@ Key | Description
 `queue.mode` | `worker` in the application process, `external` for `queue work` alone, `inline` to run a job as it is pushed.
 `queue.workers` | Workers per process in `worker` mode. Default `2`.
 `queue.queues` | The queues taken from, in priority order. Default `["default"]`.
-`queue.retry_after_seconds` | When a claimed job counts as abandoned. Default `90`.
+`queue.retry_after_seconds` | When a claimed job whose worker stopped is claimed again. Default `90`.
 `queue.poll_seconds` | An idle worker's wait. Default `1`.
 
 ## Set `[schedule]`

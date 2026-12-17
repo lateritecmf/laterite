@@ -454,6 +454,12 @@ pub trait QueueDriver: Send + Sync {
         retry_after: Duration,
         worker: &str,
     ) -> CoreResult<Option<Queued>>;
+    /// Renews `worker`'s claim on a job it is still running, so the claim
+    /// does not pass `retry_after` and hand the job to a second worker. A
+    /// store that cannot renew leaves the claim as it is.
+    async fn touch(&self, _job: &Queued, _worker: &str) -> CoreResult<()> {
+        Ok(())
+    }
     /// Puts a claimed job back, due at `available_at`.
     async fn release(&self, id: i64, available_at: DateTime<Utc>) -> CoreResult<()>;
     /// Puts a claimed job back for `available_at` and refunds the attempt its

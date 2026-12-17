@@ -41,6 +41,16 @@ pub struct RedisQueue {
     prefix: String,
 }
 
+/// Renews the claim on job ARGV[1] when worker ARGV[2] still holds it: its
+/// place among the claimed moves to ARGV[3], its time to ARGV[4]. KEYS:
+/// reserved, the job.
+const TOUCH: &str = r#"
+if redis.call('HGET', KEYS[2], 'reserved_by') ~= ARGV[2] then return 0 end
+redis.call('ZADD', KEYS[1], 'XX', ARGV[3], ARGV[1])
+redis.call('HSET', KEYS[2], 'reserved_at', ARGV[4])
+return 1
+"#;
+
 /// Reclaims claims older than ARGV[1], then takes the oldest job due by
 /// ARGV[2] for worker ARGV[3] at ARGV[4]. KEYS: waiting, reserved, prefix.
 const CLAIM: &str = r#"
@@ -194,6 +204,23 @@ impl QueueDriver for RedisQueue {
             }
         }
         Ok(None)
+    }
+
+    async fn touch(&self, job: &Queued, worker: &str) -> CoreResult<()> {
+        let script = redis::Script::new(TOUCH);
+        let now = Utc::now();
+        let mut conn = self.conn.clone();
+        let _: i64 = script
+            .key(self.key(&format!("reserved:{}", job.queue)))
+            .key(self.key(&format!("job:{}", job.id)))
+            .arg(job.id)
+            .arg(worker)
+            .arg(epoch(now))
+            .arg(time_text(now))
+            .invoke_async(&mut conn)
+            .await
+            .map_err(io)?;
+        Ok(())
     }
 
     async fn release(&self, id: i64, available_at: DateTime<Utc>) -> CoreResult<()> {

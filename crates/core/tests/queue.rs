@@ -148,6 +148,19 @@ impl Job for Spawner {
     }
 }
 
+/// Runs for longer than the claim lasts.
+#[derive(Debug, Serialize, Deserialize)]
+struct Lengthy;
+
+#[async_trait]
+impl Job for Lengthy {
+    const NAME: &'static str = "acme.test::lengthy";
+    async fn run(&self, _cx: &JobCx) -> Result<(), JobError> {
+        tokio::time::sleep(Duration::from_millis(900)).await;
+        Ok(())
+    }
+}
+
 /// Never registered.
 #[derive(Debug, Serialize, Deserialize)]
 struct Stranger;
@@ -167,6 +180,7 @@ fn jobs() -> Vec<JobReg> {
     registry.add_job::<Flaky>();
     registry.add_job::<Hopeless>();
     registry.add_job::<Slow>();
+    registry.add_job::<Lengthy>();
     registry.add_job::<Nightly>();
     registry.add_job::<Patient>();
     registry.add_job::<Spawner>();
@@ -450,4 +464,37 @@ async fn simultaneous_unique_pushes_store_one_job() {
     }
     assert_eq!(queued, 1);
     assert_eq!(queue.counts().await.unwrap()[0].pending, 1);
+}
+
+#[tokio::test]
+async fn a_running_job_keeps_its_claim_past_retry_after() {
+    use laterite_core::queue::QueueDriver;
+    let (db, _guard) = test_db().await;
+    let claim_lasts = Duration::from_millis(300);
+    let queue = Queue::new(
+        DatabaseQueue::new(db.clone()),
+        jobs(),
+        services(&db),
+        Options {
+            mode: Mode::Worker,
+            queues: vec!["default".into()],
+            retry_after: claim_lasts,
+            poll: Duration::from_millis(50),
+            workers: 1,
+        },
+    );
+    queue.push(&Lengthy).await.unwrap();
+    let working = {
+        let queue = queue.clone();
+        tokio::spawn(async move { queue.work(WorkOptions::default().once(true), stop()).await })
+    };
+    // Twice the claim's life into the run, a second worker finds nothing.
+    tokio::time::sleep(Duration::from_millis(600)).await;
+    let second = DatabaseQueue::new(db.clone())
+        .claim(&["default".to_string()], claim_lasts, "second")
+        .await
+        .unwrap();
+    assert!(second.is_none(), "the running job was claimed again");
+    assert_eq!(working.await.unwrap().unwrap(), 1);
+    assert!(queue.counts().await.unwrap().is_empty());
 }

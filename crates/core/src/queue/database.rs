@@ -229,6 +229,22 @@ impl QueueDriver for DatabaseQueue {
         Ok(None)
     }
 
+    async fn touch(&self, job: &Queued, worker: &str) -> CoreResult<()> {
+        let (sql, values) = build(
+            self.db.backend,
+            Query::update()
+                .table(Jobs::Table)
+                .value(Jobs::ReservedAt, time_text(Utc::now()))
+                .and_where(Expr::col(Jobs::Id).eq(job.id))
+                .and_where(Expr::col(Jobs::ReservedBy).eq(worker))
+                .to_owned(),
+        );
+        bind_values(sqlx::query(&sql), values)
+            .execute(&self.db.pool)
+            .await?;
+        Ok(())
+    }
+
     async fn release(&self, id: i64, available_at: DateTime<Utc>) -> CoreResult<()> {
         let (sql, values) = build(
             self.db.backend,

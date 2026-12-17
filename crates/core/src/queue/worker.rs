@@ -258,15 +258,33 @@ impl Worker {
         };
         let cx = self.queue.context(Some(job.id), job.attempts, &job.queue);
         let run = (reg.run)(payload.clone(), cx);
-        let result = match meta.timeout {
-            Some(limit) => match tokio::time::timeout(limit, run).await {
-                Ok(result) => result,
-                Err(_) => Err(JobError::Retry(format!(
-                    "timed out after {} seconds",
-                    limit.as_secs()
-                ))),
-            },
-            None => run.await,
+        let work = async {
+            match meta.timeout {
+                Some(limit) => match tokio::time::timeout(limit, run).await {
+                    Ok(result) => result,
+                    Err(_) => Err(JobError::Retry(format!(
+                        "timed out after {} seconds",
+                        limit.as_secs()
+                    ))),
+                },
+                None => run.await,
+            }
+        };
+        tokio::pin!(work);
+        // The claim is renewed while the job runs: one that outlasts
+        // `retry_after` would be claimed and run again beside this one.
+        let every = (self.queue.retry_after() / 3).max(std::time::Duration::from_millis(100));
+        let mut renew = tokio::time::interval_at(tokio::time::Instant::now() + every, every);
+        let result = loop {
+            tokio::select! {
+                result = &mut work => break result,
+                _ = renew.tick() => {
+                    let renewed = self.queue.driver().touch(&job, &self.options.name).await;
+                    if let Err(e) = renewed {
+                        tracing::warn!(job = job.id, error = %e, "a running job's claim could not be renewed");
+                    }
+                }
+            }
         };
         let broke = matches!(result, Err(JobError::Retry(_) | JobError::Fail(_)));
         rules::leave(&self.queue, &meta.middleware, held, broke).await;
