@@ -47,6 +47,33 @@ Helper | Description
 Ids are `bigint` auto-increment; an insert never sets one. Keep a migration to
 one schema change.
 
+## Roll back the last run
+
+```console
+$ lat migrate status
+Run of 2026-12-20T09:14:02.118340Z
+  acme.blog 0001_create_posts
+  acme.shop 0001_create_orders
+Run of 2026-12-23T07:30:41.551208Z
+  acme.blog 0002_create_tags
+  acme.shop 0002_create_refunds
+Nothing is pending.
+
+$ lat migrate rollback
+Rolled back acme.shop 0002_create_refunds
+Rolled back acme.blog 0002_create_tags
+What was rolled back runs again at the next start.
+```
+
+Command | Does
+--- | ---
+`lat migrate status` | Lists the applied migrations by run, then the pending ones
+`lat migrate rollback` | Reverses the last run, across every module it applied a migration of
+`lat migrate rollback --step <N>` | Reverses the last `N` runs
+`lat plugin rollback <id>` | Reverses one plugin's last migration
+
+A run is the migrations one start of the application applied. A migration with no `down` stops the rollback.
+
 ## Move migrations to another module
 
 ```rust

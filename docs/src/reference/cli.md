@@ -53,6 +53,8 @@ Command | Description | Options | Example
 
 Command | Description | Options | Example
 --- | --- | --- | ---
+`migrate status` | List the applied migrations by run, then the pending ones. | None. | `lat migrate status`
+`migrate rollback` | Reverse the last run of migrations, across every module it touched. | `--step <N>`: the last `N` runs. | `lat migrate rollback`
 `plugin add <SOURCE>` | Add a plugin from a local path or a git URL, and record it. | `--as <FOLDER>`: the folder under `plugins/`, default the crate's name. `--credential <NAME>`: sign in to the git source; the plugin is fetched, not vendored. In a static website the first add writes its Cargo project and a plugin needs `static: true` in its `plugin.yaml`. | `lat plugin add ../blog-plugin`
 `plugin fetch` | Clone each listed plugin that has a `source` and no folder, then sync. | `--update`: also pull fetched plugins already on disk. | `lat plugin fetch --update`
 `plugin remove <NAME>` | Remove a plugin from the list by crate name or folder. | `--delete`: also delete its folder. | `lat plugin remove acme-blog --delete`

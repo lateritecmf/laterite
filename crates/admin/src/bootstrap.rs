@@ -270,8 +270,98 @@ impl Bootstrap {
                 self.prepare().await?.tick(&args[2..]).await
             }
             Some("plugin") => self.plugin_command(&args[1..]).await,
+            Some("migrate") => self.migrate_command(&args[1..]).await,
             Some("help") | Some("--help") | Some("-h") => self.prepare().await?.help(),
             Some(other) => self.prepare().await?.command(other, &args[1..]).await,
+        }
+    }
+
+    /// `migrate status` and `migrate rollback [--step N]`: what each start of
+    /// the application applied, and the last run (or the last `N`) reversed
+    /// across every module it touched.
+    async fn migrate_command(self, args: &[String]) -> anyhow::Result<()> {
+        const USAGE: &str = "usage: migrate status | migrate rollback [--step N]";
+        let env_prefix = resolve_env_prefix(
+            self.env_prefix.clone(),
+            config::declared_env_prefix(&self.config_dir)?,
+        );
+        let config: AppConfig = config::load(&self.config_dir, &env_prefix)?;
+        laterite_core::config::set_source(&self.config_dir, &env_prefix);
+        if config.database.is_unset() {
+            anyhow::bail!("no [database] in {}", self.config_dir.display());
+        }
+        let db = laterite_core::db::connect(&config.database).await?;
+        let sets: Vec<laterite_core::MigrationSet> = builtin_modules()
+            .iter()
+            .chain(self.app_modules.iter())
+            .chain(self.plugin_modules.iter())
+            .map(|m| m.migrations())
+            .collect();
+        match args.first().map(String::as_str) {
+            None | Some("status") => {
+                let applied = laterite_core::migration::history(&db.pool, db.backend).await?;
+                let mut run: Option<&Option<String>> = None;
+                for entry in &applied {
+                    if run != Some(&entry.run) {
+                        match &entry.run {
+                            Some(began) => println!("Run of {began}"),
+                            None => println!("Before runs were recorded"),
+                        }
+                        run = Some(&entry.run);
+                    }
+                    println!("  {} {}", entry.module, entry.name);
+                }
+                let pending: Vec<String> = sets
+                    .iter()
+                    .flat_map(|set| {
+                        set.migrations
+                            .iter()
+                            .map(move |m| (set.module_id, m.name().to_string()))
+                    })
+                    .filter(|(module, name)| {
+                        !applied
+                            .iter()
+                            .any(|a| a.module == *module && a.name == *name)
+                    })
+                    .map(|(module, name)| format!("  {module} {name}"))
+                    .collect();
+                if pending.is_empty() {
+                    println!("Nothing is pending.");
+                } else {
+                    println!("Pending, applied at the next start");
+                    for line in pending {
+                        println!("{line}");
+                    }
+                }
+                Ok(())
+            }
+            Some("rollback") => {
+                let steps = match args.iter().position(|a| a == "--step") {
+                    Some(at) => args
+                        .get(at + 1)
+                        .and_then(|n| n.parse::<usize>().ok())
+                        .ok_or_else(|| anyhow::anyhow!("--step takes a number"))?,
+                    None => 1,
+                };
+                let mut any = false;
+                for _ in 0..steps {
+                    let reversed =
+                        laterite_core::migration::rollback_run(&db.pool, db.backend, &sets).await?;
+                    if reversed.is_empty() {
+                        println!("No run is left to roll back.");
+                        break;
+                    }
+                    any = true;
+                    for (module, name) in &reversed {
+                        println!("Rolled back {module} {name}");
+                    }
+                }
+                if any {
+                    println!("What was rolled back runs again at the next start.");
+                }
+                Ok(())
+            }
+            Some(_) => anyhow::bail!(USAGE),
         }
     }
 
@@ -1496,6 +1586,10 @@ impl Prepared {
             ("serve", "Serve the application (the default)"),
             ("admin", "Serve, and open the admin in the browser"),
             ("routes", "Every URL the application answers"),
+            (
+                "migrate",
+                "What each start applied, and the last run rolled back",
+            ),
             ("seed [module]", "Run the modules' seeders"),
             ("build", "Render the static site"),
             ("publish", "Publish the static site"),

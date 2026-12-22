@@ -338,6 +338,52 @@ enum LateriteMigrations {
     Table,
     ModuleId,
     Name,
+    Run,
+    AppliedAt,
+}
+
+/// The run this process applies migrations under: every migration applied
+/// from one start of the application belongs to one run, whichever module it
+/// is from, so the run can be reversed as a whole.
+static RUN: std::sync::Mutex<Option<String>> = std::sync::Mutex::new(None);
+
+fn stamp() -> String {
+    chrono::Utc::now().to_rfc3339_opts(chrono::SecondsFormat::Micros, true)
+}
+
+fn current_run() -> String {
+    let mut run = RUN.lock().unwrap_or_else(|e| e.into_inner());
+    run.get_or_insert_with(stamp).clone()
+}
+
+/// Starts a new run: migrations applied from here on are grouped apart from
+/// those applied earlier in this process. A process starts one on its own;
+/// call this where one process applies migrations in several steps that
+/// should reverse separately. Returns the run's name, the time it began.
+pub fn begin_run() -> String {
+    let mut run = RUN.lock().unwrap_or_else(|e| e.into_inner());
+    let mut next = stamp();
+    // Two runs begun within a microsecond still get distinct, rising names.
+    while run.as_deref().is_some_and(|held| held >= next.as_str()) {
+        next.push('0');
+    }
+    *run = Some(next.clone());
+    next
+}
+
+/// One applied migration, as the tracking table holds it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+#[non_exhaustive]
+pub struct Applied {
+    /// The module it belongs to.
+    pub module: String,
+    /// Its name.
+    pub name: String,
+    /// The run it was applied in; `None` for one applied before runs were
+    /// recorded.
+    pub run: Option<String>,
+    /// When it was applied, UTC; `None` as for `run`.
+    pub applied_at: Option<String>,
 }
 
 async fn ensure_tracking_table(pool: &AnyPool, backend: DbBackend) -> CoreResult<()> {
@@ -354,6 +400,16 @@ async fn ensure_tracking_table(pool: &AnyPool, backend: DbBackend) -> CoreResult
                 .string_len(255)
                 .not_null(),
         )
+        .col(
+            ColumnDef::new(LateriteMigrations::Run)
+                .string_len(64)
+                .null(),
+        )
+        .col(
+            ColumnDef::new(LateriteMigrations::AppliedAt)
+                .string_len(64)
+                .null(),
+        )
         .primary_key(
             Index::create()
                 .col(LateriteMigrations::ModuleId)
@@ -363,6 +419,27 @@ async fn ensure_tracking_table(pool: &AnyPool, backend: DbBackend) -> CoreResult
     sqlx::query(&schema_sql(backend, &stmt))
         .execute(pool)
         .await?;
+    // A table made before runs were recorded gains the two columns.
+    let probe = Query::select()
+        .column(LateriteMigrations::Run)
+        .from(LateriteMigrations::Table)
+        .limit(1)
+        .to_owned();
+    if sqlx::query(&query_sql(backend, &probe))
+        .fetch_optional(pool)
+        .await
+        .is_err()
+    {
+        for column in [LateriteMigrations::Run, LateriteMigrations::AppliedAt] {
+            let alter = Table::alter()
+                .table(LateriteMigrations::Table)
+                .add_column(ColumnDef::new(column).string_len(64).null())
+                .to_owned();
+            sqlx::query(&schema_sql(backend, &alter))
+                .execute(pool)
+                .await?;
+        }
+    }
     Ok(())
 }
 
@@ -423,8 +500,18 @@ pub async fn run(pool: &AnyPool, backend: DbBackend, sets: &[MigrationSet]) -> C
             }
             let insert = Query::insert()
                 .into_table(LateriteMigrations::Table)
-                .columns([LateriteMigrations::ModuleId, LateriteMigrations::Name])
-                .values_panic([set.module_id.into(), migration.name().into()])
+                .columns([
+                    LateriteMigrations::ModuleId,
+                    LateriteMigrations::Name,
+                    LateriteMigrations::Run,
+                    LateriteMigrations::AppliedAt,
+                ])
+                .values_panic([
+                    set.module_id.into(),
+                    migration.name().into(),
+                    current_run().into(),
+                    stamp().into(),
+                ])
                 .to_owned();
             sqlx::query(&query_sql(backend, &insert))
                 .execute(&mut *tx)
@@ -478,6 +565,105 @@ pub async fn rollback(
         done += 1;
     }
     Ok(())
+}
+
+/// Every applied migration of every module, oldest first: those applied
+/// before runs were recorded, then run by run in the order applied.
+pub async fn history(pool: &AnyPool, backend: DbBackend) -> CoreResult<Vec<Applied>> {
+    use sqlx::Row;
+    ensure_tracking_table(pool, backend).await?;
+    let stmt = Query::select()
+        .columns([
+            LateriteMigrations::ModuleId,
+            LateriteMigrations::Name,
+            LateriteMigrations::Run,
+            LateriteMigrations::AppliedAt,
+        ])
+        .from(LateriteMigrations::Table)
+        .to_owned();
+    let mut found: Vec<Applied> = sqlx::query(&query_sql(backend, &stmt))
+        .fetch_all(pool)
+        .await?
+        .iter()
+        .map(|row| Applied {
+            module: row.try_get(0).unwrap_or_default(),
+            name: row.try_get(1).unwrap_or_default(),
+            run: row.try_get(2).ok().flatten(),
+            applied_at: row.try_get(3).ok().flatten(),
+        })
+        .collect();
+    found.sort_by(|a, b| {
+        (&a.run, &a.applied_at, &a.module, &a.name).cmp(&(
+            &b.run,
+            &b.applied_at,
+            &b.module,
+            &b.name,
+        ))
+    });
+    Ok(found)
+}
+
+/// Reverses the last run: every migration applied by the most recent start
+/// that applied any, across the modules it touched, the last applied first.
+/// Returns what was reversed, as module and name, in the order reversed.
+///
+/// `sets` are the migrations compiled in. A migration of the run that none
+/// of them holds, or one that is irreversible, stops the rollback with
+/// everything before it already reversed. Migrations applied before runs
+/// were recorded belong to no run and are left alone.
+pub async fn rollback_run(
+    pool: &AnyPool,
+    backend: DbBackend,
+    sets: &[MigrationSet],
+) -> CoreResult<Vec<(String, String)>> {
+    let applied = history(pool, backend).await?;
+    let Some(last) = applied.iter().filter_map(|a| a.run.clone()).max() else {
+        return Ok(Vec::new());
+    };
+    let mut reversed = Vec::new();
+    for entry in applied
+        .iter()
+        .rev()
+        .filter(|a| a.run.as_deref() == Some(last.as_str()))
+    {
+        let found = sets
+            .iter()
+            .filter(|set| set.module_id == entry.module)
+            .flat_map(|set| set.migrations.iter())
+            .find(|m| m.name() == entry.name);
+        let Some(migration) = found else {
+            return Err(CoreError::Config(format!(
+                "the migration {} of {} is not compiled into this application, so it cannot \
+                 be reversed",
+                entry.name, entry.module
+            )));
+        };
+        let mut tx = pool.begin().await?;
+        {
+            let mut schema = Schema {
+                conn: &mut tx,
+                backend,
+            };
+            migration.down(&mut schema).await.map_err(|e| match e {
+                CoreError::Irreversible { name, .. } => CoreError::Irreversible {
+                    module: entry.module.clone(),
+                    name,
+                },
+                other => other,
+            })?;
+        }
+        let delete = Query::delete()
+            .from_table(LateriteMigrations::Table)
+            .and_where(Expr::col(LateriteMigrations::ModuleId).eq(entry.module.as_str()))
+            .and_where(Expr::col(LateriteMigrations::Name).eq(entry.name.as_str()))
+            .to_owned();
+        sqlx::query(&query_sql(backend, &delete))
+            .execute(&mut *tx)
+            .await?;
+        tx.commit().await?;
+        reversed.push((entry.module.clone(), entry.name.clone()));
+    }
+    Ok(reversed)
 }
 
 /// Reverses every applied migration of one module.
