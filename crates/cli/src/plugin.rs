@@ -221,6 +221,10 @@ struct Package {
     version: Option<String>,
     #[serde(default)]
     metadata: Option<Metadata>,
+    /// `false` for a crate that is never published: an application's own
+    /// plugin.
+    #[serde(default)]
+    publish: Option<toml::Value>,
 }
 
 #[derive(Deserialize)]
@@ -773,16 +777,106 @@ pub fn declared_module(crate_dir: &Path) -> Option<String> {
     declared(crate_dir, &cargo).ok()?.map(|d| d.plugin)
 }
 
-/// Reports where a plugin departs from the expected layout.
+/// What a plugin's folder may hold at its top, beside dotfiles.
+const LAYOUT: &[&str] = &[
+    "plugin.yaml",
+    "Cargo.toml",
+    "Cargo.lock",
+    "README.md",
+    "CHANGELOG.md",
+    "NOTICE",
+    "updates",
+    "descriptors",
+    "partials",
+    "lang",
+    "assets",
+    "src",
+    "tests",
+    "target",
+];
+
+/// Where a plugin with a `plugin.yaml` departs from the one layout, each as
+/// a line a person can act on. Empty for a plugin that follows it.
 ///
-/// Every plugin has the same shape so that opening an unfamiliar one tells you
-/// where things are before you read it. These are the departures that bite:
-/// three plugins written by hand ended up with three layouts, and one of them
-/// had its migrations in a single file, which works until a second migration
-/// arrives.
+/// Every plugin has the same shape, so opening an unfamiliar one tells you
+/// where things are before you read it: `plugin.yaml`, `Cargo.toml`,
+/// `README.md`, a licence when it can be published, `updates/version.yaml`,
+/// `src/lib.rs`, and, as the
+/// plugin needs them, `descriptors/`, `partials/`, `lang/`, `assets/` and
+/// `tests/`.
+fn layout(at: &Path, cargo: &CargoManifest) -> Vec<String> {
+    let mut wrong = Vec::new();
+    for required in ["README.md", HISTORY_FILE, "src/lib.rs"] {
+        if !at.join(required).is_file() {
+            wrong.push(format!("no {required}"));
+        }
+    }
+    let names: Vec<String> = fs::read_dir(at)
+        .into_iter()
+        .flatten()
+        .flatten()
+        .map(|e| e.file_name().to_string_lossy().to_string())
+        .collect();
+    // A plugin kept to its application (`publish = false`) needs no licence.
+    let kept = cargo.package.publish == Some(toml::Value::Boolean(false));
+    if !kept && !names.iter().any(|n| n.starts_with("LICENSE")) {
+        wrong.push("no LICENSE file, and Cargo.toml does not say `publish = false`".to_string());
+    }
+    for name in names.iter().filter(|n| {
+        !(n.starts_with('.') || n.starts_with("LICENSE") || LAYOUT.contains(&n.as_str()))
+    }) {
+        wrong.push(format!("`{name}` is not part of a plugin's layout"));
+    }
+    if at.join("src/migrations.rs").is_file() {
+        wrong.push(
+            "migrations are a single file; `migration_set!` expects src/migrations/ with one \
+             file per migration"
+                .to_string(),
+        );
+    }
+    if at.join("src/admin.rs").is_file() {
+        wrong.push("admin is a single file; it is the folder src/admin/".to_string());
+    }
+    // A descriptor is found in one place, whoever wrote the plugin.
+    let mut folders = vec![at.join("src")];
+    while let Some(folder) = folders.pop() {
+        for entry in fs::read_dir(&folder).into_iter().flatten().flatten() {
+            let path = entry.path();
+            if path.is_dir() {
+                folders.push(path);
+            } else if path.extension().is_some_and(|e| e == "yaml" || e == "yml") {
+                let shown = path.strip_prefix(at).unwrap_or(&path).display().to_string();
+                wrong.push(format!("`{shown}` is a YAML file outside descriptors/"));
+            }
+        }
+    }
+    let marker = cargo
+        .package
+        .metadata
+        .as_ref()
+        .is_some_and(|m| m.laterite.is_some());
+    if marker {
+        wrong.push(format!(
+            "Cargo.toml still has the [package.metadata.laterite] marker; {MANIFEST_FILE} \
+             replaces it"
+        ));
+    }
+    wrong.sort();
+    wrong
+}
+
+/// Where the plugin in `at` departs from the layout; see [`layout`].
+#[cfg(test)]
+pub fn layout_of(at: &Path) -> Result<Vec<String>> {
+    Ok(layout(at, &read_manifest(&at.join("Cargo.toml"))?))
+}
+
+/// Checks each installed plugin against the one layout, and the plugins'
+/// dependencies against each other.
 ///
-/// Advisory, not fatal. A plugin is somebody else's code, and a layout opinion
-/// is not grounds for refusing to build.
+/// A plugin with a `plugin.yaml` is held to the layout: a departure fails the
+/// check. One still on the `Cargo.toml` marker is noted and passed, until it
+/// moves.
 fn check(root: &Path) -> Result<()> {
     let Some(plugins) = read_list(root)? else {
         println!("This application has no {PLUGINS_DIR}/ directory.");
@@ -790,59 +884,41 @@ fn check(root: &Path) -> Result<()> {
     };
     let dir = root.join(PLUGINS_DIR);
     let mut total = 0;
+    let mut failed = 0;
 
     for plugin in &plugins {
         let at = dir.join(&plugin.entry.path);
-        let src = at.join("src");
-        let mut notes = Vec::new();
-
-        if at.join("src/migrations.rs").is_file() {
-            notes.push(
-                "migrations are a single file; `migration_set!` expects \
-                 src/migrations/ with one file per migration"
-                    .to_string(),
-            );
-        }
-        if src.join("admin.rs").is_file() {
-            notes.push("admin is a single file; src/admin/ is the shape it grows into".to_string());
-        }
-        if !src.join("lib.rs").is_file() {
-            notes.push(
-                "no src/lib.rs, so there is no crate root to expose module() from".to_string(),
-            );
-        }
-        if !at.join(MANIFEST_FILE).is_file() {
-            notes.push(format!(
-                "no {MANIFEST_FILE} naming the module it registers; the Cargo.toml marker is \
-                 read until it has one"
-            ));
-        }
-        // A manifest that does not read is not a matter of taste.
         let cargo = read_manifest(&at.join("Cargo.toml"))?;
-        if at.join(MANIFEST_FILE).is_file() {
-            let history = at.join(HISTORY_FILE);
-            let text = fs::read_to_string(&history).with_context(|| {
-                format!(
-                    "{} has a {MANIFEST_FILE} and no {HISTORY_FILE}",
-                    plugin.crate_name
-                )
-            })?;
+        if !at.join(MANIFEST_FILE).is_file() {
+            let note = match declared(&at, &cargo)? {
+                Some(_) => {
+                    format!("no {MANIFEST_FILE}; the Cargo.toml marker is read until it has one")
+                }
+                None => format!("no {MANIFEST_FILE} and no Cargo.toml marker"),
+            };
+            println!("  warn  {}: {note}", plugin.crate_name);
+            total += 1;
+            continue;
+        }
+        let mut wrong = layout(&at, &cargo);
+        // What the files say must read, and agree with the crate.
+        if let Err(e) = declared(&at, &cargo) {
+            wrong.push(e.to_string());
+        }
+        if let Ok(text) = fs::read_to_string(at.join(HISTORY_FILE)) {
             let version = cargo.package.version.clone().unwrap_or_default();
-            laterite_core::manifest::history(&text, &version)
-                .map_err(|e| anyhow::anyhow!("{}: {e}", history.display()))?;
-        }
-        if declared(&at, &cargo)?.is_none() {
-            notes.push(format!("no {MANIFEST_FILE} and no Cargo.toml marker"));
-        }
-
-        if notes.is_empty() {
-            println!("  ok    {}", plugin.crate_name);
-        } else {
-            for note in &notes {
-                println!("  warn  {}: {note}", plugin.crate_name);
+            if let Err(e) = laterite_core::manifest::history(&text, &version) {
+                wrong.push(format!("{HISTORY_FILE}: {e}"));
             }
-            total += notes.len();
         }
+        if wrong.is_empty() {
+            println!("  ok    {}", plugin.crate_name);
+        }
+        for line in &wrong {
+            println!("  fail  {}: {line}", plugin.crate_name);
+        }
+        total += wrong.len();
+        failed += wrong.len();
     }
 
     if total == 0 {
@@ -859,6 +935,9 @@ fn check(root: &Path) -> Result<()> {
         if crate::deps::print(&findings) {
             bail!("the plugins' dependencies conflict (above)");
         }
+    }
+    if failed > 0 {
+        bail!("{failed} departure(s) from the plugin layout (above)");
     }
     Ok(())
 }
@@ -1632,6 +1711,47 @@ mod tests {
             "acme.blog"
         );
         assert_eq!(declared_module(&dir).as_deref(), Some("acme.blog"));
+    }
+
+    #[test]
+    fn a_plugin_is_held_to_the_one_layout() {
+        let app = app();
+        write_crate(app.path(), "p", "acme-blog", Some("acme.blog"), None);
+        let dir = app.path().join(PLUGINS_DIR).join("p");
+        fs::write(dir.join(MANIFEST_FILE), "code: acme.blog\nname: Blog\n").unwrap();
+        fs::create_dir_all(dir.join("src/admin")).unwrap();
+        fs::create_dir_all(dir.join("admin")).unwrap();
+        fs::write(dir.join("src/admin/posts.yaml"), "entity: posts\n").unwrap();
+        let wrong = layout(&dir, &manifest_of(app.path(), "p"));
+        let has = |part: &str| wrong.iter().any(|w| w.contains(part));
+        assert!(has("no README.md") && has("no LICENSE file"), "{wrong:?}");
+        assert!(
+            has("no updates/version.yaml") && has("no src/lib.rs"),
+            "{wrong:?}"
+        );
+        assert!(has("`admin` is not part of a plugin's layout"), "{wrong:?}");
+        assert!(
+            has("`src/admin/posts.yaml` is a YAML file outside descriptors/"),
+            "{wrong:?}"
+        );
+        assert!(
+            has("still has the [package.metadata.laterite] marker"),
+            "{wrong:?}"
+        );
+
+        // The same plugin put right has nothing to say.
+        write_crate(app.path(), "p", "acme-blog", None, None);
+        fs::remove_dir_all(dir.join("admin")).unwrap();
+        fs::remove_file(dir.join("src/admin/posts.yaml")).unwrap();
+        fs::create_dir_all(dir.join("descriptors")).unwrap();
+        fs::create_dir_all(dir.join("updates")).unwrap();
+        fs::write(dir.join("descriptors/posts.yaml"), "entity: posts\n").unwrap();
+        fs::write(dir.join(HISTORY_FILE), "0.1.0: First version.\n").unwrap();
+        for file in ["README.md", "LICENSE-MIT", "src/lib.rs", ".gitignore"] {
+            fs::write(dir.join(file), "").unwrap();
+        }
+        let wrong = layout(&dir, &manifest_of(app.path(), "p"));
+        assert!(wrong.is_empty(), "{wrong:?}");
     }
 
     #[test]

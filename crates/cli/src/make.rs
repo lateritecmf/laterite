@@ -414,6 +414,9 @@ mod tests {
             "{lib}"
         );
         assert!(lib.contains("registry.add_permission(admin::post::permission());"));
+        // What was scaffolded follows the layout it is held to.
+        let wrong = crate::plugin::layout_of(&plugin_dir).unwrap();
+        assert!(wrong.is_empty(), "{wrong:?}");
         // Its migration is listed in the history, which still reads.
         let history = fs::read_to_string(plugin_dir.join("updates/version.yaml")).unwrap();
         assert!(history.starts_with("# Each version"), "{history}");
@@ -562,6 +565,13 @@ pub fn run_plugin(args: MakePluginArgs) -> Result<()> {
         &plugin_manifest(&args.id, name, args.r#static),
     )?;
     write(&root.join("src/lib.rs"), &plugin_lib(&args.id, args.admin))?;
+    write(
+        &root.join("README.md"),
+        &format!(
+            "# {crate_name}\n\nA Laterite plugin, registering `{}`.\n",
+            args.id
+        ),
+    )?;
     fs::create_dir_all(root.join("updates"))?;
     write(&root.join(crate::plugin::HISTORY_FILE), PLUGIN_HISTORY)?;
     write(&root.join(".gitignore"), "/target\n")?;
@@ -609,7 +619,9 @@ name = "{crate_name}"
 version = "0.1.0"
 description = "A Laterite plugin"
 edition = "2021"
-license = "MIT OR Apache-2.0"
+# Kept to this application. To publish it, remove this line, name a licence
+# and add its LICENSE file.
+publish = false
 
 [dependencies]
 # Version-only, so this manifest does not depend on where the crate sits. An

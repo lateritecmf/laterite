@@ -42,6 +42,43 @@ Error: acme-legacy needs laterite-core ^0.2, and this application is on 0.5.0.
 Never declare the framework by path. An application on a local checkout maps
 it with `[patch.crates-io]`, which `lat new` writes in development mode.
 
+## Follow the layout
+
+```text
+blog-plugin/
+  plugin.yaml
+  Cargo.toml
+  README.md
+  LICENSE
+  updates/version.yaml
+  descriptors/
+  partials/
+  lang/
+  assets/
+  src/lib.rs
+  src/migrations/
+  src/admin/
+  tests/
+```
+
+Path | Holds
+--- | ---
+`plugin.yaml` | What the plugin is. Required. See [The Plugin Manifest](manifest.md)
+`README.md` | Required
+`LICENSE` | Required unless `Cargo.toml` says `publish = false`. `LICENSE-MIT` and the like count
+`updates/version.yaml` | The versions. Required
+`src/lib.rs` | The plugin: `module()`, `register`, `boot`. Required
+`descriptors/` | Every YAML descriptor
+`partials/`, `lang/`, `assets/`, `tests/` | As the plugin needs them
+`src/migrations/` | One file per migration
+`src/admin/` | The admin's Rust
+
+```console
+$ lat plugin check
+  fail  acme-blog: `src/admin/posts.yaml` is a YAML file outside descriptors/
+Error: 1 departure(s) from the plugin layout (above)
+```
+
 ## Use the framework's crates
 
 ```rust

@@ -41,7 +41,7 @@ Command | Description
 `lat plugin remove` | Drops the entry. `--delete` removes the folder; a link only loses its link.
 `lat plugin sync` | Regenerates `plugins-manifest/` from the list. Run after editing by hand.
 `lat plugin list` | Prints the plugins the application compiles in.
-`lat plugin check` | Checks each installed plugin against the expected layout.
+`lat plugin check` | Checks each installed plugin against [the layout](writing-a-plugin.md); a departure fails it.
 `lat plugin enable <id>`, `lat plugin disable <id>` | Turns a plugin on or off by its id (`acme.blog`), as the Plugins screen does; applies on the next start.
 `lat doctor` | Checks the list and the manifest agree.
 

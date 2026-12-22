@@ -58,7 +58,7 @@ Command | Description | Options | Example
 `plugin remove <NAME>` | Remove a plugin from the list by crate name or folder. | `--delete`: also delete its folder. | `lat plugin remove acme-blog --delete`
 `plugin sync` | Regenerate the `plugins-manifest` crate from `plugins/plugins.toml`, then check the plugins' dependencies. | None. | `lat plugin sync`
 `plugin list` | List the plugins this application compiles in. | None. | `lat plugin list`
-`plugin check` | Check each installed plugin against the expected layout and its dependencies, listing every crate built twice. | None. | `lat plugin check`
+`plugin check` | Check each installed plugin against the layout and its dependencies, listing every crate built twice. A departure from the layout fails it. | None. | `lat plugin check`
 
 ## Credentials
 
