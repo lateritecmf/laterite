@@ -1,44 +1,41 @@
-//! A plugin's manifest: the `plugin.yaml` beside its `Cargo.toml`.
+//! A plugin's manifest: its `plugin.yaml`, its version history and its
+//! layout.
 //!
-//! The manifest is where a plugin says what it is: its code, its name, who
-//! wrote it, and what it needs. It is embedded when the plugin compiles and
-//! read once, so a plugin's identity and requirements are written in one
-//! place and its [`Module`](crate::Module) answers from it.
+//! `plugin.yaml` sits beside a plugin's `Cargo.toml` and says what the plugin
+//! is: its code, its name, who wrote it, what it needs, and the permissions,
+//! menu entries and settings screens it declares. `updates/version.yaml`
+//! lists its versions. A one-line build script embeds both, with the
+//! plugin's descriptors, and stops the build when the plugin departs from
+//! the layout every plugin shares:
 //!
-//! ```yaml
-//! code: acme.blog
-//! name: Blog
-//! description: Posts and categories.
-//! author: Acme
-//! icon: newspaper
-//! requires:
-//!   plugins: [acme.media]
-//!   database: [pg_trgm]
+//! ```rust,ignore
+//! // build.rs
+//! fn main() {
+//!     laterite_core::manifest::build::plugin();
+//! }
 //! ```
 //!
 //! ```rust,ignore
-//! use laterite_core::{manifest::Manifest, Module, ModuleId};
-//!
-//! fn manifest() -> &'static Manifest {
+//! // src/lib.rs
+//! fn manifest() -> &'static laterite_core::manifest::Manifest {
 //!     laterite_core::manifest!()
 //! }
-//!
-//! impl Module for Plugin {
-//!     fn id(&self) -> ModuleId {
-//!         manifest().id()
-//!     }
-//!     fn manifest(&self) -> Option<&'static Manifest> {
-//!         Some(manifest())
-//!     }
-//! }
 //! ```
-//!
-//! The `permissions`, `navigation` and `settings` sections are the admin
-//! panel's to read; this crate keeps them as written.
+
+pub mod build;
+
+/// The file a plugin declares itself in, beside its `Cargo.toml`.
+pub const MANIFEST_FILE: &str = "plugin.yaml";
+
+/// The file a plugin lists its versions in.
+pub const HISTORY_FILE: &str = "updates/version.yaml";
+
+/// The folder a plugin keeps its YAML descriptors in.
+pub const DESCRIPTORS_DIR: &str = "descriptors";
 
 use serde::Deserialize;
 
-use crate::module::{Capability, ModuleAbout, ModuleId};
+use crate::module::{Capability, ModuleId};
 
 /// What a plugin's `plugin.yaml` declares.
 #[derive(Debug, Clone, Deserialize)]
@@ -85,6 +82,8 @@ pub struct Manifest {
     pub version: String,
     #[serde(skip)]
     history: Vec<Release>,
+    #[serde(skip)]
+    descriptors: &'static [(&'static str, &'static str)],
     #[serde(skip)]
     id: Option<ModuleId>,
     #[serde(skip)]
@@ -165,7 +164,7 @@ fn numbers(version: &str) -> Option<[u64; 3]> {
 /// `unreleased` entry may follow it. A migration is listed once.
 pub fn history(text: &str, version: &str) -> Result<Vec<Release>, String> {
     let file: serde_json::Map<String, serde_json::Value> =
-        crate::yaml::from_str(text).map_err(|e| e.to_string())?;
+        serde_saphyr::from_str(text).map_err(|e| e.to_string())?;
     let mut releases: Vec<Release> = Vec::with_capacity(file.len());
     for (key, value) in file {
         let entry: Entry = serde_json::from_value(value).map_err(|e| format!("`{key}`: {e}"))?;
@@ -238,7 +237,7 @@ impl Manifest {
     /// A manifest is read once for the life of the process: its codes are
     /// kept for good, as a [`ModuleId`] must be.
     pub fn parse(text: &str, version: &str) -> Result<Self, String> {
-        let mut manifest: Manifest = crate::yaml::from_str(text).map_err(|e| e.to_string())?;
+        let mut manifest: Manifest = serde_saphyr::from_str(text).map_err(|e| e.to_string())?;
         if !is_code(&manifest.code) {
             return Err(format!(
                 "`code: {}` is not a lowercase vendor.package code",
@@ -325,6 +324,35 @@ impl Manifest {
         }
     }
 
+    /// The manifest a build script embedded, for [`manifest!`](crate::manifest!): the text of
+    /// `plugin.yaml` and `updates/version.yaml`, and each descriptor as its
+    /// path under `descriptors/` and its text.
+    ///
+    /// # Panics
+    ///
+    /// When either file does not read. The build script checks both, so this
+    /// is a build that was not run through it.
+    pub fn embedded(
+        plugin: &str,
+        history: &str,
+        descriptors: &'static [(&'static str, &'static str)],
+        version: &str,
+        crate_name: &str,
+    ) -> Self {
+        let mut manifest = Self::parse(plugin, version)
+            .unwrap_or_else(|e| panic!("{crate_name}: {MANIFEST_FILE}: {e}"))
+            .with_history(history)
+            .unwrap_or_else(|e| panic!("{crate_name}: {HISTORY_FILE}: {e}"));
+        manifest.descriptors = descriptors;
+        manifest
+    }
+
+    /// The plugin's descriptors, each as its path under `descriptors/`
+    /// (`posts.yaml`, `settings/site.yaml`) and its text, in path order.
+    pub fn descriptors(&self) -> &'static [(&'static str, &'static str)] {
+        self.descriptors
+    }
+
     /// The plugin's identity.
     pub fn id(&self) -> ModuleId {
         self.id.expect("a manifest is made by Manifest::parse")
@@ -344,44 +372,35 @@ impl Manifest {
     pub fn database_optional(&self) -> &'static [Capability] {
         self.database_optional
     }
-
-    /// The plugin's name, description and version, for the screens that list
-    /// plugins.
-    pub fn about(&self) -> ModuleAbout {
-        ModuleAbout::new(self.name.clone(), self.description.clone()).version(self.version.clone())
-    }
 }
 
-/// The manifest of the crate this is written in: its `plugin.yaml` and its
-/// `updates/version.yaml`, embedded at compile time and read on first use.
+/// The manifest of the crate this is written in: its `plugin.yaml`, its
+/// `updates/version.yaml` and its `descriptors/`, embedded by the crate's
+/// build script ([`build::plugin`]) and read on first use.
 ///
-/// A missing file fails the build. A file that does not read stops the
-/// process at first use, naming the crate and what is wrong.
+/// A plugin without that build script does not compile. A file that does not
+/// read stops the build, naming what is wrong.
 #[macro_export]
 macro_rules! manifest {
     () => {{
+        mod laterite_plugin {
+            ::std::include!(::std::concat!(
+                ::std::env!(
+                    "OUT_DIR",
+                    "a plugin needs a build.rs that calls laterite_core::manifest::build::plugin()"
+                ),
+                "/laterite_plugin.rs"
+            ));
+        }
         static MANIFEST: ::std::sync::LazyLock<$crate::manifest::Manifest> =
             ::std::sync::LazyLock::new(|| {
-                $crate::manifest::Manifest::parse(
-                    ::std::include_str!(::std::concat!(
-                        ::std::env!("CARGO_MANIFEST_DIR"),
-                        "/plugin.yaml"
-                    )),
+                $crate::manifest::Manifest::embedded(
+                    laterite_plugin::PLUGIN,
+                    laterite_plugin::HISTORY,
+                    laterite_plugin::DESCRIPTORS,
                     ::std::env!("CARGO_PKG_VERSION"),
+                    ::std::env!("CARGO_PKG_NAME"),
                 )
-                .unwrap_or_else(|e| {
-                    ::std::panic!("{}: plugin.yaml: {e}", ::std::env!("CARGO_PKG_NAME"))
-                })
-                .with_history(::std::include_str!(::std::concat!(
-                    ::std::env!("CARGO_MANIFEST_DIR"),
-                    "/updates/version.yaml"
-                )))
-                .unwrap_or_else(|e| {
-                    ::std::panic!(
-                        "{}: updates/version.yaml: {e}",
-                        ::std::env!("CARGO_PKG_NAME")
-                    )
-                })
             });
         &*MANIFEST
     }};
@@ -402,9 +421,8 @@ mod tests {
         assert_eq!(manifest.plugins(), [ModuleId::new("acme.media")]);
         assert_eq!(manifest.database(), [Capability::new("pg_trgm")]);
         assert!(manifest.database_optional().is_empty());
-        let about = manifest.about();
         assert_eq!(
-            (about.name.as_str(), about.version.as_str()),
+            (manifest.name.as_str(), manifest.version.as_str()),
             ("Blog", "1.2.0")
         );
         assert!(manifest.permissions.is_object() && manifest.navigation.is_null());

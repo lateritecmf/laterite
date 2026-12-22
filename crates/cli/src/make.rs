@@ -572,6 +572,11 @@ pub fn run_plugin(args: MakePluginArgs) -> Result<()> {
             args.id
         ),
     )?;
+    write(
+        &root.join("build.rs"),
+        "// Checks the plugin's layout and embeds plugin.yaml, updates/version.yaml and\n\
+         // descriptors/ for `manifest!()`.\nfn main() {\n    laterite_core::manifest::build::plugin();\n}\n",
+    )?;
     fs::create_dir_all(root.join("updates"))?;
     write(&root.join(crate::plugin::HISTORY_FILE), PLUGIN_HISTORY)?;
     write(&root.join(".gitignore"), "/target\n")?;
@@ -633,6 +638,9 @@ laterite-admin = "{req}"
 # (`laterite_core::sea_query`, or `use laterite_core::strata::*;`), at the
 # framework's versions; listing them here could split their types in two.
 chrono = {{ version = "0.4", default-features = false, features = ["clock"] }}
+
+[build-dependencies]
+laterite-core = "{req}"
 
 [dev-dependencies]
 laterite-core = {{ version = "{req}", features = ["sqlite", "testing"] }}

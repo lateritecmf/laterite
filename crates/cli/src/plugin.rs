@@ -252,11 +252,7 @@ struct LateriteMetadata {
     static_site: bool,
 }
 
-/// The file a plugin declares itself in, beside its `Cargo.toml`.
-pub const MANIFEST_FILE: &str = "plugin.yaml";
-
-/// The file a plugin lists its versions in.
-pub const HISTORY_FILE: &str = "updates/version.yaml";
+pub use laterite_core::manifest::{HISTORY_FILE, MANIFEST_FILE};
 
 /// What a crate declares about itself as a plugin, from its `plugin.yaml` or,
 /// for a plugin not moved to one yet, its `Cargo.toml` marker.
@@ -777,78 +773,30 @@ pub fn declared_module(crate_dir: &Path) -> Option<String> {
     declared(crate_dir, &cargo).ok()?.map(|d| d.plugin)
 }
 
-/// What a plugin's folder may hold at its top, beside dotfiles.
-const LAYOUT: &[&str] = &[
-    "plugin.yaml",
-    "Cargo.toml",
-    "Cargo.lock",
-    "README.md",
-    "CHANGELOG.md",
-    "NOTICE",
-    "updates",
-    "descriptors",
-    "partials",
-    "lang",
-    "assets",
-    "src",
-    "tests",
-    "target",
-];
-
 /// Where a plugin with a `plugin.yaml` departs from the one layout, each as
 /// a line a person can act on. Empty for a plugin that follows it.
 ///
-/// Every plugin has the same shape, so opening an unfamiliar one tells you
-/// where things are before you read it: `plugin.yaml`, `Cargo.toml`,
-/// `README.md`, a licence when it can be published, `updates/version.yaml`,
-/// `src/lib.rs`, and, as the
-/// plugin needs them, `descriptors/`, `partials/`, `lang/`, `assets/` and
-/// `tests/`.
+/// What the plugin's own build checks ([`laterite_core::manifest::build::check`]),
+/// and what only its `Cargo.toml` can say: a licence file for a plugin that
+/// can be published, a build script, and no leftover marker.
 fn layout(at: &Path, cargo: &CargoManifest) -> Vec<String> {
-    let mut wrong = Vec::new();
-    for required in ["README.md", HISTORY_FILE, "src/lib.rs"] {
-        if !at.join(required).is_file() {
-            wrong.push(format!("no {required}"));
-        }
-    }
-    let names: Vec<String> = fs::read_dir(at)
-        .into_iter()
-        .flatten()
-        .flatten()
-        .map(|e| e.file_name().to_string_lossy().to_string())
-        .collect();
-    // A plugin kept to its application (`publish = false`) needs no licence.
-    let kept = cargo.package.publish == Some(toml::Value::Boolean(false));
-    if !kept && !names.iter().any(|n| n.starts_with("LICENSE")) {
-        wrong.push("no LICENSE file, and Cargo.toml does not say `publish = false`".to_string());
-    }
-    for name in names.iter().filter(|n| {
-        !(n.starts_with('.') || n.starts_with("LICENSE") || LAYOUT.contains(&n.as_str()))
-    }) {
-        wrong.push(format!("`{name}` is not part of a plugin's layout"));
-    }
-    if at.join("src/migrations.rs").is_file() {
+    let version = cargo.package.version.clone().unwrap_or_default();
+    let mut wrong = laterite_core::manifest::build::check(at, &version);
+    if !at.join("build.rs").is_file() {
         wrong.push(
-            "migrations are a single file; `migration_set!` expects src/migrations/ with one \
-             file per migration"
+            "no build.rs calling laterite_core::manifest::build::plugin(), which embeds the manifest"
                 .to_string(),
         );
     }
-    if at.join("src/admin.rs").is_file() {
-        wrong.push("admin is a single file; it is the folder src/admin/".to_string());
-    }
-    // A descriptor is found in one place, whoever wrote the plugin.
-    let mut folders = vec![at.join("src")];
-    while let Some(folder) = folders.pop() {
-        for entry in fs::read_dir(&folder).into_iter().flatten().flatten() {
-            let path = entry.path();
-            if path.is_dir() {
-                folders.push(path);
-            } else if path.extension().is_some_and(|e| e == "yaml" || e == "yml") {
-                let shown = path.strip_prefix(at).unwrap_or(&path).display().to_string();
-                wrong.push(format!("`{shown}` is a YAML file outside descriptors/"));
-            }
-        }
+    // A plugin kept to its application (`publish = false`) needs no licence.
+    let kept = cargo.package.publish == Some(toml::Value::Boolean(false));
+    let licensed = fs::read_dir(at)
+        .into_iter()
+        .flatten()
+        .flatten()
+        .any(|e| e.file_name().to_string_lossy().starts_with("LICENSE"));
+    if !kept && !licensed {
+        wrong.push("no LICENSE file, and Cargo.toml does not say `publish = false`".to_string());
     }
     let marker = cargo
         .package
@@ -901,15 +849,9 @@ fn check(root: &Path) -> Result<()> {
             continue;
         }
         let mut wrong = layout(&at, &cargo);
-        // What the files say must read, and agree with the crate.
+        // The file and the marker beside it must not disagree.
         if let Err(e) = declared(&at, &cargo) {
             wrong.push(e.to_string());
-        }
-        if let Ok(text) = fs::read_to_string(at.join(HISTORY_FILE)) {
-            let version = cargo.package.version.clone().unwrap_or_default();
-            if let Err(e) = laterite_core::manifest::history(&text, &version) {
-                wrong.push(format!("{HISTORY_FILE}: {e}"));
-            }
         }
         if wrong.is_empty() {
             println!("  ok    {}", plugin.crate_name);
@@ -1747,7 +1689,13 @@ mod tests {
         fs::create_dir_all(dir.join("updates")).unwrap();
         fs::write(dir.join("descriptors/posts.yaml"), "entity: posts\n").unwrap();
         fs::write(dir.join(HISTORY_FILE), "0.1.0: First version.\n").unwrap();
-        for file in ["README.md", "LICENSE-MIT", "src/lib.rs", ".gitignore"] {
+        for file in [
+            "README.md",
+            "LICENSE-MIT",
+            "src/lib.rs",
+            ".gitignore",
+            "build.rs",
+        ] {
             fs::write(dir.join(file), "").unwrap();
         }
         let wrong = layout(&dir, &manifest_of(app.path(), "p"));

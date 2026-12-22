@@ -48,6 +48,7 @@ it with `[patch.crates-io]`, which `lat new` writes in development mode.
 blog-plugin/
   plugin.yaml
   Cargo.toml
+  build.rs
   README.md
   LICENSE
   updates/version.yaml
@@ -64,19 +65,22 @@ blog-plugin/
 Path | Holds
 --- | ---
 `plugin.yaml` | What the plugin is. Required. See [The Plugin Manifest](manifest.md)
+`build.rs` | One line that embeds the manifest and checks this layout. Required
 `README.md` | Required
 `LICENSE` | Required unless `Cargo.toml` says `publish = false`. `LICENSE-MIT` and the like count
 `updates/version.yaml` | The versions. Required
 `src/lib.rs` | The plugin: `module()`, `register`, `boot`. Required
-`descriptors/` | Every YAML descriptor
+`descriptors/` | Every YAML descriptor. One at the top registers itself as a resource
 `partials/`, `lang/`, `assets/`, `tests/` | As the plugin needs them
 `src/migrations/` | One file per migration
 `src/admin/` | The admin's Rust
 
+A departure stops the plugin's build, and `lat plugin check`:
+
 ```console
-$ lat plugin check
-  fail  acme-blog: `src/admin/posts.yaml` is a YAML file outside descriptors/
-Error: 1 departure(s) from the plugin layout (above)
+$ cargo build
+warning: acme-blog: `src/admin/posts.yaml` is a YAML file outside descriptors/
+error: failed to run custom build command for `acme-blog v0.1.0`
 ```
 
 ## Use the framework's crates

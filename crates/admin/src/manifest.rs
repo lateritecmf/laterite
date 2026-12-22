@@ -21,6 +21,10 @@
 //!       posts_per_page: { type: number }
 //! ```
 //!
+//! Every YAML file at the top of the plugin's `descriptors/` folder is a
+//! resource and registers itself; a file named with a leading underscore, or
+//! kept in a folder there, is the plugin's own to read.
+//!
 //! The file is where these are declared. A plugin's code may register more of
 //! each (an entry worked out at boot, say), and never the same one: a code or
 //! key in both places stops the plugin with a message naming it.
@@ -157,6 +161,29 @@ pub(crate) fn contribute(
         }
         registry.add_settings(item);
     }
+
+    // Every descriptor at the top of `descriptors/` is a resource. One whose
+    // name starts with an underscore, or that sits in a folder there, is left
+    // for the plugin's code to read.
+    for (file, text) in manifest.descriptors() {
+        if file.contains('/') || file.starts_with('_') {
+            continue;
+        }
+        let source = format!("descriptors/{file}");
+        let resource = crate::descriptor::from_yaml(text, &source).map_err(|e| e.to_string())?;
+        if let Some(by) = registry
+            .contributions::<crate::Resource>()
+            .iter()
+            .find(|c| c.item.base_path == resource.base_path)
+            .map(|c| c.owner)
+        {
+            return Err(taken("resource", &resource.base_path, by, plugin).replace(
+                "declare it in one place",
+                &format!("{source} registers itself"),
+            ));
+        }
+        registry.add_resource(resource);
+    }
     Ok(())
 }
 
@@ -218,6 +245,37 @@ mod tests {
         registry.set_owner(PLUGIN);
         let said = contribute(&manifest(SECTIONS), PLUGIN, &mut registry).unwrap_err();
         assert!(said.contains("already registered by `acme.shop`"), "{said}");
+    }
+
+    #[test]
+    fn descriptors_at_the_top_of_the_folder_register_themselves() {
+        const POSTS: &str =
+            "entity: posts\npath: /posts\ntitle: Posts\nlist:\n  columns:\n    title: {}\n";
+        static FOUND: &[(&str, &str)] = &[
+            ("_shared.yaml", "not a resource"),
+            ("posts.yaml", POSTS),
+            ("settings/site.yaml", "not a resource"),
+        ];
+        let made = || {
+            Manifest::embedded(
+                "code: acme.blog\nname: Blog\n",
+                "1.0.0: First.\n",
+                FOUND,
+                "1.0.0",
+                "acme-blog",
+            )
+        };
+        let mut registry = registry();
+        contribute(&made(), PLUGIN, &mut registry).unwrap();
+        let resources = registry.items::<crate::Resource>();
+        assert_eq!(resources.len(), 1);
+        assert_eq!(resources[0].base_path, "/posts");
+        // The same resource added by hand as well is refused.
+        let said = contribute(&made(), PLUGIN, &mut registry).unwrap_err();
+        assert!(
+            said.contains("descriptors/posts.yaml registers itself"),
+            "{said}"
+        );
     }
 
     #[test]

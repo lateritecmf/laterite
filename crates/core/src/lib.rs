@@ -20,7 +20,6 @@ pub mod i18n;
 pub mod icons;
 pub mod listeners;
 pub mod mail;
-pub mod manifest;
 pub mod markdown;
 pub mod migration;
 pub mod model;
@@ -57,6 +56,7 @@ pub use i18n::{
 };
 pub use laterite_macros::Model;
 pub use laterite_macros::{t, tn, tp};
+pub mod manifest;
 pub use listeners::{
     DeleteCascade, Encrypted, Footprints, Sluggable, SoftDeleteCascade, Timestamps,
 };

@@ -31,6 +31,22 @@ Key | Description
 `requires.database` | Database capabilities it cannot load without
 `requires.database_optional` | Database capabilities it uses when present
 
+## Embed it
+
+```rust
+// build.rs
+fn main() {
+    laterite_core::manifest::build::plugin();
+}
+```
+
+```toml
+[build-dependencies]
+laterite-core = "0.13"
+```
+
+The build stops, naming each line, when the plugin departs from [the layout](writing-a-plugin.md).
+
 ## Read it in the plugin
 
 ```rust
@@ -54,6 +70,28 @@ impl Module for Plugin {
 ```
 
 `requires()`, `requires_db_capabilities()`, `optional_db_capabilities()`, `supports_static()` and `about()` answer from the manifest. The version in `about()` is the crate's.
+
+## Add resources
+
+```text
+descriptors/
+  posts.yaml
+  categories.yaml
+  _archive.yaml
+  shared/columns.yaml
+```
+
+File | Is
+--- | ---
+`descriptors/<name>.yaml` | A [resource](../lists/list-descriptor.md), registered with the plugin
+`descriptors/_<name>.yaml` | The plugin's own to read, with `resource!("descriptors/_<name>.yaml")`
+`descriptors/<folder>/` | The plugin's own to read
+
+```rust
+for (file, text) in manifest().descriptors() {
+    println!("{file}: {} bytes", text.len());
+}
+```
 
 ## List the versions
 
@@ -148,4 +186,4 @@ fn register(&self, registry: &mut Registry) {
 }
 ```
 
-A permission, menu key or settings code declared in `plugin.yaml` and registered in code stops the plugin from loading, with a message naming it.
+A permission, menu key or settings code declared in `plugin.yaml` and registered in code stops the plugin from loading, with a message naming it. So does a resource in `descriptors/` that code also registers.

@@ -147,7 +147,11 @@ pub trait Module: Send + Sync + 'static {
     /// The module's name, description and version, shown where modules are
     /// listed. Default: the manifest's, or none, and the list shows the id alone.
     fn about(&self) -> ModuleAbout {
-        self.manifest().map(|m| m.about()).unwrap_or_default()
+        self.manifest()
+            .map(|m| {
+                ModuleAbout::new(m.name.clone(), m.description.clone()).version(m.version.clone())
+            })
+            .unwrap_or_default()
     }
 
     /// Contributes this module's items (resources, permissions, nav, settings,
