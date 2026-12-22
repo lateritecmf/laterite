@@ -64,6 +64,10 @@ pub struct Manifest {
     /// The licence it is under, as an SPDX expression.
     #[serde(default)]
     pub license: Option<String>,
+    /// Whether the plugin works in a static website: no admin panel, a
+    /// build in place of a server.
+    #[serde(default, rename = "static")]
+    pub static_site: bool,
     /// What the plugin needs.
     #[serde(default)]
     pub requires: Requires,

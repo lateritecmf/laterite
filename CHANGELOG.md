@@ -18,6 +18,7 @@ versions follow [Semantic Versioning](https://semver.org/) as Cargo reads it: be
 
 ### Changed
 
+- `lat make:plugin` writes a `plugin.yaml` and no `[package.metadata.laterite]` marker, and `lat plugin add` and `check` read `plugin.yaml` first. A plugin with only the marker is still accepted.
 - An icon name on a bulk action, a list toolbar button or a form tab is checked at boot: an unknown name stops the start with the nearest names, as a menu or settings icon does.
 - On a narrow window a form's buttons stack at full width, and a table that scrolls sideways fades at the edge that has more.
 - A list row's pencil is grey and turns orange under the pointer; a link in a table cell is highlighted under the pointer, with no underline.

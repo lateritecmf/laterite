@@ -341,7 +341,13 @@ mod tests {
         .unwrap();
         let plugin_dir = plugin.path().join("site-plugin");
         let cargo = fs::read_to_string(plugin_dir.join("Cargo.toml")).unwrap();
-        assert!(cargo.contains("static = true"), "{cargo}");
+        let manifest = fs::read_to_string(plugin_dir.join("plugin.yaml")).unwrap();
+        assert!(
+            manifest.contains("code: acme.site\nname: Site\n"),
+            "{manifest}"
+        );
+        assert!(manifest.contains("static: true"), "{manifest}");
+        assert!(!cargo.contains("metadata.laterite"), "{cargo}");
         for shared in ["\nsqlx", "\nsea-query", "\nserde_json", "\nminijinja"] {
             assert!(
                 !cargo.contains(shared),
@@ -349,7 +355,8 @@ mod tests {
             );
         }
         let lib = fs::read_to_string(plugin_dir.join("src/lib.rs")).unwrap();
-        assert!(lib.contains("fn supports_static(&self) -> bool"), "{lib}");
+        assert!(lib.contains("laterite_core::manifest!()"), "{lib}");
+        assert!(!lib.contains("supports_static"), "{lib}");
         assert!(
             cargo.contains(&format!("laterite-core = \"{}\"", framework_requirement())),
             "{cargo}"
@@ -460,8 +467,8 @@ pub struct MakePluginArgs {
     /// Scaffold the admin half (descriptors, screens, settings).
     #[arg(long)]
     pub(crate) admin: bool,
-    /// Declare that the plugin builds into a static website (`static = true`
-    /// in its marker).
+    /// Declare that the plugin builds into a static website (`static: true`
+    /// in its plugin.yaml).
     #[arg(long)]
     pub(crate) r#static: bool,
 }
@@ -504,14 +511,12 @@ pub fn run_plugin(args: MakePluginArgs) -> Result<()> {
     // never wanted; `make:resource` creates those the moment there is something
     // to put in them.
     fs::create_dir_all(root.join("src"))?;
+    write(&root.join("Cargo.toml"), &plugin_cargo(&crate_name))?;
     write(
-        &root.join("Cargo.toml"),
-        &plugin_cargo(&crate_name, &args.id, args.r#static),
+        &root.join(crate::plugin::MANIFEST_FILE),
+        &plugin_manifest(&args.id, name, args.r#static),
     )?;
-    write(
-        &root.join("src/lib.rs"),
-        &plugin_lib(&args.id, args.admin, args.r#static),
-    )?;
+    write(&root.join("src/lib.rs"), &plugin_lib(&args.id, args.admin))?;
     write(&root.join(".gitignore"), "/target\n")?;
     if args.admin {
         fs::create_dir_all(root.join("src/admin"))?;
@@ -535,9 +540,22 @@ fn write(path: &Path, contents: &str) -> Result<()> {
     fs::write(path, contents).with_context(|| format!("writing {}", path.display()))
 }
 
-fn plugin_cargo(crate_name: &str, id: &str, static_site: bool) -> String {
+/// The plugin's `plugin.yaml`: what it is, by a name made from its id.
+fn plugin_manifest(id: &str, name: &str, static_site: bool) -> String {
+    let mut label = name.replace('_', " ");
+    if let Some(first) = label.get_mut(0..1) {
+        first.make_ascii_uppercase();
+    }
+    let static_line = if static_site { "static: true\n" } else { "" };
+    format!(
+        "# What this plugin is. Its permissions, menu entries and settings screens\n\
+         # are declared here too, under `permissions`, `navigation` and `settings`.\n\
+         code: {id}\nname: {label}\ndescription: A Laterite plugin\n{static_line}"
+    )
+}
+
+fn plugin_cargo(crate_name: &str) -> String {
     let req = framework_requirement();
-    let static_line = if static_site { "static = true\n" } else { "" };
     format!(
         r#"[package]
 name = "{crate_name}"
@@ -546,12 +564,6 @@ description = "A Laterite plugin"
 edition = "2021"
 license = "MIT OR Apache-2.0"
 
-# Marks this crate as a Laterite plugin and names the module it registers, so a
-# tool can tell what it is without building it. Which Laterite it supports is
-# stated by the dependency requirement below, never repeated here.
-[package.metadata.laterite]
-plugin = "{id}"
-{static_line}
 [dependencies]
 # Version-only, so this manifest does not depend on where the crate sits. An
 # application building against a local framework checkout resolves these through
@@ -570,7 +582,7 @@ tokio = {{ version = "1", features = ["macros", "rt-multi-thread"] }}
     )
 }
 
-fn plugin_lib(id: &str, admin: bool, static_site: bool) -> String {
+fn plugin_lib(id: &str, admin: bool) -> String {
     let admin_mod = if admin { "mod admin;\n\n" } else { "" };
     let register = if admin {
         "\n    fn register(&self, registry: &mut Registry) {\n        \
@@ -581,17 +593,11 @@ fn plugin_lib(id: &str, admin: bool, static_site: bool) -> String {
         ""
     };
     let registry_import = if admin { ", Registry" } else { "" };
-    let static_impl = if static_site {
-        "\n    /// Builds into a static website: its tables are read at build time\n    \
-         /// and its records live in the site's files.\n    \
-         fn supports_static(&self) -> bool {\n        true\n    }\n"
-    } else {
-        ""
-    };
     format!(
         r#"//! A Laterite plugin.
 
-{admin_mod}use laterite_core::{{MigrationSet, Module, ModuleId{registry_import}}};
+{admin_mod}use laterite_core::manifest::Manifest;
+use laterite_core::{{MigrationSet, Module, ModuleId{registry_import}}};
 
 /// Every plugin exposes `module()` at its crate root, which is what the
 /// generated plugin manifest calls. One behind a feature, or in a submodule,
@@ -600,11 +606,21 @@ pub fn module() -> Box<dyn Module> {{
     Box::new(Plugin)
 }}
 
+/// What `plugin.yaml` declares: the id, the name, what the plugin needs, and
+/// its permissions, menu entries and settings screens.
+fn manifest() -> &'static Manifest {{
+    laterite_core::manifest!()
+}}
+
 pub struct Plugin;
 
 impl Module for Plugin {{
     fn id(&self) -> ModuleId {{
-        ModuleId::new("{id}")
+        manifest().id()
+    }}
+
+    fn manifest(&self) -> Option<&'static Manifest> {{
+        Some(manifest())
     }}
 
     /// None yet. `lat make:resource` creates `src/migrations/` with the first
@@ -612,7 +628,7 @@ impl Module for Plugin {{
     fn migrations(&self) -> MigrationSet {{
         MigrationSet::new("{id}", Vec::new())
     }}
-{static_impl}{register}}}
+{register}}}
 "#
     )
 }

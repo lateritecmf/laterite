@@ -1817,8 +1817,10 @@ mod tests {
 
         let plugin = dir.join("plugins/site-plugin");
         let cargo = fs::read_to_string(plugin.join("Cargo.toml")).unwrap();
-        assert!(cargo.contains("plugin = \"acme_blog.site\""), "{cargo}");
-        assert!(cargo.contains("static = true"), "{cargo}");
+        assert!(!cargo.contains("metadata.laterite"), "{cargo}");
+        let manifest = fs::read_to_string(plugin.join("plugin.yaml")).unwrap();
+        assert!(manifest.contains("code: acme_blog.site"), "{manifest}");
+        assert!(manifest.contains("static: true"), "{manifest}");
         let list = fs::read_to_string(dir.join("plugins/plugins.toml")).unwrap();
         assert!(list.contains("site-plugin"), "{list}");
         let admin = fs::read_to_string(plugin.join("src/admin/post.rs")).unwrap();

@@ -21,7 +21,7 @@ A checkout outside the project is linked into `plugins/`, not copied. `--as
 
 A plugin added from a git URL is vendored: its files are copied in without their `.git` folder, and `source` in the list records the URL.
 
-In a static website (see [Static Website](../getting-started/static-website.md)) the first `lat plugin add` writes the site's Cargo project, and only a plugin whose marker says `static = true` is accepted.
+In a static website (see [Static Website](../getting-started/static-website.md)) the first `lat plugin add` writes the site's Cargo project, and only a plugin whose `plugin.yaml` says `static: true` is accepted.
 
 ## Edit the list
 

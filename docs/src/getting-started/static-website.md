@@ -203,15 +203,15 @@ lat new "Acme" --static --plugin ../discovery-plugin
 The first plugin gives the site a Cargo project (`Cargo.toml`, `src/main.rs`,
 `plugins/`); `lat serve` and `lat theme build` run that binary from then on,
 and the plugin takes part in the build. A plugin a static website can use
-declares it in its manifest:
+declares it in its `plugin.yaml`:
 
-```toml
-[package.metadata.laterite]
-plugin = "rainmill.discovery"
-static = true
+```yaml
+code: rainmill.discovery
+name: Discovery
+static: true
 ```
 
-A plugin without `static = true` is refused at install; one whose module
+A plugin without `static: true` is refused at install; one whose module
 answers `supports_static` false stops the build, by name. A plugin's
 definitions live under `plugins/<module id>/`:
 

@@ -16,12 +16,16 @@ Argument | Description
 
 ## Mark the crate
 
-Name its module, and declare the framework by version:
+Name its module in `plugin.yaml` (see [The Plugin Manifest](manifest.md)):
+
+```yaml
+code: acme.blog
+name: Blog
+```
+
+Declare the framework by version in `Cargo.toml`:
 
 ```toml
-[package.metadata.laterite]
-plugin = "acme.blog"
-
 [dependencies]
 laterite-core = "0.12"
 laterite-admin = "0.12"

@@ -179,9 +179,10 @@ pub trait Module: Send + Sync + 'static {
 
     /// Whether this module works in a static project: no admin panel, no
     /// request, a build instead of a server. A static project refuses to
-    /// install a module that answers `false`. Default: `false`.
+    /// install a module that answers `false`. Default: the manifest's
+    /// `static`, or `false`.
     fn supports_static(&self) -> bool {
-        false
+        self.manifest().is_some_and(|m| m.static_site)
     }
 
     /// Reads the module's definitions from the project's files into the

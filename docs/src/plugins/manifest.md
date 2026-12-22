@@ -25,6 +25,7 @@ Key | Description
 `icon` | A name from the [icon set](../reference/icons.md)
 `homepage` | Where the plugin lives on the web
 `license` | An SPDX expression
+`static` | `true` for a plugin that works in a [static website](../getting-started/static-website.md)
 `requires.plugins` | The plugins that load before this one, by code
 `requires.framework` | The framework versions it works with
 `requires.database` | Database capabilities it cannot load without
@@ -52,7 +53,7 @@ impl Module for Plugin {
 }
 ```
 
-`requires()`, `requires_db_capabilities()`, `optional_db_capabilities()` and `about()` answer from the manifest. The version in `about()` is the crate's.
+`requires()`, `requires_db_capabilities()`, `optional_db_capabilities()`, `supports_static()` and `about()` answer from the manifest. The version in `about()` is the crate's.
 
 ## Declare permissions
 

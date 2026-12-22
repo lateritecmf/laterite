@@ -248,6 +248,49 @@ struct LateriteMetadata {
     static_site: bool,
 }
 
+/// The file a plugin declares itself in, beside its `Cargo.toml`.
+pub const MANIFEST_FILE: &str = "plugin.yaml";
+
+/// What a crate declares about itself as a plugin, from its `plugin.yaml` or,
+/// for a plugin not moved to one yet, its `Cargo.toml` marker.
+struct Declared {
+    plugin: String,
+    static_site: bool,
+}
+
+/// Reads what the crate in `crate_dir` declares. `None` for a crate that is
+/// not a plugin; an error for a `plugin.yaml` that does not read, or one that
+/// names another module than the marker beside it.
+fn declared(crate_dir: &Path, cargo: &CargoManifest) -> Result<Option<Declared>> {
+    let marker = cargo
+        .package
+        .metadata
+        .as_ref()
+        .and_then(|m| m.laterite.as_ref());
+    let file = crate_dir.join(MANIFEST_FILE);
+    if !file.is_file() {
+        return Ok(marker.map(|m| Declared {
+            plugin: m.plugin.clone(),
+            static_site: m.static_site,
+        }));
+    }
+    let text = fs::read_to_string(&file).with_context(|| format!("reading {}", file.display()))?;
+    let manifest = laterite_core::manifest::Manifest::parse(&text, "")
+        .map_err(|e| anyhow::anyhow!("{}: {e}", file.display()))?;
+    if let Some(marker) = marker.filter(|m| m.plugin != manifest.code) {
+        bail!(
+            "{} says `code: {}` and its Cargo.toml marker says `{}`; remove the marker",
+            file.display(),
+            manifest.code,
+            marker.plugin
+        );
+    }
+    Ok(Some(Declared {
+        plugin: manifest.code.clone(),
+        static_site: manifest.static_site,
+    }))
+}
+
 #[derive(Deserialize)]
 struct Workspace {
     #[serde(default)]
@@ -379,26 +422,27 @@ fn app_framework_version(root: &Path) -> Option<semver::Version> {
 /// dependency resolution failure, neither of which names the actual problem.
 /// Boot stays the backstop; this is the earlier, friendlier gate, matching how
 /// a plugin's database capabilities are checked.
-fn check_compatible(root: &Path, manifest: &CargoManifest, crate_name: &str) -> Result<String> {
-    let Some(declared) = manifest
-        .package
-        .metadata
-        .as_ref()
-        .and_then(|m| m.laterite.as_ref())
-    else {
+fn check_compatible(
+    root: &Path,
+    crate_dir: &Path,
+    manifest: &CargoManifest,
+    crate_name: &str,
+) -> Result<String> {
+    let Some(declared) = declared(crate_dir, manifest)? else {
         bail!(
-            "{crate_name} is not a Laterite plugin: its Cargo.toml has no \
-             [package.metadata.laterite] section.\n\
+            "{crate_name} is not a Laterite plugin: it has no {MANIFEST_FILE} beside its \
+             Cargo.toml.\n\
              A plugin declares the module id it registers there:\n\n    \
-             [package.metadata.laterite]\n    plugin = \"vendor.package\""
+             code: vendor.package\n    name: Its name"
         );
     };
 
     if is_static_site(root) && !declared.static_site {
         bail!(
-            "{crate_name} does not support a static website: its marker lacks `static = true`.\n\
+            "{crate_name} does not support a static website: its {MANIFEST_FILE} lacks \
+             `static: true`.\n\
              A plugin that builds statically declares it:\n\n    \
-             [package.metadata.laterite]\n    plugin = \"{}\"\n    static = true",
+             code: {}\n    static: true",
             declared.plugin
         );
     }
@@ -416,7 +460,7 @@ fn check_compatible(root: &Path, manifest: &CargoManifest, crate_name: &str) -> 
             );
         }
     }
-    Ok(declared.plugin.clone())
+    Ok(declared.plugin)
 }
 
 // ---------------------------------------------------------------- the list
@@ -631,7 +675,7 @@ fn finish_add(root: &Path, dir: &Path, entry: &Entry, existing: &[Entry]) -> Res
         return Ok(());
     }
     refuse_duplicate(dir, existing, &crate_name)?;
-    let module_id = check_compatible(root, &parsed, &crate_name)?;
+    let module_id = check_compatible(root, &dir.join(&entry.path), &parsed, &crate_name)?;
 
     let mut entries = existing.to_vec();
     entries.push(entry.clone());
@@ -722,12 +766,8 @@ fn remove(root: &Path, name: &str, delete: bool) -> Result<()> {
 
 /// The module id a crate declares in its plugin marker, if it has one.
 pub fn declared_module(crate_dir: &Path) -> Option<String> {
-    read_manifest(&crate_dir.join("Cargo.toml"))
-        .ok()?
-        .package
-        .metadata?
-        .laterite
-        .map(|m| m.plugin)
+    let cargo = read_manifest(&crate_dir.join("Cargo.toml")).ok()?;
+    declared(crate_dir, &cargo).ok()?.map(|d| d.plugin)
 }
 
 /// Reports where a plugin departs from the expected layout.
@@ -768,15 +808,16 @@ fn check(root: &Path) -> Result<()> {
                 "no src/lib.rs, so there is no crate root to expose module() from".to_string(),
             );
         }
-        let manifest = at.join("Cargo.toml");
-        if read_manifest(&manifest)
-            .ok()
-            .and_then(|m| m.package.metadata.and_then(|meta| meta.laterite))
-            .is_none()
-        {
-            notes.push(
-                "no [package.metadata.laterite] marker naming the module it registers".to_string(),
-            );
+        if !at.join(MANIFEST_FILE).is_file() {
+            notes.push(format!(
+                "no {MANIFEST_FILE} naming the module it registers; the Cargo.toml marker is \
+                 read until it has one"
+            ));
+        }
+        // A manifest that does not read is not a matter of taste.
+        let cargo = read_manifest(&at.join("Cargo.toml"))?;
+        if declared(&at, &cargo)?.is_none() {
+            notes.push(format!("no {MANIFEST_FILE} and no Cargo.toml marker"));
         }
 
         if notes.is_empty() {
@@ -1551,12 +1592,49 @@ mod tests {
         let app = app();
         write_crate(app.path(), "rando", "totally-not-a-plugin", None, None);
         let manifest = manifest_of(app.path(), "rando");
-        let err = check_compatible(app.path(), &manifest, "totally-not-a-plugin")
-            .unwrap_err()
-            .to_string();
+        let err = check_compatible(
+            app.path(),
+            &app.path().join(PLUGINS_DIR).join("rando"),
+            &manifest,
+            "totally-not-a-plugin",
+        )
+        .unwrap_err()
+        .to_string();
         assert!(err.contains("not a Laterite plugin"), "{err}");
         // And says how to become one.
-        assert!(err.contains("[package.metadata.laterite]"), "{err}");
+        assert!(err.contains("plugin.yaml"), "{err}");
+    }
+
+    #[test]
+    fn a_plugin_yaml_names_the_module_and_outranks_no_marker() {
+        let app = app();
+        write_crate(app.path(), "p", "acme-blog", None, None);
+        let dir = app.path().join(PLUGINS_DIR).join("p");
+        fs::write(dir.join(MANIFEST_FILE), "code: acme.blog\nname: Blog\n").unwrap();
+        let manifest = manifest_of(app.path(), "p");
+        assert_eq!(
+            check_compatible(app.path(), &dir, &manifest, "acme-blog").unwrap(),
+            "acme.blog"
+        );
+        assert_eq!(declared_module(&dir).as_deref(), Some("acme.blog"));
+    }
+
+    #[test]
+    fn a_plugin_yaml_that_is_wrong_or_disagrees_is_refused() {
+        let app = app();
+        write_crate(app.path(), "p", "acme-blog", Some("acme.journal"), None);
+        let dir = app.path().join(PLUGINS_DIR).join("p");
+        let manifest = manifest_of(app.path(), "p");
+        fs::write(dir.join(MANIFEST_FILE), "code: acme.blog\nname: Blog\n").unwrap();
+        let err = check_compatible(app.path(), &dir, &manifest, "acme-blog")
+            .unwrap_err()
+            .to_string();
+        assert!(err.contains("remove the marker"), "{err}");
+        fs::write(dir.join(MANIFEST_FILE), "code: Blog\nname: Blog\n").unwrap();
+        let err = check_compatible(app.path(), &dir, &manifest, "acme-blog")
+            .unwrap_err()
+            .to_string();
+        assert!(err.contains("vendor.package"), "{err}");
     }
 
     #[test]
@@ -1565,7 +1643,13 @@ mod tests {
         write_crate(app.path(), "p", "acme-blog", Some("acme.blog"), None);
         let manifest = manifest_of(app.path(), "p");
         assert_eq!(
-            check_compatible(app.path(), &manifest, "acme-blog").unwrap(),
+            check_compatible(
+                app.path(),
+                &app.path().join(PLUGINS_DIR).join("p"),
+                &manifest,
+                "acme-blog"
+            )
+            .unwrap(),
             "acme.blog"
         );
     }
@@ -1578,9 +1662,14 @@ mod tests {
         write_app(app.path(), "0.7");
         write_crate(app.path(), "old", "acme-old", Some("acme.old"), Some("0.5"));
         let manifest = manifest_of(app.path(), "old");
-        let err = check_compatible(app.path(), &manifest, "acme-old")
-            .unwrap_err()
-            .to_string();
+        let err = check_compatible(
+            app.path(),
+            &app.path().join(PLUGINS_DIR).join("old"),
+            &manifest,
+            "acme-old",
+        )
+        .unwrap_err()
+        .to_string();
         assert!(err.contains("0.5"), "{err}");
         assert!(err.contains("0.7"), "{err}");
     }
@@ -1591,7 +1680,13 @@ mod tests {
         write_app(app.path(), "0.5");
         write_crate(app.path(), "ok", "acme-ok", Some("acme.ok"), Some("0.5"));
         let manifest = manifest_of(app.path(), "ok");
-        assert!(check_compatible(app.path(), &manifest, "acme-ok").is_ok());
+        assert!(check_compatible(
+            app.path(),
+            &app.path().join(PLUGINS_DIR).join("ok"),
+            &manifest,
+            "acme-ok"
+        )
+        .is_ok());
     }
 
     /// A plugin developed against a local checkout names no version, so there is
@@ -1602,7 +1697,13 @@ mod tests {
         write_app(app.path(), "0.5");
         write_crate(app.path(), "dev", "acme-dev", Some("acme.dev"), None);
         let manifest = manifest_of(app.path(), "dev");
-        assert!(check_compatible(app.path(), &manifest, "acme-dev").is_ok());
+        assert!(check_compatible(
+            app.path(),
+            &app.path().join(PLUGINS_DIR).join("dev"),
+            &manifest,
+            "acme-dev"
+        )
+        .is_ok());
     }
 
     /// Development mode: the application points at a framework checkout, so the
