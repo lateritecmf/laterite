@@ -1,0 +1,270 @@
+//! A plugin's manifest: the `plugin.yaml` beside its `Cargo.toml`.
+//!
+//! The manifest is where a plugin says what it is: its code, its name, who
+//! wrote it, and what it needs. It is embedded when the plugin compiles and
+//! read once, so a plugin's identity and requirements are written in one
+//! place and its [`Module`](crate::Module) answers from it.
+//!
+//! ```yaml
+//! code: acme.blog
+//! name: Blog
+//! description: Posts and categories.
+//! author: Acme
+//! icon: newspaper
+//! requires:
+//!   plugins: [acme.media]
+//!   database: [pg_trgm]
+//! ```
+//!
+//! ```rust,ignore
+//! use laterite_core::{manifest::Manifest, Module, ModuleId};
+//!
+//! fn manifest() -> &'static Manifest {
+//!     laterite_core::manifest!()
+//! }
+//!
+//! impl Module for Plugin {
+//!     fn id(&self) -> ModuleId {
+//!         manifest().id()
+//!     }
+//!     fn manifest(&self) -> Option<&'static Manifest> {
+//!         Some(manifest())
+//!     }
+//! }
+//! ```
+//!
+//! The `permissions`, `navigation` and `settings` sections are the admin
+//! panel's to read; this crate keeps them as written.
+
+use serde::Deserialize;
+
+use crate::module::{Capability, ModuleAbout, ModuleId};
+
+/// What a plugin's `plugin.yaml` declares.
+#[derive(Debug, Clone, Deserialize)]
+#[serde(deny_unknown_fields)]
+#[non_exhaustive]
+pub struct Manifest {
+    /// The plugin's identity, a lowercase `vendor.package` code.
+    pub code: String,
+    /// The name a person reads.
+    pub name: String,
+    /// One line on what the plugin does.
+    #[serde(default)]
+    pub description: String,
+    /// Who wrote it.
+    #[serde(default)]
+    pub author: String,
+    /// An icon name from the icon set.
+    #[serde(default)]
+    pub icon: Option<String>,
+    /// Where the plugin lives on the web.
+    #[serde(default)]
+    pub homepage: Option<String>,
+    /// The licence it is under, as an SPDX expression.
+    #[serde(default)]
+    pub license: Option<String>,
+    /// What the plugin needs.
+    #[serde(default)]
+    pub requires: Requires,
+    /// The permissions it declares, as written, by code.
+    #[serde(default)]
+    pub permissions: serde_json::Value,
+    /// The menu entries it declares, as written, by key.
+    #[serde(default)]
+    pub navigation: serde_json::Value,
+    /// The settings screens it declares, as written, by code.
+    #[serde(default)]
+    pub settings: serde_json::Value,
+    /// The version of the crate the manifest was compiled into.
+    #[serde(skip)]
+    pub version: String,
+    #[serde(skip)]
+    id: Option<ModuleId>,
+    #[serde(skip)]
+    plugins: &'static [ModuleId],
+    #[serde(skip)]
+    database: &'static [Capability],
+    #[serde(skip)]
+    database_optional: &'static [Capability],
+}
+
+/// What a plugin needs before it can load.
+#[derive(Debug, Clone, Default, Deserialize)]
+#[serde(deny_unknown_fields, default)]
+#[non_exhaustive]
+pub struct Requires {
+    /// The plugins that load before this one, by code.
+    pub plugins: Vec<String>,
+    /// The framework versions it works with, as a version requirement
+    /// (`"0.13"`).
+    pub framework: Option<String>,
+    /// Database capabilities it cannot work without.
+    pub database: Vec<String>,
+    /// Database capabilities it uses when present.
+    pub database_optional: Vec<String>,
+}
+
+/// Whether `code` is a lowercase `vendor.package` code: two parts of
+/// lowercase letters, digits and underscores, each starting with a letter.
+pub fn is_code(code: &str) -> bool {
+    let part = |p: &str| {
+        p.starts_with(|c: char| c.is_ascii_lowercase())
+            && p.chars()
+                .all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '_')
+    };
+    matches!(code.split_once('.'), Some((vendor, package)) if part(vendor) && part(package))
+}
+
+fn keep(text: &str) -> &'static str {
+    Box::leak(text.to_string().into_boxed_str())
+}
+
+impl Manifest {
+    /// Reads a manifest from the text of a `plugin.yaml`, compiled into a
+    /// crate at `version`. The error says what is wrong, without the file's
+    /// name.
+    ///
+    /// A manifest is read once for the life of the process: its codes are
+    /// kept for good, as a [`ModuleId`] must be.
+    pub fn parse(text: &str, version: &str) -> Result<Self, String> {
+        let mut manifest: Manifest = crate::yaml::from_str(text).map_err(|e| e.to_string())?;
+        if !is_code(&manifest.code) {
+            return Err(format!(
+                "`code: {}` is not a lowercase vendor.package code",
+                manifest.code
+            ));
+        }
+        if manifest.name.trim().is_empty() {
+            return Err("`name` is empty".to_string());
+        }
+        if let Some(bad) = manifest.requires.plugins.iter().find(|p| !is_code(p)) {
+            return Err(format!(
+                "`requires.plugins` names `{bad}`, which is not a vendor.package code"
+            ));
+        }
+        if manifest.requires.plugins.contains(&manifest.code) {
+            return Err("`requires.plugins` names the plugin itself".to_string());
+        }
+        for (section, value) in [
+            ("permissions", &manifest.permissions),
+            ("navigation", &manifest.navigation),
+            ("settings", &manifest.settings),
+        ] {
+            if !(value.is_null() || value.is_object()) {
+                return Err(format!("`{section}` is not a map"));
+            }
+        }
+        let caps = |names: &[String]| -> &'static [Capability] {
+            Vec::leak(names.iter().map(|n| Capability::new(keep(n))).collect())
+        };
+        manifest.id = Some(ModuleId::new(keep(&manifest.code)));
+        manifest.plugins = Vec::leak(
+            manifest
+                .requires
+                .plugins
+                .iter()
+                .map(|p| ModuleId::new(keep(p)))
+                .collect(),
+        );
+        manifest.database = caps(&manifest.requires.database);
+        manifest.database_optional = caps(&manifest.requires.database_optional);
+        manifest.version = version.to_string();
+        Ok(manifest)
+    }
+
+    /// The plugin's identity.
+    pub fn id(&self) -> ModuleId {
+        self.id.expect("a manifest is made by Manifest::parse")
+    }
+
+    /// The plugins that load before this one.
+    pub fn plugins(&self) -> &'static [ModuleId] {
+        self.plugins
+    }
+
+    /// The database capabilities the plugin cannot work without.
+    pub fn database(&self) -> &'static [Capability] {
+        self.database
+    }
+
+    /// The database capabilities the plugin uses when present.
+    pub fn database_optional(&self) -> &'static [Capability] {
+        self.database_optional
+    }
+
+    /// The plugin's name, description and version, for the screens that list
+    /// plugins.
+    pub fn about(&self) -> ModuleAbout {
+        ModuleAbout::new(self.name.clone(), self.description.clone()).version(self.version.clone())
+    }
+}
+
+/// The manifest of the crate this is written in: its `plugin.yaml`, embedded
+/// at compile time and read on first use.
+///
+/// A missing file fails the build. A file that does not read stops the
+/// process at first use, naming the crate and what is wrong.
+#[macro_export]
+macro_rules! manifest {
+    () => {{
+        static MANIFEST: ::std::sync::LazyLock<$crate::manifest::Manifest> =
+            ::std::sync::LazyLock::new(|| {
+                $crate::manifest::Manifest::parse(
+                    ::std::include_str!(::std::concat!(
+                        ::std::env!("CARGO_MANIFEST_DIR"),
+                        "/plugin.yaml"
+                    )),
+                    ::std::env!("CARGO_PKG_VERSION"),
+                )
+                .unwrap_or_else(|e| {
+                    ::std::panic!("{}: plugin.yaml: {e}", ::std::env!("CARGO_PKG_NAME"))
+                })
+            });
+        &*MANIFEST
+    }};
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const FULL: &str = "code: acme.blog\nname: Blog\ndescription: Posts.\nauthor: Acme\n\
+        icon: newspaper\nrequires:\n  plugins: [acme.media]\n  framework: '0.13'\n  \
+        database: [pg_trgm]\npermissions:\n  acme.blog.manage: { label: Manage the blog }\n";
+
+    #[test]
+    fn a_manifest_gives_the_identity_and_what_it_needs() {
+        let manifest = Manifest::parse(FULL, "1.2.0").unwrap();
+        assert_eq!(manifest.id().as_str(), "acme.blog");
+        assert_eq!(manifest.plugins(), [ModuleId::new("acme.media")]);
+        assert_eq!(manifest.database(), [Capability::new("pg_trgm")]);
+        assert!(manifest.database_optional().is_empty());
+        let about = manifest.about();
+        assert_eq!(
+            (about.name.as_str(), about.version.as_str()),
+            ("Blog", "1.2.0")
+        );
+        assert!(manifest.permissions.is_object() && manifest.navigation.is_null());
+    }
+
+    #[test]
+    fn a_manifest_that_is_wrong_says_what_is_wrong() {
+        let parse = |text: &str| Manifest::parse(text, "1.0.0").unwrap_err();
+        assert!(parse("code: Blog\nname: Blog\n").contains("vendor.package"));
+        assert!(parse("code: acme.blog\nname: ' '\n").contains("`name` is empty"));
+        assert!(parse("code: acme.blog\nname: Blog\ncolour: red\n").contains("colour"));
+        let own = "code: acme.blog\nname: Blog\nrequires: { plugins: [acme.blog] }\n";
+        assert!(parse(own).contains("the plugin itself"));
+        let list = "code: acme.blog\nname: Blog\npermissions: [a]\n";
+        assert!(parse(list).contains("`permissions` is not a map"));
+    }
+
+    #[test]
+    fn the_macro_reads_the_crates_own_file() {
+        // This crate has no plugin.yaml, so the macro is exercised by the
+        // admin crate's test plugin; here only the code check is.
+        assert!(is_code("acme.blog_2") && !is_code("acme") && !is_code("acme.Blog"));
+        assert!(!is_code("acme.blog.posts") && !is_code("9acme.blog"));
+    }
+}

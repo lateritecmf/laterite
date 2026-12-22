@@ -318,7 +318,7 @@ pub fn from_yaml(yaml: &str, source: &str) -> Result<Resource, DescriptorError> 
 /// ```
 #[derive(Debug, Deserialize)]
 #[serde(deny_unknown_fields)]
-struct SettingsFile {
+pub(crate) struct SettingsFile {
     /// The model's `SettingsModel::CODE`.
     code: String,
     label: Text,
@@ -359,6 +359,14 @@ pub fn settings_from_yaml(
         source: source.to_string(),
         message: e.to_string(),
     })?;
+    settings_from_file(file, source)
+}
+
+/// Builds the settings screen a read file describes.
+pub(crate) fn settings_from_file(
+    file: SettingsFile,
+    source: &str,
+) -> Result<crate::settings::SettingsItem, DescriptorError> {
     let fields = crate::field::builtin_registry();
     let mut entries = file.fields;
     for field in &mut entries {

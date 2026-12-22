@@ -29,6 +29,7 @@ versions follow [Semantic Versioning](https://semver.org/) as Cargo reads it: be
 
 ### Added
 
+- A plugin's `plugin.yaml`, read with `laterite_core::manifest!()` and returned from `Module::manifest`: its id, name, requirements, permissions, menu entries and settings screens in one file. See the Plugin Manifest guide.
 - A list's `messages.none_deleted` is said when a delete removed nothing. A permanent delete whose ticked records were already gone now says so; it said nothing before.
 - `ui::RowActions` renders the cell that ends a hand-built table row: the pencil (`edit`), the eye for a read-only page (`view`), or only the icon links given (`new`).
 - A `title` attribute anywhere in the admin shows as the standard tooltip.

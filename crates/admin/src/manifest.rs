@@ -1,0 +1,232 @@
+//! What a plugin's `plugin.yaml` adds to the admin panel: its permissions,
+//! its menu entries and its settings screens.
+//!
+//! ```yaml
+//! permissions:
+//!   acme.blog.manage:
+//!     label: Manage the blog
+//!     roles: [editor]
+//! navigation:
+//!   acme.blog:
+//!     label: Blog
+//!     icon: newspaper
+//!     path: /posts
+//!     permission: acme.blog.manage
+//! settings:
+//!   acme.blog:
+//!     label: Blog
+//!     category: Content
+//!     permission: acme.blog.manage
+//!     fields:
+//!       posts_per_page: { type: number }
+//! ```
+//!
+//! The file is where these are declared. A plugin's code may register more of
+//! each (an entry worked out at boot, say), and never the same one: a code or
+//! key in both places stops the plugin with a message naming it.
+
+use laterite_core::manifest::Manifest;
+use laterite_core::{ModuleId, Registry, Text};
+use serde::Deserialize;
+
+use crate::nav::NavItem;
+use crate::settings::SettingsItem;
+use crate::{AdminRegistry, Permission};
+
+/// One permission as the manifest writes it, under its code.
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct PermissionEntry {
+    label: Text,
+    /// The heading it sorts under in the role editor. Default: the plugin's
+    /// name.
+    #[serde(default)]
+    group: Option<Text>,
+    /// The built-in roles that hold it. Default: the administrator role.
+    #[serde(default)]
+    roles: Vec<String>,
+    #[serde(default)]
+    renamed_from: Vec<String>,
+    #[serde(default)]
+    order: i32,
+    #[serde(default)]
+    comment: Option<Text>,
+}
+
+/// The entries of one section, each with the name it is written under.
+fn entries(
+    section: &str,
+    value: &serde_json::Value,
+) -> Vec<(String, serde_json::Map<String, serde_json::Value>)> {
+    let Some(map) = value.as_object() else {
+        return Vec::new();
+    };
+    map.iter()
+        .map(|(name, entry)| match entry {
+            serde_json::Value::Object(fields) => (name.clone(), fields.clone()),
+            serde_json::Value::Null => (name.clone(), serde_json::Map::new()),
+            _ => panic!("`{section}.{name}` is not a map"),
+        })
+        .collect()
+}
+
+/// Who already registered something the manifest also declares.
+fn taken(what: &str, name: &str, by: ModuleId, plugin: ModuleId) -> String {
+    if by == plugin {
+        format!(
+            "the {what} `{name}` is also registered in the plugin's code; declare it in one place"
+        )
+    } else {
+        format!("the {what} `{name}` is already registered by `{by}`")
+    }
+}
+
+/// Adds what `manifest` declares to the registry, on behalf of `plugin`.
+///
+/// Refuses a manifest written for another plugin, an entry that does not
+/// read, and a permission, menu key or settings code something has already
+/// registered.
+pub(crate) fn contribute(
+    manifest: &Manifest,
+    plugin: ModuleId,
+    registry: &mut Registry,
+) -> Result<(), String> {
+    if manifest.id() != plugin {
+        return Err(format!(
+            "`code: {}` is not the plugin's id `{plugin}`",
+            manifest.code
+        ));
+    }
+    let wrong =
+        |section: &str, name: &str, e: serde_json::Error| format!("`{section}.{name}`: {e}");
+
+    for (code, fields) in entries("permissions", &manifest.permissions) {
+        let entry: PermissionEntry =
+            serde_json::from_value(fields.into()).map_err(|e| wrong("permissions", &code, e))?;
+        if let Some(by) = registry
+            .contributions::<Permission>()
+            .iter()
+            .find(|c| c.item.code == code)
+            .map(|c| c.owner)
+        {
+            return Err(taken("permission", &code, by, plugin));
+        }
+        let group = entry
+            .group
+            .unwrap_or_else(|| Text::new(manifest.name.clone()));
+        let mut permission = Permission::new(code, entry.label, group)
+            .order(entry.order)
+            .renamed_from(entry.renamed_from);
+        if !entry.roles.is_empty() {
+            permission = permission.roles(entry.roles);
+        }
+        if let Some(comment) = entry.comment {
+            permission = permission.comment(comment);
+        }
+        registry.add_permission(permission);
+    }
+
+    for (key, mut fields) in entries("navigation", &manifest.navigation) {
+        fields.insert("key".to_string(), key.clone().into());
+        let item: NavItem =
+            serde_json::from_value(fields.into()).map_err(|e| wrong("navigation", &key, e))?;
+        if let Some(by) = registry
+            .contributions::<NavItem>()
+            .iter()
+            .find(|c| c.item.key == key)
+            .map(|c| c.owner)
+        {
+            return Err(taken("menu entry", &key, by, plugin));
+        }
+        registry.add_nav(item);
+    }
+
+    for (code, mut fields) in entries("settings", &manifest.settings) {
+        fields.insert("code".to_string(), code.clone().into());
+        let file: crate::descriptor::SettingsFile =
+            serde_json::from_value(fields.into()).map_err(|e| wrong("settings", &code, e))?;
+        let item = crate::descriptor::settings_from_file(file, "plugin.yaml")
+            .map_err(|e| format!("`settings.{code}`: {}", e.message))?;
+        if let Some(by) = registry
+            .contributions::<SettingsItem>()
+            .iter()
+            .find(|c| c.item.code == code)
+            .map(|c| c.owner)
+        {
+            return Err(taken("settings screen", &code, by, plugin));
+        }
+        registry.add_settings(item);
+    }
+    Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const PLUGIN: ModuleId = ModuleId::new("acme.blog");
+
+    fn manifest(sections: &str) -> Manifest {
+        Manifest::parse(&format!("code: acme.blog\nname: Blog\n{sections}"), "1.0.0").unwrap()
+    }
+
+    fn registry() -> Registry {
+        let mut registry = Registry::new();
+        registry.set_owner(PLUGIN);
+        registry
+    }
+
+    const SECTIONS: &str = "permissions:\n  acme.blog.manage:\n    label: Manage the blog\n    \
+        roles: [editor]\n  acme.blog.publish: { label: Publish, group: Publishing, order: 2 }\n\
+        navigation:\n  acme.blog:\n    label: Blog\n    icon: newspaper\n    path: /posts\n    \
+        permission: acme.blog.manage\nsettings:\n  acme.blog:\n    label: Blog\n    \
+        permission: acme.blog.manage\n    fields:\n      tagline: {}\n      per_page: { type: number }\n";
+
+    #[test]
+    fn a_manifest_adds_its_permissions_menu_and_settings() {
+        let mut registry = registry();
+        contribute(&manifest(SECTIONS), PLUGIN, &mut registry).unwrap();
+        let permissions = registry.items::<Permission>();
+        assert_eq!(permissions.len(), 2);
+        assert_eq!(permissions[0].code, "acme.blog.manage");
+        assert_eq!(permissions[0].group.source(), "Blog");
+        assert_eq!(permissions[0].default_roles, ["editor"]);
+        assert_eq!(permissions[1].group.source(), "Publishing");
+        let nav = registry.items::<NavItem>();
+        assert_eq!(nav[0].key, "acme.blog");
+        assert_eq!(nav[0].path.as_deref(), Some("/posts"));
+        let settings = registry.items::<SettingsItem>();
+        assert_eq!(settings[0].code, "acme.blog");
+        let names: Vec<&str> = settings[0].fields.iter().map(|f| f.name.as_str()).collect();
+        assert_eq!(
+            names,
+            ["tagline", "per_page"],
+            "fields keep the file's order"
+        );
+    }
+
+    #[test]
+    fn the_same_thing_in_the_file_and_the_code_is_refused() {
+        let mut registry = registry();
+        registry.add_permission(Permission::new("acme.blog.manage", "Manage", "Blog"));
+        let said = contribute(&manifest(SECTIONS), PLUGIN, &mut registry).unwrap_err();
+        assert!(said.contains("`acme.blog.manage` is also registered in the plugin's code"));
+
+        let mut registry = Registry::new();
+        registry.set_owner(ModuleId::new("acme.shop"));
+        registry.add_nav(NavItem::new("acme.blog", "Shop blog", "/shop-blog"));
+        registry.set_owner(PLUGIN);
+        let said = contribute(&manifest(SECTIONS), PLUGIN, &mut registry).unwrap_err();
+        assert!(said.contains("already registered by `acme.shop`"), "{said}");
+    }
+
+    #[test]
+    fn an_entry_that_does_not_read_names_itself() {
+        let typo = "permissions:\n  acme.blog.manage: { lable: Manage }\n";
+        let said = contribute(&manifest(typo), PLUGIN, &mut registry()).unwrap_err();
+        assert!(said.starts_with("`permissions.acme.blog.manage`"), "{said}");
+        let other = ModuleId::new("acme.shop");
+        let said = contribute(&manifest(""), other, &mut registry()).unwrap_err();
+        assert!(said.contains("is not the plugin's id `acme.shop`"));
+    }
+}

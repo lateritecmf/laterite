@@ -20,6 +20,7 @@ pub mod i18n;
 pub mod icons;
 pub mod listeners;
 pub mod mail;
+pub mod manifest;
 pub mod markdown;
 pub mod migration;
 pub mod model;

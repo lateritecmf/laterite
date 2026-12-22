@@ -44,6 +44,7 @@ pub(crate) mod keyed;
 pub mod list;
 mod maillog;
 mod mailtemplates;
+mod manifest;
 pub mod medialib;
 pub mod nav;
 pub mod options;

@@ -117,29 +117,37 @@ pub trait Module: Send + Sync + 'static {
 
     /// Ids of modules whose migrations and registration must run before this
     /// module's, so cross-module foreign keys and contributions resolve. Defaults
-    /// to none.
+    /// to the manifest's `requires.plugins`, or none.
     fn requires(&self) -> &'static [ModuleId] {
-        &[]
+        self.manifest().map_or(&[], |m| m.plugins())
+    }
+
+    /// The module's `plugin.yaml`, read with
+    /// [`manifest!`](crate::manifest!). A plugin has one; its requirements
+    /// and its name, description and version then come from it. Default:
+    /// none.
+    fn manifest(&self) -> Option<&'static crate::manifest::Manifest> {
+        None
     }
 
     /// Database capabilities this module cannot work without. The application
     /// refuses to boot if one is unavailable, with a clear error naming the
     /// module and capability, instead of failing deep inside a migration.
     fn requires_db_capabilities(&self) -> &'static [Capability] {
-        &[]
+        self.manifest().map_or(&[], |m| m.database())
     }
 
     /// Database capabilities this module uses when present and does without when
     /// absent. Query the boot-time [`CapabilitySet`](crate::capabilities::CapabilitySet)
     /// to gate the enhanced path (for example trigram fuzzy search).
     fn optional_db_capabilities(&self) -> &'static [Capability] {
-        &[]
+        self.manifest().map_or(&[], |m| m.database_optional())
     }
 
     /// The module's name, description and version, shown where modules are
-    /// listed. Default: none, and the list shows the id alone.
+    /// listed. Default: the manifest's, or none, and the list shows the id alone.
     fn about(&self) -> ModuleAbout {
-        ModuleAbout::default()
+        self.manifest().map(|m| m.about()).unwrap_or_default()
     }
 
     /// Contributes this module's items (resources, permissions, nav, settings,
