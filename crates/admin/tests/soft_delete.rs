@@ -269,6 +269,11 @@ async fn delete_permanently_removes_only_trashed_records() {
     // A delete that removed nothing says so, in the list's own words.
     let (_, html) = send(&app, "GET", "/admin/notes?trashed=1", &session, "").await;
     assert!(html.contains("Nothing was removed."));
+    // A restore of what is not in the trash restores nothing, and says so.
+    send(&app, "POST", "/admin/notes/restore", &session, "id=2&id=99").await;
+    let (_, html) = send(&app, "GET", "/admin/notes?trashed=1", &session, "").await;
+    assert!(html.contains("No records were restored."));
+    assert!(!html.contains("Restored 1 record"));
 
     send(&app, "POST", "/admin/notes/delete", &session, "id=1").await;
     send(&app, "POST", "/admin/notes/purge", &session, "id=1").await;

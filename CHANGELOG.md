@@ -117,6 +117,7 @@ versions follow [Semantic Versioning](https://semver.org/) as Cargo reads it: be
 
 ### Fixed
 
+- Restoring a record that is not in the trash no longer counts as a restore; the list says no records were restored.
 - A job that runs longer than `queue.retry_after_seconds` is no longer claimed and run a second time: a worker renews its claim while the job runs (`QueueDriver::touch`).
 - A list search or text filter over a number column matches by its digits; on Postgres it failed with a server error.
 - Accessibility: a field's help and errors are tied to its control (`aria-describedby`, `aria-invalid`), table headers carry a scope, the menus are named regions, and input borders, links on the page background and subtle text meet their contrast minimums in both modes.

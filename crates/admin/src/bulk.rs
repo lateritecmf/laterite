@@ -575,7 +575,12 @@ pub(crate) async fn delete_handler(
             stamp_selected(&state.db, &state.cache, &ctx, &ids, &actor, true).await
         }
         Action::Delete => delete_selected(&state.db, &state.cache, &ctx, &ids, &actor).await,
-        Action::Restore => stamp_selected(&state.db, &state.cache, &ctx, &ids, &actor, false).await,
+        // Only what is in the trash comes back: a record that is live, or
+        // gone, is not counted as restored.
+        Action::Restore => {
+            let trashed = trashed_only(&state, &ctx.entity, &ids).await;
+            stamp_selected(&state.db, &state.cache, &ctx, &trashed, &actor, false).await
+        }
         Action::Purge => {
             let trashed = trashed_only(&state, &ctx.entity, &ids).await;
             delete_selected(&state.db, &state.cache, &ctx, &trashed, &actor).await
@@ -617,8 +622,11 @@ pub(crate) async fn delete_handler(
         session.push_flash(FlashLevel::Error, t!("Some records could not be deleted."));
     }
     if silent {
-        let message = none.unwrap_or_else(|| t!("No records were deleted."));
-        session.push_flash(FlashLevel::Error, message);
+        let own = match action {
+            Action::Restore => t!("No records were restored."),
+            Action::Delete | Action::Purge => t!("No records were deleted."),
+        };
+        session.push_flash(FlashLevel::Error, none.unwrap_or(own));
     }
     crate::form::saved_response(crate::form::is_htmx(&headers), &back)
 }

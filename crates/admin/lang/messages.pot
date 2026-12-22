@@ -1870,6 +1870,10 @@ msgstr ""
 msgid "No records were deleted."
 msgstr ""
 
+#: src/bulk.rs
+msgid "No records were restored."
+msgstr ""
+
 #: templates/_list_table.html
 msgid "No records yet."
 msgstr ""
