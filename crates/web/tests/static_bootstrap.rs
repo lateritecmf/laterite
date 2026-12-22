@@ -56,10 +56,21 @@ impl SiteFile for HumansFile {
     }
 }
 
+/// A manifest for a test plugin: every plugin carries one.
+fn manifest_of(code: &str) -> &'static laterite_core::manifest::Manifest {
+    let text = format!("code: {code}\nname: Test plugin\n");
+    Box::leak(Box::new(
+        laterite_core::manifest::Manifest::parse(&text, "0.1.0").unwrap(),
+    ))
+}
+
 #[async_trait]
 impl Module for Humans {
     fn id(&self) -> ModuleId {
         ModuleId::new("acme.humans")
+    }
+    fn manifest(&self) -> Option<&'static laterite_core::manifest::Manifest> {
+        Some(manifest_of(self.id().as_str()))
     }
     fn supports_static(&self) -> bool {
         true
@@ -75,6 +86,9 @@ struct AdminOnly;
 impl Module for AdminOnly {
     fn id(&self) -> ModuleId {
         ModuleId::new("acme.adminonly")
+    }
+    fn manifest(&self) -> Option<&'static laterite_core::manifest::Manifest> {
+        Some(manifest_of(self.id().as_str()))
     }
 }
 
@@ -139,6 +153,9 @@ struct Seeder;
 impl Module for Seeder {
     fn id(&self) -> ModuleId {
         ModuleId::new("acme.seeder")
+    }
+    fn manifest(&self) -> Option<&'static laterite_core::manifest::Manifest> {
+        Some(manifest_of(self.id().as_str()))
     }
     fn supports_static(&self) -> bool {
         true

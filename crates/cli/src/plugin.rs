@@ -246,24 +246,19 @@ struct LateriteMetadata {
     /// `Module::id()`. The marketplace keys on it, and it is what a person
     /// installing by name asked for.
     plugin: String,
-    /// Whether the module works in a static website (no admin, a build
-    /// instead of a server). A static project refuses a plugin without it.
-    #[serde(default, rename = "static")]
-    static_site: bool,
 }
 
 pub use laterite_core::manifest::{HISTORY_FILE, MANIFEST_FILE};
 
-/// What a crate declares about itself as a plugin, from its `plugin.yaml` or,
-/// for a plugin not moved to one yet, its `Cargo.toml` marker.
+/// What a crate declares about itself as a plugin, in its `plugin.yaml`.
 struct Declared {
     plugin: String,
     static_site: bool,
 }
 
-/// Reads what the crate in `crate_dir` declares. `None` for a crate that is
-/// not a plugin; an error for a `plugin.yaml` that does not read, or one that
-/// names another module than the marker beside it.
+/// Reads what the crate in `crate_dir` declares. `None` for a crate with no
+/// `plugin.yaml`, which is not a plugin; an error for one that does not read,
+/// or that names another module than a leftover `Cargo.toml` marker.
 fn declared(crate_dir: &Path, cargo: &CargoManifest) -> Result<Option<Declared>> {
     let marker = cargo
         .package
@@ -272,10 +267,7 @@ fn declared(crate_dir: &Path, cargo: &CargoManifest) -> Result<Option<Declared>>
         .and_then(|m| m.laterite.as_ref());
     let file = crate_dir.join(MANIFEST_FILE);
     if !file.is_file() {
-        return Ok(marker.map(|m| Declared {
-            plugin: m.plugin.clone(),
-            static_site: m.static_site,
-        }));
+        return Ok(None);
     }
     let text = fs::read_to_string(&file).with_context(|| format!("reading {}", file.display()))?;
     let manifest = laterite_core::manifest::Manifest::parse(&text, "")
@@ -822,9 +814,7 @@ pub fn layout_of(at: &Path) -> Result<Vec<String>> {
 /// Checks each installed plugin against the one layout, and the plugins'
 /// dependencies against each other.
 ///
-/// A plugin with a `plugin.yaml` is held to the layout: a departure fails the
-/// check. One still on the `Cargo.toml` marker is noted and passed, until it
-/// moves.
+/// Every plugin is held to the layout: a departure fails the check.
 fn check(root: &Path) -> Result<()> {
     let Some(plugins) = read_list(root)? else {
         println!("This application has no {PLUGINS_DIR}/ directory.");
@@ -838,14 +828,12 @@ fn check(root: &Path) -> Result<()> {
         let at = dir.join(&plugin.entry.path);
         let cargo = read_manifest(&at.join("Cargo.toml"))?;
         if !at.join(MANIFEST_FILE).is_file() {
-            let note = match declared(&at, &cargo)? {
-                Some(_) => {
-                    format!("no {MANIFEST_FILE}; the Cargo.toml marker is read until it has one")
-                }
-                None => format!("no {MANIFEST_FILE} and no Cargo.toml marker"),
-            };
-            println!("  warn  {}: {note}", plugin.crate_name);
+            println!(
+                "  fail  {}: no {MANIFEST_FILE}, so it is not a plugin",
+                plugin.crate_name
+            );
             total += 1;
+            failed += 1;
             continue;
         }
         let mut wrong = layout(&at, &cargo);
@@ -1349,9 +1337,11 @@ mod tests {
         fs::create_dir_all(&dir).unwrap();
         let mut toml = format!("[package]\nname = \"{crate_name}\"\nversion = \"0.1.0\"\n");
         if let Some(id) = plugin_id {
-            toml.push_str(&format!(
-                "\n[package.metadata.laterite]\nplugin = \"{id}\"\n"
-            ));
+            fs::write(
+                dir.join(MANIFEST_FILE),
+                format!("code: {id}\nname: Test plugin\n"),
+            )
+            .unwrap();
         }
         if let Some(req) = framework {
             toml.push_str(&format!("\n[dependencies]\nlaterite-core = \"{req}\"\n"));
@@ -1369,6 +1359,16 @@ mod tests {
             ),
         )
         .unwrap();
+    }
+
+    /// Leaves the old marker in a crate's Cargo.toml, as an unmoved plugin has.
+    fn leave_marker(root: &Path, folder: &str, id: &str) {
+        let file = root.join(PLUGINS_DIR).join(folder).join("Cargo.toml");
+        let mut toml = fs::read_to_string(&file).unwrap();
+        toml.push_str(&format!(
+            "\n[package.metadata.laterite]\nplugin = \"{id}\"\n"
+        ));
+        fs::write(file, toml).unwrap();
     }
 
     fn manifest_of(root: &Path, folder: &str) -> CargoManifest {
@@ -1659,8 +1659,8 @@ mod tests {
     fn a_plugin_is_held_to_the_one_layout() {
         let app = app();
         write_crate(app.path(), "p", "acme-blog", Some("acme.blog"), None);
+        leave_marker(app.path(), "p", "acme.blog");
         let dir = app.path().join(PLUGINS_DIR).join("p");
-        fs::write(dir.join(MANIFEST_FILE), "code: acme.blog\nname: Blog\n").unwrap();
         fs::create_dir_all(dir.join("src/admin")).unwrap();
         fs::create_dir_all(dir.join("admin")).unwrap();
         fs::write(dir.join("src/admin/posts.yaml"), "entity: posts\n").unwrap();
@@ -1705,10 +1705,10 @@ mod tests {
     #[test]
     fn a_plugin_yaml_that_is_wrong_or_disagrees_is_refused() {
         let app = app();
-        write_crate(app.path(), "p", "acme-blog", Some("acme.journal"), None);
+        write_crate(app.path(), "p", "acme-blog", Some("acme.blog"), None);
+        leave_marker(app.path(), "p", "acme.journal");
         let dir = app.path().join(PLUGINS_DIR).join("p");
         let manifest = manifest_of(app.path(), "p");
-        fs::write(dir.join(MANIFEST_FILE), "code: acme.blog\nname: Blog\n").unwrap();
         let err = check_compatible(app.path(), &dir, &manifest, "acme-blog")
             .unwrap_err()
             .to_string();

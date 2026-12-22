@@ -471,6 +471,19 @@ impl Bootstrap {
         }
         let db = laterite_core::db::connect(&config.database).await?;
 
+        // A plugin says what it is in its `plugin.yaml`; one that carries none
+        // is not loaded at all, whatever its code registers.
+        for module in &self.plugin_modules {
+            if module.manifest().is_none() {
+                anyhow::bail!(
+                    "the plugin `{}` has no manifest: a plugin declares itself in a \
+                     plugin.yaml, embeds it with a build.rs that calls \
+                     laterite_core::manifest::build::plugin(), and returns it from Module::manifest",
+                    module.id()
+                );
+            }
+        }
+
         // Plugins (registered via `modules`) are quarantine-eligible; built-ins and
         // the app's own modules are load-critical. Capture the plugin ids before the
         // modules move into the registry.

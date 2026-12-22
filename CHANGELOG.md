@@ -9,6 +9,7 @@ versions follow [Semantic Versioning](https://semver.org/) as Cargo reads it: be
 
 ### Breaking
 
+- A plugin declares itself in `plugin.yaml` and is refused without one: add `plugin.yaml` (`code`, `name`), `updates/version.yaml`, a `build.rs` calling `laterite_core::manifest::build::plugin()` with `laterite-core` under `[build-dependencies]`, return `laterite_core::manifest!()` from `Module::manifest`, and move YAML descriptors to `descriptors/`. The `[package.metadata.laterite]` marker is no longer read. See the Plugin Manifest guide.
 - `search::MatchCx` is `#[non_exhaustive]` and carries `cast`: a matcher reads the column through `MatchCx::column_expr`.
 - `mail::Message` and `Envelope` are `#[non_exhaustive]` and carry `sender`, `priority` and `inline`: build a message with `Message::template` or `Message::raw`, not a struct literal. `Attachment` is unchanged.
 - `laterite_media::library::Sort` is `#[non_exhaustive]`: match it with a `_` arm.
@@ -19,7 +20,7 @@ versions follow [Semantic Versioning](https://semver.org/) as Cargo reads it: be
 ### Changed
 
 - `lat plugin check` fails a plugin with a `plugin.yaml` that departs from the layout: a missing `README.md`, licence file or `updates/version.yaml`, a YAML file under `src/`, an unknown top-level entry. `lat make:plugin` scaffolds that layout, with `publish = false`.
-- `lat make:plugin` writes a `plugin.yaml` and no `[package.metadata.laterite]` marker, and `lat plugin add` and `check` read `plugin.yaml` first. A plugin with only the marker is still accepted.
+- `lat make:plugin` writes a `plugin.yaml`, a `build.rs` and `updates/version.yaml`, and `lat plugin add` and `check` read `plugin.yaml`.
 - An icon name on a bulk action, a list toolbar button or a form tab is checked at boot: an unknown name stops the start with the nearest names, as a menu or settings icon does.
 - On a narrow window a form's buttons stack at full width, and a table that scrolls sideways fades at the edge that has more.
 - A list row's pencil is grey and turns orange under the pointer; a link in a table cell is highlighted under the pointer, with no underline.
