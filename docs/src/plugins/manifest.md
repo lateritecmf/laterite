@@ -1,6 +1,6 @@
 # The Plugin Manifest
 
-A plugin's `plugin.yaml` sits beside its `Cargo.toml` and declares what the plugin is, what it needs, and its permissions, menu entries and settings screens.
+A plugin's `plugin.yaml` sits beside its `Cargo.toml` and declares what the plugin is, what it needs, and its permissions, menu entries and settings screens. Its `updates/version.yaml` lists its versions.
 
 ```yaml
 code: acme.blog
@@ -54,6 +54,34 @@ impl Module for Plugin {
 ```
 
 `requires()`, `requires_db_capabilities()`, `optional_db_capabilities()`, `supports_static()` and `about()` answer from the manifest. The version in `about()` is the crate's.
+
+## List the versions
+
+`updates/version.yaml` lists each version, oldest first, with what changed and the migrations that came with it.
+
+```yaml
+0.1.0: First version.
+0.2.0:
+  note: Added categories.
+  migrations: [0002_create_categories]
+unreleased:
+  migrations: [0003_add_post_excerpt]
+```
+
+Key | Description
+--- | ---
+`<version>` | A note, or a map of `note` and `migrations`. The newest is the version in `Cargo.toml`
+`note` | What changed, for a person. Required for a version
+`migrations` | The names of the migrations that came with it, in apply order
+`unreleased` | The migrations no version has shipped yet. Last in the file
+
+`lat make:migration` lists a new migration under `unreleased`. Every migration of the plugin is listed once.
+
+```rust
+for release in manifest().history() {
+    println!("{}: {}", release.version, release.note);
+}
+```
 
 ## Declare permissions
 

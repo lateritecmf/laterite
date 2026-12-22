@@ -653,6 +653,11 @@ impl Bootstrap {
                     if let Err(e) = crate::manifest::contribute(manifest, mid, &mut contributions) {
                         panic!("{id}: plugin.yaml: {e}");
                     }
+                    let set = module.migrations();
+                    let names: Vec<&str> = set.migrations.iter().map(|m| m.name()).collect();
+                    if let Err(e) = manifest.check_migrations(&names) {
+                        panic!("{id}: updates/version.yaml: {e}");
+                    }
                 }
             }));
             match registered {

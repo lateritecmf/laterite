@@ -30,6 +30,7 @@ versions follow [Semantic Versioning](https://semver.org/) as Cargo reads it: be
 
 ### Added
 
+- A plugin's `updates/version.yaml`: each version with its note and migrations, read by `manifest!()` as `Manifest::history`. The newest must be the crate's version and every migration listed once, or the plugin does not load.
 - A plugin's `plugin.yaml`, read with `laterite_core::manifest!()` and returned from `Module::manifest`: its id, name, requirements, permissions, menu entries and settings screens in one file. See the Plugin Manifest guide.
 - A list's `messages.none_deleted` is said when a delete removed nothing. A permanent delete whose ticked records were already gone now says so; it said nothing before.
 - `ui::RowActions` renders the cell that ends a hand-built table row: the pencil (`edit`), the eye for a read-only page (`view`), or only the icon links given (`new`).

@@ -251,6 +251,9 @@ struct LateriteMetadata {
 /// The file a plugin declares itself in, beside its `Cargo.toml`.
 pub const MANIFEST_FILE: &str = "plugin.yaml";
 
+/// The file a plugin lists its versions in.
+pub const HISTORY_FILE: &str = "updates/version.yaml";
+
 /// What a crate declares about itself as a plugin, from its `plugin.yaml` or,
 /// for a plugin not moved to one yet, its `Cargo.toml` marker.
 struct Declared {
@@ -816,6 +819,18 @@ fn check(root: &Path) -> Result<()> {
         }
         // A manifest that does not read is not a matter of taste.
         let cargo = read_manifest(&at.join("Cargo.toml"))?;
+        if at.join(MANIFEST_FILE).is_file() {
+            let history = at.join(HISTORY_FILE);
+            let text = fs::read_to_string(&history).with_context(|| {
+                format!(
+                    "{} has a {MANIFEST_FILE} and no {HISTORY_FILE}",
+                    plugin.crate_name
+                )
+            })?;
+            let version = cargo.package.version.clone().unwrap_or_default();
+            laterite_core::manifest::history(&text, &version)
+                .map_err(|e| anyhow::anyhow!("{}: {e}", history.display()))?;
+        }
         if declared(&at, &cargo)?.is_none() {
             notes.push(format!("no {MANIFEST_FILE} and no Cargo.toml marker"));
         }

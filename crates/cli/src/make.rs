@@ -53,7 +53,45 @@ pub fn run(args: MakeMigrationArgs) -> Result<()> {
 
     println!("Created migration {}", file.display());
     println!("Listed {module} in {}", manifest.display());
+    let history = args.path.join(crate::plugin::HISTORY_FILE);
+    if history.is_file() {
+        record_unreleased(&history, &name)?;
+        println!("Listed {name} under `unreleased` in {}", history.display());
+    }
     Ok(())
+}
+
+/// Lists a new migration under `unreleased` in the plugin's version history,
+/// making that entry when the file has none. The file's opening comment is
+/// kept; the rest is written afresh.
+fn record_unreleased(file: &Path, name: &str) -> Result<()> {
+    use laterite_core::manifest::UNRELEASED;
+    use laterite_core::serde_json::{json, Map, Value};
+    let text = fs::read_to_string(file).with_context(|| format!("reading {}", file.display()))?;
+    let mut entries: Map<String, Value> = laterite_core::yaml::from_str(&text)
+        .map_err(|e| anyhow::anyhow!("{}: {e}", file.display()))?;
+    let entry = entries
+        .entry(UNRELEASED.to_string())
+        .or_insert_with(|| json!({ "migrations": [] }));
+    let Some(fields) = entry.as_object_mut() else {
+        bail!("{}: `{UNRELEASED}` is not a map", file.display());
+    };
+    let listed = fields.entry("migrations").or_insert_with(|| json!([]));
+    let Some(listed) = listed.as_array_mut() else {
+        bail!(
+            "{}: `{UNRELEASED}.migrations` is not a list",
+            file.display()
+        );
+    };
+    listed.push(name.into());
+    let header: String = text
+        .lines()
+        .take_while(|l| l.starts_with('#') || l.trim().is_empty())
+        .map(|l| format!("{l}\n"))
+        .collect();
+    let body = laterite_core::yaml::to_string(&entries)
+        .map_err(|e| anyhow::anyhow!("{}: {e}", file.display()))?;
+    write(file, &format!("{header}{body}"))
 }
 
 /// Slugifies a description into snake_case: lower-case alphanumerics, every other
@@ -376,6 +414,13 @@ mod tests {
             "{lib}"
         );
         assert!(lib.contains("registry.add_permission(admin::post::permission());"));
+        // Its migration is listed in the history, which still reads.
+        let history = fs::read_to_string(plugin_dir.join("updates/version.yaml")).unwrap();
+        assert!(history.starts_with("# Each version"), "{history}");
+        let read = laterite_core::manifest::history(&history, "0.1.0").unwrap();
+        assert_eq!(read[0].note, "First version.");
+        assert_eq!(read[1].version, "unreleased");
+        assert_eq!(read[1].migrations, ["0001_create_posts"]);
         assert!(!lib.contains("let _ = registry;"));
         assert!(lib.contains("mod site;"), "{lib}");
         assert!(
@@ -517,6 +562,8 @@ pub fn run_plugin(args: MakePluginArgs) -> Result<()> {
         &plugin_manifest(&args.id, name, args.r#static),
     )?;
     write(&root.join("src/lib.rs"), &plugin_lib(&args.id, args.admin))?;
+    fs::create_dir_all(root.join("updates"))?;
+    write(&root.join(crate::plugin::HISTORY_FILE), PLUGIN_HISTORY)?;
     write(&root.join(".gitignore"), "/target\n")?;
     if args.admin {
         fs::create_dir_all(root.join("src/admin"))?;
@@ -647,6 +694,12 @@ laterite_core::migration_set! {{
 "#
     )
 }
+
+const PLUGIN_HISTORY: &str =
+    "# Each version, oldest first: what changed, and the migrations that came\n\
+     # with it. The newest is the version in Cargo.toml. `lat make:migration`\n\
+     # lists a new migration under `unreleased`; name the version when it ships.\n\
+     0.1.0: First version.\n";
 
 const PLUGIN_ADMIN: &str = r#"//! This plugin's admin surface: descriptors, screens and settings.
 //!
@@ -962,6 +1015,10 @@ pub fn run_resource(args: MakeResourceArgs) -> Result<()> {
             resource_migration(&name, &table, &type_name, &fields),
         )?;
         append_to_manifest(&migrations_dir.join("mod.rs"), &module)?;
+        let history = args.path.join(crate::plugin::HISTORY_FILE);
+        if history.is_file() {
+            record_unreleased(&history, &name)?;
+        }
         Some(file)
     } else {
         None

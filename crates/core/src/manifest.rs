@@ -84,6 +84,8 @@ pub struct Manifest {
     #[serde(skip)]
     pub version: String,
     #[serde(skip)]
+    history: Vec<Release>,
+    #[serde(skip)]
     id: Option<ModuleId>,
     #[serde(skip)]
     plugins: &'static [ModuleId],
@@ -107,6 +109,110 @@ pub struct Requires {
     pub database: Vec<String>,
     /// Database capabilities it uses when present.
     pub database_optional: Vec<String>,
+}
+
+/// The key of the entry that holds what no version has shipped yet.
+pub const UNRELEASED: &str = "unreleased";
+
+/// One entry of a plugin's `updates/version.yaml`: a version, what changed
+/// in it, and the migrations that came with it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+#[non_exhaustive]
+pub struct Release {
+    /// The version (`1.2.0`), or [`UNRELEASED`] for work no version has
+    /// shipped yet.
+    pub version: String,
+    /// What changed, for a person.
+    pub note: String,
+    /// The names of the migrations that came with it, in apply order.
+    pub migrations: Vec<String>,
+}
+
+/// An entry as the file writes it: a note alone, or a note with migrations.
+#[derive(Deserialize)]
+#[serde(untagged)]
+enum Entry {
+    Note(String),
+    Full {
+        #[serde(default)]
+        note: String,
+        #[serde(default)]
+        migrations: Vec<String>,
+    },
+}
+
+/// A version's three numbers, for telling which of two is newer.
+fn numbers(version: &str) -> Option<[u64; 3]> {
+    let core = version.split(['-', '+']).next()?;
+    let mut parts = core.split('.').map(|p| p.parse::<u64>().ok());
+    let found = [parts.next()??, parts.next()??, parts.next()??];
+    parts.next().is_none().then_some(found)
+}
+
+/// Reads the text of an `updates/version.yaml` into its entries, oldest
+/// first, for a crate at `version`.
+///
+/// ```yaml
+/// 0.1.0: First version.
+/// 0.2.0:
+///   note: Added categories.
+///   migrations: [0002_create_categories]
+/// unreleased:
+///   migrations: [0003_add_post_excerpt]
+/// ```
+///
+/// Versions rise down the file and the newest is the crate's own; an
+/// `unreleased` entry may follow it. A migration is listed once.
+pub fn history(text: &str, version: &str) -> Result<Vec<Release>, String> {
+    let file: serde_json::Map<String, serde_json::Value> =
+        crate::yaml::from_str(text).map_err(|e| e.to_string())?;
+    let mut releases: Vec<Release> = Vec::with_capacity(file.len());
+    for (key, value) in file {
+        let entry: Entry = serde_json::from_value(value).map_err(|e| format!("`{key}`: {e}"))?;
+        let (note, migrations) = match entry {
+            Entry::Note(note) => (note, Vec::new()),
+            Entry::Full { note, migrations } => (note, migrations),
+        };
+        if releases.last().is_some_and(|r| r.version == UNRELEASED) {
+            return Err(format!("`{key}` comes after `{UNRELEASED}`, which is last"));
+        }
+        if key != UNRELEASED {
+            let Some(this) = numbers(&key) else {
+                return Err(format!("`{key}` is not a version like 1.2.0"));
+            };
+            if let Some(before) = releases.last() {
+                if numbers(&before.version).is_some_and(|b| b >= this) {
+                    return Err(format!(
+                        "`{key}` comes after `{}`, which is not older",
+                        before.version
+                    ));
+                }
+            }
+            if note.trim().is_empty() {
+                return Err(format!("`{key}` has no note saying what changed"));
+            }
+        }
+        if let Some(twice) = migrations
+            .iter()
+            .find(|m| releases.iter().any(|r| r.migrations.contains(m)))
+        {
+            return Err(format!("the migration `{twice}` is listed twice"));
+        }
+        releases.push(Release {
+            version: key,
+            note,
+            migrations,
+        });
+    }
+    let newest = releases.iter().rev().find(|r| r.version != UNRELEASED);
+    match newest {
+        None => Err("no version is listed".to_string()),
+        Some(newest) if !version.is_empty() && newest.version != version => Err(format!(
+            "the newest version listed is {}, and the crate is at {version}",
+            newest.version
+        )),
+        Some(_) => Ok(releases),
+    }
 }
 
 /// Whether `code` is a lowercase `vendor.package` code: two parts of
@@ -177,6 +283,48 @@ impl Manifest {
         Ok(manifest)
     }
 
+    /// Adds the plugin's version history, the text of its
+    /// `updates/version.yaml`, read by [`history`] for the manifest's version.
+    pub fn with_history(mut self, text: &str) -> Result<Self, String> {
+        self.history = history(text, &self.version)?;
+        Ok(self)
+    }
+
+    /// The plugin's versions, oldest first: what changed in each and the
+    /// migrations that came with it. Empty for a manifest read without its
+    /// history.
+    pub fn history(&self) -> &[Release] {
+        &self.history
+    }
+
+    /// Checks the history against the migrations the plugin really has, in
+    /// apply order: each one is listed under a version, in the same order,
+    /// and nothing is listed that the plugin lacks.
+    pub fn check_migrations(&self, names: &[&str]) -> Result<(), String> {
+        if self.history.is_empty() {
+            return Ok(());
+        }
+        let listed: Vec<&str> = self
+            .history
+            .iter()
+            .flat_map(|r| r.migrations.iter().map(String::as_str))
+            .collect();
+        if let Some(missing) = names.iter().find(|n| !listed.contains(n)) {
+            return Err(format!("the migration `{missing}` is under no version"));
+        }
+        if let Some(extra) = listed.iter().find(|l| !names.contains(l)) {
+            return Err(format!(
+                "the migration `{extra}` is listed, and the plugin has none by that name"
+            ));
+        }
+        match listed.iter().zip(names).find(|(l, n)| l != n) {
+            Some((listed, real)) => Err(format!(
+                "the migration `{listed}` is listed where `{real}` applies"
+            )),
+            None => Ok(()),
+        }
+    }
+
     /// The plugin's identity.
     pub fn id(&self) -> ModuleId {
         self.id.expect("a manifest is made by Manifest::parse")
@@ -204,8 +352,8 @@ impl Manifest {
     }
 }
 
-/// The manifest of the crate this is written in: its `plugin.yaml`, embedded
-/// at compile time and read on first use.
+/// The manifest of the crate this is written in: its `plugin.yaml` and its
+/// `updates/version.yaml`, embedded at compile time and read on first use.
 ///
 /// A missing file fails the build. A file that does not read stops the
 /// process at first use, naming the crate and what is wrong.
@@ -223,6 +371,16 @@ macro_rules! manifest {
                 )
                 .unwrap_or_else(|e| {
                     ::std::panic!("{}: plugin.yaml: {e}", ::std::env!("CARGO_PKG_NAME"))
+                })
+                .with_history(::std::include_str!(::std::concat!(
+                    ::std::env!("CARGO_MANIFEST_DIR"),
+                    "/updates/version.yaml"
+                )))
+                .unwrap_or_else(|e| {
+                    ::std::panic!(
+                        "{}: updates/version.yaml: {e}",
+                        ::std::env!("CARGO_PKG_NAME")
+                    )
                 })
             });
         &*MANIFEST
@@ -262,6 +420,56 @@ mod tests {
         assert!(parse(own).contains("the plugin itself"));
         let list = "code: acme.blog\nname: Blog\npermissions: [a]\n";
         assert!(parse(list).contains("`permissions` is not a map"));
+    }
+
+    const HISTORY: &str = "0.1.0: First version.\n0.2.0:\n  note: Added categories.\n  \
+        migrations: [0001_create_posts, 0002_create_categories]\nunreleased:\n  \
+        migrations: [0003_add_excerpt]\n";
+
+    #[test]
+    fn a_history_lists_versions_and_their_migrations() {
+        let manifest = Manifest::parse(FULL, "0.2.0")
+            .unwrap()
+            .with_history(HISTORY)
+            .unwrap();
+        let history = manifest.history();
+        assert_eq!(history.len(), 3);
+        assert_eq!(
+            (history[0].version.as_str(), history[0].note.as_str()),
+            ("0.1.0", "First version.")
+        );
+        assert_eq!(history[2].version, UNRELEASED);
+        let all = [
+            "0001_create_posts",
+            "0002_create_categories",
+            "0003_add_excerpt",
+        ];
+        manifest.check_migrations(&all).unwrap();
+        let said = manifest.check_migrations(&all[..2]).unwrap_err();
+        assert!(said.contains("`0003_add_excerpt` is listed, and the plugin has none"));
+        let more = [all[0], all[1], all[2], "0004_add_tags"];
+        assert!(manifest
+            .check_migrations(&more)
+            .unwrap_err()
+            .contains("under no version"));
+        let swapped = [all[1], all[0], all[2]];
+        assert!(manifest
+            .check_migrations(&swapped)
+            .unwrap_err()
+            .contains("is listed where"));
+    }
+
+    #[test]
+    fn a_history_that_is_wrong_says_what_is_wrong() {
+        let read = |text: &str| history(text, "0.2.0").unwrap_err();
+        assert!(read("0.1.0: First.\n").contains("the crate is at 0.2.0"));
+        assert!(read("0.2.0: B.\n0.1.0: A.\n").contains("which is not older"));
+        assert!(read("0.2: A.\n").contains("not a version like 1.2.0"));
+        assert!(read("0.2.0: ''\n").contains("has no note"));
+        assert!(read("unreleased: { migrations: [a] }\n").contains("no version is listed"));
+        assert!(read("unreleased: {}\n0.2.0: A.\n").contains("which is last"));
+        let twice = "0.1.0: { note: A, migrations: [a] }\n0.2.0: { note: B, migrations: [a] }\n";
+        assert!(read(twice).contains("listed twice"));
     }
 
     #[test]
