@@ -121,6 +121,7 @@ list:
 `deleted` | "Deleted {n} records." | After a delete, from the list or the record's page
 `trashed` | "Moved {n} records to the trash." | After a delete on a soft-deleting resource
 `restored` | "Restored {n} records." | After a restore from the trash
+`none_deleted` | "Select a record first.", "No records were deleted." | After a delete with no row ticked, or one that removed nothing
 `confirm_delete` | "Delete the selected records? This cannot be undone." | Before the ticked records are deleted
 `confirm_trash` | "Move the selected records to the trash?" | Before the ticked records go to the trash
 

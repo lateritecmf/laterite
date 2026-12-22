@@ -1946,6 +1946,29 @@ pub fn system_roles(contributed: &[Permission]) -> Vec<laterite_auth::store::Sys
 }
 
 impl Resource {
+    /// Checks every icon the resource's list and form name, aborting the
+    /// boot on one that is not in the set.
+    fn require_icons(&self, set: &laterite_core::icons::IconSet) {
+        let at = &self.base_path;
+        for action in &self.list.bulk_actions {
+            let what = format!("admin resource `{at}`: bulk action `{}`", action.name);
+            icons::require(set, &what, action.icon.as_deref());
+        }
+        for button in &self.list.toolbar {
+            let what = format!("admin resource `{at}`: toolbar button `{}`", button.href);
+            icons::require(set, &what, button.icon.as_deref());
+        }
+        let tabs = self
+            .form
+            .iter()
+            .flat_map(|f| [f.tabs.as_ref(), f.secondary_tabs.as_ref()])
+            .flatten();
+        for (tab, icon) in tabs.flat_map(|t| &t.icons) {
+            let what = format!("admin resource `{at}`: form tab `{tab}`");
+            icons::require(set, &what, Some(icon));
+        }
+    }
+
     /// A read-only resource: a list at `base_path`, in the menu as `nav_label`.
     ///
     /// A create/edit form is added with [`Resource::form`], which also requires
@@ -3216,6 +3239,7 @@ pub fn router(
         if let Err(e) = resource.list.check_bulk_actions(&state.bulk_actions) {
             panic!("admin resource `{}`: {e}", resource.base_path);
         }
+        resource.require_icons(&state.icons);
         if let Err(e) = resource.list.check_filter_sources(&state.option_sources) {
             panic!("admin resource `{}`: {e}", resource.base_path);
         }
@@ -8425,6 +8449,25 @@ mod tests {
             &[],
             &HashMap::new(),
         );
+    }
+
+    #[test]
+    #[should_panic(expected = "toolbar button `/reports` names the icon `chartt`")]
+    fn an_unknown_toolbar_icon_aborts_boot() {
+        let mut resource = resource_with(None, None);
+        let button = list::ToolbarButton::new("Reports", "/reports").icon("chartt");
+        resource.list.toolbar.push(button);
+        resource.require_icons(&laterite_core::icons::IconSet::new());
+    }
+
+    #[test]
+    #[should_panic(expected = "bulk action `publish` names the icon `sendd`")]
+    fn an_unknown_bulk_action_icon_aborts_boot() {
+        let mut resource = resource_with(None, None);
+        let mut action = list::BulkActionSpec::handler("publish", "Publish", "acme.publish");
+        action.icon = Some("sendd".into());
+        resource.list.bulk_actions.push(action);
+        resource.require_icons(&laterite_core::icons::IconSet::new());
     }
 
     #[test]

@@ -11,7 +11,7 @@ msgid "(optional)"
 msgstr ""
 
 #: (descriptors)
-msgid "587 for STARTTLS, 465 for TLS, 25 or 1025 for none."
+msgid "587 with most providers, or 465."
 msgstr ""
 
 #: templates/import/index.html
@@ -30,10 +30,6 @@ msgstr ""
 msgid "A check: nothing was written. The counts say what an import would do."
 msgstr ""
 
-#: (descriptors)
-msgid "A driver a module registered is named by its code in the configuration."
-msgstr ""
-
 #: templates/import/match.html
 msgid "A field marked * must be matched."
 msgstr ""
@@ -42,9 +38,21 @@ msgstr ""
 msgid "A file is stored"
 msgstr ""
 
+#: (descriptors)
+msgid "A flat colour for the panel, when no image is set."
+msgstr ""
+
 #: templates/users_form.html
 #: templates/users_new.html
 msgid "A group names people who belong together. It grants no permissions."
+msgstr ""
+
+#: src/lib.rs
+msgid "A lowercase letter."
+msgstr ""
+
+#: src/lib.rs
+msgid "A number."
 msgstr ""
 
 #: templates/palette.html
@@ -52,7 +60,31 @@ msgid "A page, a setting or a record"
 msgstr ""
 
 #: src/lib.rs
+msgid "A password needs a lowercase letter."
+msgstr ""
+
+#: src/lib.rs
+msgid "A password needs a number."
+msgstr ""
+
+#: src/lib.rs
+msgid "A password needs a symbol."
+msgstr ""
+
+#: src/lib.rs
+msgid "A password needs an uppercase letter."
+msgstr ""
+
+#: src/lib.rs
 msgid "A password needs at least {n} characters."
+msgstr ""
+
+#: src/medialib/avatar.rs
+msgid "A picture can be at most 5 MB."
+msgstr ""
+
+#: (descriptors)
+msgid "A ready-made accent. An accent colour below wins over it."
 msgstr ""
 
 #: src/list.rs
@@ -74,6 +106,14 @@ msgstr ""
 
 #: (descriptors)
 msgid "A short name code refers to the group by, such as owners."
+msgstr ""
+
+#: templates/preferences.html
+msgid "A square image up to 5 MB. Shown in the top bar and on your account's page."
+msgstr ""
+
+#: src/lib.rs
+msgid "A symbol."
 msgstr ""
 
 #: src/mailtemplates.rs
@@ -126,9 +166,19 @@ msgstr ""
 msgid "Add widget"
 msgstr ""
 
+#: src/relation.rs
+msgid "Add {label}"
+msgstr ""
+
 #: src/records.rs
 msgid "Added the record."
 msgstr ""
+
+#: src/relation.rs
+msgid "Added {n} record."
+msgid_plural "Added {n} records."
+msgstr[0] ""
+msgstr[1] ""
 
 #: (descriptors)
 msgid "Address"
@@ -179,6 +229,20 @@ msgstr ""
 msgid "An image behind the panel beside the form."
 msgstr ""
 
+#: src/lib.rs
+msgid "An uppercase letter."
+msgstr ""
+
+#: src/users.rs
+msgid "Another account has that email address."
+msgstr ""
+
+#: src/users.rs
+msgid "Another account has that username."
+msgstr ""
+
+#: src/list.rs
+#: templates/_list_filter_options.html
 #: templates/list.html
 msgid "Any"
 msgstr ""
@@ -209,12 +273,8 @@ msgstr ""
 msgid "Aspect"
 msgstr ""
 
-#: templates/setup.html
+#: src/lib.rs
 msgid "At least {n} characters."
-msgstr ""
-
-#: templates/preferences.html
-msgid "At least {n} characters. Every other device is signed out."
 msgstr ""
 
 #: src/relation.rs
@@ -225,6 +285,10 @@ msgstr ""
 msgid "Audit Log"
 msgstr ""
 
+#: (descriptors)
+msgid "Automatic suits almost every provider."
+msgstr ""
+
 #: templates/_roles_form_fields.html
 #: templates/form.html
 #: templates/import/match.html
@@ -233,6 +297,7 @@ msgstr ""
 #: templates/palette/ability_card.html
 #: templates/relation_section.html
 #: templates/roles_form.html
+#: templates/wizard_step.html
 msgid "Back"
 msgstr ""
 
@@ -242,6 +307,10 @@ msgstr ""
 
 #: templates/forgot.html
 msgid "Back to sign in"
+msgstr ""
+
+#: src/settings/mod.rs
+msgid "Back to the defaults."
 msgstr ""
 
 #: src/mailtemplates.rs
@@ -389,6 +458,10 @@ msgstr ""
 msgid "Choose a password for"
 msgstr ""
 
+#: src/medialib/avatar.rs
+msgid "Choose a picture first."
+msgstr ""
+
 #: src/field.rs
 msgid "Choose file"
 msgstr ""
@@ -405,10 +478,19 @@ msgstr ""
 msgid "Choose how far an assistant goes in your name."
 msgstr ""
 
+#: src/requestlog/mod.rs
+#: (descriptors)
+msgid "Choose which logs are kept."
+msgstr ""
+
 #: src/medialib/field.rs
 #: templates/list.html
 #: templates/mail_log.html
 msgid "Clear"
+msgstr ""
+
+#: templates/list.html
+msgid "Clear this log? Every row is removed, and that cannot be undone."
 msgstr ""
 
 #: (descriptors)
@@ -416,6 +498,7 @@ msgid "Client"
 msgstr ""
 
 #: templates/_dialog_head.html
+#: templates/base.html
 #: templates/board/settings.html
 #: templates/media.html
 msgid "Close"
@@ -432,8 +515,17 @@ msgstr ""
 msgid "Code and name are required."
 msgstr ""
 
+#: src/settings/code_editor.rs
+#: (descriptors)
+msgid "Code editor"
+msgstr ""
+
 #: src/form.rs
 msgid "Code is not allowed here."
+msgstr ""
+
+#: templates/_roles_form_fields.html
+msgid "Colour"
 msgstr ""
 
 #: templates/base.html
@@ -458,6 +550,10 @@ msgstr ""
 msgid "Comma"
 msgstr ""
 
+#: templates/list.html
+msgid "Condition"
+msgstr ""
+
 #: templates/board/board.html
 msgid "Configure"
 msgstr ""
@@ -475,6 +571,10 @@ msgstr ""
 msgid "Continue"
 msgstr ""
 
+#: templates/wizard_step.html
+msgid "Copy"
+msgstr ""
+
 #: src/medialib/mod.rs
 msgid "Could not be recorded."
 msgstr ""
@@ -483,8 +583,13 @@ msgstr ""
 msgid "Could not be stored"
 msgstr ""
 
+#: src/medialib/avatar.rs
 #: src/medialib/mod.rs
 msgid "Could not be stored."
+msgstr ""
+
+#: src/medialib/field.rs
+msgid "Could not be uploaded."
 msgstr ""
 
 #: src/lib.rs
@@ -525,6 +630,7 @@ msgstr ""
 msgid "Could not save. Check the values and try again."
 msgstr ""
 
+#: src/medialib/avatar.rs
 #: src/medialib/mod.rs
 #: src/settings/mod.rs
 msgid "Could not save. Please try again."
@@ -617,12 +723,21 @@ msgstr ""
 #: templates/form.html
 #: templates/list.html
 #: templates/mail_edit.html
+#: templates/media.html
 #: templates/media_file_actions.html
 msgid "Delete"
 msgstr ""
 
 #: templates/media.html
+msgid "Delete everything ticked, folders with their contents? This cannot be undone."
+msgstr ""
+
+#: templates/media.html
 msgid "Delete folder"
+msgstr ""
+
+#: templates/media.html
+msgid "Delete folder and contents"
 msgstr ""
 
 #: (descriptors)
@@ -633,12 +748,20 @@ msgstr ""
 msgid "Delete permanently"
 msgstr ""
 
+#: src/relation.rs
+msgid "Delete the selected records?"
+msgstr ""
+
 #: templates/media.html
 msgid "Delete this empty folder?"
 msgstr ""
 
 #: templates/media_file_actions.html
 msgid "Delete this file?"
+msgstr ""
+
+#: templates/media.html
+msgid "Delete this folder and everything in it? This cannot be undone."
 msgstr ""
 
 #: src/relation.rs
@@ -652,6 +775,18 @@ msgstr ""
 #: src/records.rs
 msgid "Deleted the record."
 msgstr ""
+
+#: src/medialib/mod.rs
+msgid "Deleted {n} file."
+msgid_plural "Deleted {n} files."
+msgstr[0] ""
+msgstr[1] ""
+
+#: src/medialib/mod.rs
+msgid "Deleted {n} folder."
+msgid_plural "Deleted {n} folders."
+msgstr[0] ""
+msgstr[1] ""
 
 #: src/bulk.rs
 #: src/relation.rs
@@ -681,6 +816,7 @@ msgid "Deny"
 msgstr ""
 
 #: src/mailtemplates.rs
+#: templates/_roles_form_fields.html
 #: templates/mail_templates.html
 #: (descriptors)
 msgid "Description"
@@ -688,7 +824,13 @@ msgstr ""
 
 #: templates/media_file.html
 #: templates/palette/ability_done.html
+#: (descriptors)
 msgid "Details"
+msgstr ""
+
+#: src/lib.rs
+#: src/users.rs
+msgid "Details saved."
 msgstr ""
 
 #: templates/preferences.html
@@ -699,8 +841,16 @@ msgstr ""
 msgid "Dimensions"
 msgstr ""
 
+#: src/plugins.rs
+msgid "Disable the plugin before removing its data."
+msgstr ""
+
 #: templates/plugins.html
 msgid "Disabled"
+msgstr ""
+
+#: templates/base.html
+msgid "Discard"
 msgstr ""
 
 #: templates/media_file.html
@@ -722,6 +872,10 @@ msgid "Display timezone"
 msgstr ""
 
 #: templates/_list_table.html
+msgid "Displayed records: {shown}"
+msgstr ""
+
+#: templates/_list_table.html
 msgid "Displayed records: {shown} of {total}"
 msgstr ""
 
@@ -735,6 +889,10 @@ msgstr ""
 
 #: src/ability.rs
 msgid "Done."
+msgstr ""
+
+#: src/form.rs
+msgid "Done. The change is kept when the form is saved."
 msgstr ""
 
 #: templates/import/index.html
@@ -761,6 +919,14 @@ msgstr ""
 msgid "Draw the area to keep first."
 msgstr ""
 
+#: src/medialib/field.rs
+msgid "Drop a file here, paste one, or"
+msgstr ""
+
+#: src/medialib/field.rs
+msgid "Drop files here, paste them, or"
+msgstr ""
+
 #: templates/board/board.html
 msgid "Drop here for a new row"
 msgstr ""
@@ -770,7 +936,12 @@ msgstr ""
 msgid "Duplicate"
 msgstr ""
 
+#: (descriptors)
+msgid "Each choice shows the fields it needs."
+msgstr ""
+
 #: templates/_list_rows.html
+#: templates/form.html
 msgid "Edit"
 msgstr ""
 
@@ -782,10 +953,15 @@ msgstr ""
 msgid "Edit the templates, layouts and partials mail is built from."
 msgstr ""
 
+#: src/form.rs
+msgid "Edit. This changes the {what} itself, wherever it is used."
+msgstr ""
+
 #: templates/mail_templates.html
 msgid "Edited here"
 msgstr ""
 
+#: templates/preferences.html
 #: templates/setup.html
 #: templates/users_form.html
 #: templates/users_new.html
@@ -802,7 +978,7 @@ msgid "Enabled"
 msgstr ""
 
 #: templates/plugins.html
-msgid "Enabling or disabling a plugin takes effect on the next restart."
+msgid "Enabling or disabling a plugin, and removing its data, take effect on the next restart."
 msgstr ""
 
 #: (descriptors)
@@ -823,11 +999,16 @@ msgid "Entry"
 msgstr ""
 
 #: templates/jobs.html
+#: (descriptors)
 msgid "Error"
 msgstr ""
 
 #: (descriptors)
 msgid "Event"
+msgstr ""
+
+#: (descriptors)
+msgid "Event Log"
 msgstr ""
 
 #: templates/developer_routes.html
@@ -836,6 +1017,10 @@ msgstr ""
 
 #: templates/preferences.html
 msgid "Every browser currently signed in to this account. Signing one out ends it immediately."
+msgstr ""
+
+#: templates/preferences.html
+msgid "Every other device is signed out."
 msgstr ""
 
 #: src/lib.rs
@@ -913,15 +1098,29 @@ msgstr ""
 msgid "File saved."
 msgstr ""
 
+#: src/wizard.rs
+msgid "Fill in {field} first."
+msgstr ""
+
+#: templates/media_file.html
+msgid "Fill one side to keep the shape, or both to set it exactly."
+msgstr ""
+
 #: templates/palette.html
 msgid "Find"
+msgstr ""
+
+#: templates/wizard_step.html
+msgid "Finish"
 msgstr ""
 
 #: templates/import/_run_status.html
 msgid "Finished"
 msgstr ""
 
+#: templates/preferences.html
 #: templates/setup.html
+#: templates/users_form.html
 #: templates/users_new.html
 #: (descriptors)
 msgid "First name"
@@ -929,6 +1128,10 @@ msgstr ""
 
 #: (descriptors)
 msgid "First seen"
+msgstr ""
+
+#: (descriptors)
+msgid "Fold blocks from the gutter"
 msgstr ""
 
 #: templates/media.html
@@ -955,6 +1158,10 @@ msgstr ""
 
 #: templates/media.html
 msgid "Folders"
+msgstr ""
+
+#: src/medialib/field.rs
+msgid "Fonts"
 msgstr ""
 
 #: (descriptors)
@@ -1050,12 +1257,21 @@ msgstr ""
 msgid "Headings"
 msgstr ""
 
+#: templates/media_file.html
+msgid "Height"
+msgstr ""
+
 #: (descriptors)
 msgid "Hits"
 msgstr ""
 
 #: src/field.rs
 msgid "Horizontal rule"
+msgstr ""
+
+#: src/settings/code_editor.rs
+#: (descriptors)
+msgid "How code editors look and indent for you."
 msgstr ""
 
 #: templates/forgot.html
@@ -1068,6 +1284,14 @@ msgstr ""
 
 #: src/medialib/mod.rs
 msgid "Image cropped."
+msgstr ""
+
+#: src/medialib/mod.rs
+msgid "Image resized."
+msgstr ""
+
+#: src/medialib/field.rs
+msgid "Images"
 msgstr ""
 
 #: templates/list.html
@@ -1087,6 +1311,14 @@ msgstr ""
 msgid "Import run {id}"
 msgstr ""
 
+#: (descriptors)
+msgid "Indent size"
+msgstr ""
+
+#: (descriptors)
+msgid "Indent with tabs"
+msgstr ""
+
 #: templates/users_form.html
 msgid "Inherit"
 msgstr ""
@@ -1103,6 +1335,10 @@ msgstr ""
 msgid "Italic"
 msgstr ""
 
+#: templates/plugins.html
+msgid "Its data is removed at the next restart."
+msgstr ""
+
 #: templates/jobs.html
 msgid "Job"
 msgstr ""
@@ -1110,6 +1346,18 @@ msgstr ""
 #: templates/jobs.html
 #: (descriptors)
 msgid "Jobs"
+msgstr ""
+
+#: templates/plugins.html
+msgid "Keep data"
+msgstr ""
+
+#: (descriptors)
+msgid "Keep the event log"
+msgstr ""
+
+#: (descriptors)
+msgid "Keep the request log"
 msgstr ""
 
 #: templates/developer_routes.html
@@ -1126,6 +1374,11 @@ msgstr ""
 msgid "Larger than the upload limit."
 msgstr ""
 
+#: src/medialib/field.rs
+#: src/medialib/mod.rs
+msgid "Larger than {n} MB."
+msgstr ""
+
 #: templates/preferences.html
 msgid "Last active"
 msgstr ""
@@ -1134,7 +1387,9 @@ msgstr ""
 msgid "Last changed"
 msgstr ""
 
+#: templates/preferences.html
 #: templates/setup.html
+#: templates/users_form.html
 #: templates/users_new.html
 #: (descriptors)
 msgid "Last name"
@@ -1146,6 +1401,10 @@ msgstr ""
 
 #: (descriptors)
 msgid "Last seen"
+msgstr ""
+
+#: (descriptors)
+msgid "Last sign-in"
 msgstr ""
 
 #: src/mailtemplates.rs
@@ -1161,6 +1420,10 @@ msgstr ""
 msgid "Leave the trash"
 msgstr ""
 
+#: (descriptors)
+msgid "Level"
+msgstr ""
+
 #: templates/media.html
 #: templates/media_pick.html
 msgid "Library"
@@ -1171,7 +1434,15 @@ msgid "Link"
 msgstr ""
 
 #: (descriptors)
+msgid "Linked from"
+msgstr ""
+
+#: (descriptors)
 msgid "Links"
+msgstr ""
+
+#: templates/media.html
+msgid "List"
 msgstr ""
 
 #: templates/list.html
@@ -1186,8 +1457,25 @@ msgstr ""
 msgid "Loading"
 msgstr ""
 
+#: templates/form.html
+msgid "Loading…"
+msgstr ""
+
 #: (descriptors)
 msgid "Locked out"
+msgstr ""
+
+#: src/requestlog/mod.rs
+#: (descriptors)
+msgid "Log Settings"
+msgstr ""
+
+#: src/bulk.rs
+msgid "Log cleared."
+msgstr ""
+
+#: (descriptors)
+msgid "Logged by"
 msgstr ""
 
 #: (descriptors)
@@ -1196,6 +1484,10 @@ msgstr ""
 
 #: (descriptors)
 msgid "Logs"
+msgstr ""
+
+#: src/field.rs
+msgid "Look up"
 msgstr ""
 
 #: src/palette_do.rs
@@ -1240,12 +1532,24 @@ msgstr ""
 msgid "Mail templates"
 msgstr ""
 
+#: templates/base.html
+msgid "Main"
+msgstr ""
+
 #: templates/media_file_actions.html
 msgid "Make private"
 msgstr ""
 
 #: templates/media_file_actions.html
 msgid "Make public"
+msgstr ""
+
+#: templates/users_form.html
+msgid "Make superuser"
+msgstr ""
+
+#: templates/users_form.html
+msgid "Make this account a superuser? It will hold every permission, now and later, and can make other superusers."
 msgstr ""
 
 #: src/widgets.rs
@@ -1296,6 +1600,18 @@ msgstr ""
 msgid "Manage scheduled tasks"
 msgstr ""
 
+#: templates/inbox.html
+msgid "Mark all read"
+msgstr ""
+
+#: (descriptors)
+msgid "Mark the line the cursor is on"
+msgstr ""
+
+#: templates/_roles_form_fields.html
+msgid "Mark this role with a colour"
+msgstr ""
+
 #: src/mailtemplates.rs
 msgid "Markdown with template tags; `{{ partial(\"button\", url=link, body=\"Open\") }}` calls a partial."
 msgstr ""
@@ -1331,6 +1647,7 @@ msgid "Menu saved."
 msgstr ""
 
 #: templates/import/_run_status.html
+#: (descriptors)
 msgid "Message"
 msgstr ""
 
@@ -1343,11 +1660,16 @@ msgstr ""
 msgid "Method"
 msgstr ""
 
+#: src/settings/mod.rs
+msgid "Miscellaneous"
+msgstr ""
+
 #: templates/list.html
 #: templates/preferences.html
 msgid "More"
 msgstr ""
 
+#: templates/media.html
 #: templates/media_file.html
 msgid "Move"
 msgstr ""
@@ -1366,6 +1688,7 @@ msgid "Move later"
 msgstr ""
 
 #: src/lib.rs
+#: templates/media.html
 msgid "Move to"
 msgstr ""
 
@@ -1381,6 +1704,12 @@ msgstr ""
 #: src/records.rs
 msgid "Moved the record to the trash."
 msgstr ""
+
+#: src/medialib/mod.rs
+msgid "Moved {n} item."
+msgid_plural "Moved {n} items."
+msgstr[0] ""
+msgstr[1] ""
 
 #: src/bulk.rs
 msgid "Moved {n} record to the trash."
@@ -1429,6 +1758,10 @@ msgstr ""
 msgid "Navigation logo"
 msgstr ""
 
+#: templates/preferences.html
+msgid "Needed only when you change your email."
+msgstr ""
+
 #: src/list.rs
 #: templates/mail_templates.html
 msgid "New"
@@ -1460,9 +1793,15 @@ msgstr ""
 msgid "New {label}"
 msgstr ""
 
+#: templates/inbox.html
+msgid "Newer"
+msgstr ""
+
 #: templates/_list_table.html
+#: templates/base.html
 #: templates/media.html
 #: templates/media_pick.html
+#: templates/wizard_step.html
 msgid "Next"
 msgstr ""
 
@@ -1527,6 +1866,10 @@ msgstr ""
 msgid "No records match."
 msgstr ""
 
+#: src/bulk.rs
+msgid "No records were deleted."
+msgstr ""
+
 #: templates/_list_table.html
 msgid "No records yet."
 msgstr ""
@@ -1556,6 +1899,11 @@ msgstr ""
 msgid "Not recorded"
 msgstr ""
 
+#: (descriptors)
+msgid "Nothing has gone wrong that the application logged."
+msgstr ""
+
+#: templates/inbox.html
 #: templates/mail_templates.html
 msgid "Nothing here yet."
 msgstr ""
@@ -1585,14 +1933,40 @@ msgstr ""
 msgid "Nothing: every row makes a new record"
 msgstr ""
 
+#: templates/base.html
+#: templates/inbox.html
+msgid "Notifications"
+msgstr ""
+
+#: templates/media_file.html
+msgid "Now"
+msgstr ""
+
+#: (descriptors)
+msgid "Number the lines"
+msgstr ""
+
 #: src/field.rs
 msgid "Numbered list"
+msgstr ""
+
+#: (descriptors)
+msgid "Off: everyone gets the colour mode above."
+msgstr ""
+
+#: (descriptors)
+msgid "Offer the colour mode button"
+msgstr ""
+
+#: templates/inbox.html
+msgid "Older"
 msgstr ""
 
 #: src/medialib/mod.rs
 msgid "Only an image can be cropped."
 msgstr ""
 
+#: templates/form.html
 #: templates/media_file_actions.html
 msgid "Open"
 msgstr ""
@@ -1604,6 +1978,10 @@ msgstr ""
 
 #: src/widgets.rs
 msgid "Open the audit log"
+msgstr ""
+
+#: src/form.rs
+msgid "Open the {what} in a new tab"
 msgstr ""
 
 #: src/board.rs
@@ -1652,11 +2030,20 @@ msgid "Page {n} of {m}"
 msgstr ""
 
 #: templates/_list_table.html
+msgid "Page {page}"
+msgstr ""
+
+#: templates/_list_table.html
 msgid "Page {page} of {pages}"
 msgstr ""
 
 #: templates/base.html
+#: templates/inbox.html
 msgid "Pages"
+msgstr ""
+
+#: (descriptors)
+msgid "Palette"
 msgstr ""
 
 #: (descriptors)
@@ -1683,9 +2070,22 @@ msgstr ""
 msgid "Password changed. Every other device was signed out."
 msgstr ""
 
+#: templates/preferences.html
+#: templates/users_form.html
+msgid "Password reset links go to this address."
+msgstr ""
+
 #: templates/developer_routes.html
 #: (descriptors)
 msgid "Path"
+msgstr ""
+
+#: templates/jobs.html
+msgid "Pause"
+msgstr ""
+
+#: templates/jobs.html
+msgid "Paused"
 msgstr ""
 
 #: templates/jobs.html
@@ -1707,6 +2107,19 @@ msgstr ""
 
 #: src/users.rs
 msgid "Permissions updated."
+msgstr ""
+
+#: templates/preferences.html
+#: templates/users_form.html
+msgid "Picture"
+msgstr ""
+
+#: src/medialib/avatar.rs
+msgid "Picture removed."
+msgstr ""
+
+#: src/medialib/avatar.rs
+msgid "Picture saved."
 msgstr ""
 
 #: templates/plugins.html
@@ -1749,6 +2162,7 @@ msgid "Prev"
 msgstr ""
 
 #: src/field.rs
+#: templates/_list_rows.html
 #: templates/developer_mail.html
 #: templates/mail_edit.html
 msgid "Preview"
@@ -1759,6 +2173,7 @@ msgstr ""
 msgid "Preview on the test template"
 msgstr ""
 
+#: templates/base.html
 #: templates/media.html
 #: templates/media_pick.html
 msgid "Previous"
@@ -1775,6 +2190,14 @@ msgstr ""
 
 #: templates/media.html
 msgid "Private: opened only by signed-in people with access, never at a public address"
+msgstr ""
+
+#: templates/base.html
+msgid "Put back"
+msgstr ""
+
+#: templates/settings_form.html
+msgid "Put every field on this screen back to its default? What is saved here now is discarded."
 msgstr ""
 
 #: templates/plugins.html
@@ -1831,9 +2254,31 @@ msgid "Registries"
 msgstr ""
 
 #: src/field.rs
+#: src/medialib/field.rs
 #: src/relation.rs
 #: templates/board/board.html
+#: templates/preferences.html
 msgid "Remove"
+msgstr ""
+
+#: templates/plugins.html
+msgid "Remove data"
+msgstr ""
+
+#: templates/users_form.html
+msgid "Remove picture"
+msgstr ""
+
+#: templates/users_form.html
+msgid "Remove superuser"
+msgstr ""
+
+#: src/relation.rs
+msgid "Remove the selected records?"
+msgstr ""
+
+#: templates/plugins.html
+msgid "Remove this plugin's tables and everything in them at the next restart?"
 msgstr ""
 
 #: src/relation.rs
@@ -1864,6 +2309,10 @@ msgid "Replace this file"
 msgstr ""
 
 #: (descriptors)
+msgid "Request"
+msgstr ""
+
+#: (descriptors)
 msgid "Request Log"
 msgstr ""
 
@@ -1883,6 +2332,10 @@ msgstr ""
 msgid "Reset this account's password? They will be signed out everywhere and given a temporary password to replace at their next sign-in."
 msgstr ""
 
+#: templates/settings_form.html
+msgid "Reset to defaults"
+msgstr ""
+
 #: templates/mail_edit.html
 msgid "Reset to the file"
 msgstr ""
@@ -1895,8 +2348,25 @@ msgstr ""
 msgid "Reset {username}. Their temporary password, shown only now: {password}. Every device was signed out."
 msgstr ""
 
+#: templates/media_file.html
+#: templates/media_file_actions.html
+msgid "Resize"
+msgstr ""
+
+#: templates/media_file.html
+msgid "Resize image"
+msgstr ""
+
+#: src/medialib/mod.rs
+msgid "Resized copy saved."
+msgstr ""
+
 #: templates/list.html
 msgid "Restore"
+msgstr ""
+
+#: templates/base.html
+msgid "Restored what you had not saved."
 msgstr ""
 
 #: src/bulk.rs
@@ -1904,6 +2374,10 @@ msgid "Restored {n} record."
 msgid_plural "Restored {n} records."
 msgstr[0] ""
 msgstr[1] ""
+
+#: templates/jobs.html
+msgid "Resume"
+msgstr ""
 
 #: templates/jobs.html
 msgid "Retry"
@@ -1923,6 +2397,10 @@ msgstr ""
 
 #: (descriptors)
 msgid "Review the record of administrative changes."
+msgstr ""
+
+#: (descriptors)
+msgid "Review the warnings and errors the application logged."
 msgstr ""
 
 #: src/roles.rs
@@ -2015,6 +2493,10 @@ msgid "Save"
 msgstr ""
 
 #: templates/_form_fields.html
+msgid "Save and close"
+msgstr ""
+
+#: templates/_form_fields.html
 msgid "Save and continue editing"
 msgstr ""
 
@@ -2024,6 +2506,11 @@ msgstr ""
 
 #: templates/media_file.html
 msgid "Save as a new file"
+msgstr ""
+
+#: templates/preferences.html
+#: templates/users_form.html
+msgid "Save details"
 msgstr ""
 
 #: templates/form.html
@@ -2047,6 +2534,7 @@ msgstr ""
 #: src/lib.rs
 #: src/list.rs
 #: src/mailtemplates.rs
+#: src/relation.rs
 msgid "Saved."
 msgstr ""
 
@@ -2067,6 +2555,10 @@ msgstr ""
 #: templates/media.html
 #: templates/media_pick.html
 msgid "Search"
+msgstr ""
+
+#: (descriptors)
+msgid "Search by message"
 msgstr ""
 
 #: (descriptors)
@@ -2095,12 +2587,17 @@ msgstr ""
 msgid "Select"
 msgstr ""
 
+#: src/medialib/mod.rs
+msgid "Select a file or a folder first."
+msgstr ""
+
 #: src/bulk.rs
 msgid "Select a record first."
 msgstr ""
 
 #: src/checklist.rs
 #: templates/_list_table.html
+#: templates/media.html
 msgid "Select all"
 msgstr ""
 
@@ -2110,6 +2607,10 @@ msgstr ""
 
 #: templates/_list_rows.html
 msgid "Select record"
+msgstr ""
+
+#: templates/media.html
+msgid "Select {name}"
 msgstr ""
 
 #: templates/import/index.html
@@ -2126,6 +2627,7 @@ msgstr ""
 msgid "Send a test to me"
 msgstr ""
 
+#: src/settings/mail.rs
 #: (descriptors)
 msgid "Send everything to"
 msgstr ""
@@ -2146,6 +2648,10 @@ msgstr ""
 msgid "Sender name"
 msgstr ""
 
+#: (descriptors)
+msgid "Sendmail path"
+msgstr ""
+
 #: src/palette_do.rs
 msgid "Sends"
 msgstr ""
@@ -2158,6 +2664,7 @@ msgstr ""
 msgid "Set how far an assistant or an automation goes for a person."
 msgstr ""
 
+#: templates/settings_form.html
 #: templates/setup.html
 msgid "Set up"
 msgstr ""
@@ -2242,6 +2749,10 @@ msgid "Sign-in background"
 msgstr ""
 
 #: (descriptors)
+msgid "Sign-in background colour"
+msgstr ""
+
+#: (descriptors)
 msgid "Sign-in prompt"
 msgstr ""
 
@@ -2275,9 +2786,21 @@ msgstr ""
 msgid "Skipped"
 msgstr ""
 
+#: src/relation.rs
+msgid "Some records could not be added."
+msgstr ""
+
+#: src/bulk.rs
+msgid "Some records could not be changed."
+msgstr ""
+
 #: src/bulk.rs
 #: src/relation.rs
 msgid "Some records could not be deleted."
+msgstr ""
+
+#: src/relation.rs
+msgid "Some records could not be removed."
 msgstr ""
 
 #: src/error.rs
@@ -2298,6 +2821,10 @@ msgstr ""
 
 #: templates/mail_templates.html
 msgid "Source"
+msgstr ""
+
+#: src/wizard.rs
+msgid "Start again from here."
 msgstr ""
 
 #: templates/import/index.html
@@ -2321,6 +2848,22 @@ msgstr ""
 #: templates/base.html
 #: templates/login.html
 msgid "Stay signed in"
+msgstr ""
+
+#: templates/wizard_step.html
+msgid "Step {n} of {m}"
+msgstr ""
+
+#: templates/wizard_step.html
+msgid "Step {n} of {m} in {phase}"
+msgstr ""
+
+#: templates/wizard_step.html
+msgid "Steps"
+msgstr ""
+
+#: templates/base.html
+msgid "Stop"
 msgstr ""
 
 #: templates/_upload.html
@@ -2355,6 +2898,10 @@ msgstr ""
 msgid "Table"
 msgstr ""
 
+#: templates/users_form.html
+msgid "Take superuser away from this account? It will hold only what its roles and groups give it."
+msgstr ""
+
 #: (descriptors)
 msgid "Target"
 msgstr ""
@@ -2376,6 +2923,10 @@ msgstr ""
 msgid "Text body"
 msgstr ""
 
+#: (descriptors)
+msgid "Text size"
+msgstr ""
+
 #: src/users.rs
 msgid "That account can sign in again."
 msgstr ""
@@ -2386,6 +2937,18 @@ msgstr ""
 
 #: src/users.rs
 msgid "That account is deactivated and its sessions have ended."
+msgstr ""
+
+#: src/users.rs
+msgid "That account is no longer a superuser."
+msgstr ""
+
+#: src/users.rs
+msgid "That account is now a superuser."
+msgstr ""
+
+#: src/medialib/avatar.rs
+msgid "That file is not a picture this panel can read."
 msgstr ""
 
 #: src/lib.rs
@@ -2406,6 +2969,10 @@ msgstr ""
 
 #: src/export.rs
 msgid "That is too many records to export at once. Narrow the list and try again."
+msgstr ""
+
+#: src/lib.rs
+msgid "That password does not meet the password rules."
 msgstr ""
 
 #: src/relation.rs
@@ -2534,6 +3101,10 @@ msgstr ""
 msgid "The line on the panel beside the form."
 msgstr ""
 
+#: src/bulk.rs
+msgid "The log could not be cleared."
+msgstr ""
+
 #: src/maillog.rs
 msgid "The mail log is empty."
 msgstr ""
@@ -2562,8 +3133,32 @@ msgstr ""
 msgid "The password could not be reset."
 msgstr ""
 
+#: src/plugins.rs
+msgid "The plugin's data is kept."
+msgstr ""
+
+#: src/plugins.rs
+msgid "The plugin's data is removed at the next restart."
+msgstr ""
+
+#: (descriptors)
+msgid "The program to run; blank uses sendmail from the path."
+msgstr ""
+
 #: src/jobs.rs
 msgid "The queue could not be changed."
+msgstr ""
+
+#: src/jobs.rs
+msgid "The queue is paused: its jobs wait until it is resumed."
+msgstr ""
+
+#: src/jobs.rs
+msgid "The queue is resumed."
+msgstr ""
+
+#: src/relation.rs
+msgid "The record was made but could not be added here."
 msgstr ""
 
 #: src/records.rs
@@ -2645,6 +3240,10 @@ msgid "This device"
 msgstr ""
 
 #: src/medialib/mod.rs
+msgid "This field does not take this kind of file."
+msgstr ""
+
+#: src/medialib/mod.rs
 msgid "This file type is not allowed."
 msgstr ""
 
@@ -2664,8 +3263,20 @@ msgstr ""
 msgid "This install has no accounts yet. Set one up to sign in."
 msgstr ""
 
+#: templates/base.html
+msgid "This page changed since you were last here. Put back what you had not saved?"
+msgstr ""
+
+#: templates/preferences.html
+msgid "This password is more than {n} days old. Set a new one to continue."
+msgstr ""
+
 #: templates/preferences.html
 msgid "This password is temporary. Set one of your own to continue."
+msgstr ""
+
+#: src/roles.rs
+msgid "This role grants more than you hold, so you cannot view the panel as it."
 msgstr ""
 
 #: src/roles.rs
@@ -2684,6 +3295,10 @@ msgstr ""
 msgid "This user is a superuser and holds every permission, so there is nothing to override."
 msgstr ""
 
+#: src/relation.rs
+msgid "Those records are already attached."
+msgstr ""
+
 #: src/lib.rs
 msgid "Those sessions could not be signed out."
 msgstr ""
@@ -2692,13 +3307,26 @@ msgstr ""
 msgid "Through"
 msgstr ""
 
+#: templates/media.html
+msgid "Tiles"
+msgstr ""
+
+#: (descriptors)
+msgid "Times"
+msgstr ""
+
 #: templates/media_file.html
 msgid "Title"
 msgstr ""
 
+#: templates/list.html
 #: templates/mail_log.html
 #: templates/mail_log_view.html
 msgid "To"
+msgstr ""
+
+#: src/lib.rs
+msgid "To change your email, enter your current password as well."
 msgstr ""
 
 #: src/lib.rs
@@ -2721,6 +3349,10 @@ msgstr ""
 msgid "URL"
 msgstr ""
 
+#: (descriptors)
+msgid "URLs that could not be served are counted for the Request Log."
+msgstr ""
+
 #: src/field.rs
 msgid "Underline"
 msgstr ""
@@ -2729,8 +3361,16 @@ msgstr ""
 msgid "Undo"
 msgstr ""
 
+#: (descriptors)
+msgid "Unfinished"
+msgstr ""
+
 #: templates/users_form.html
 msgid "Unlock"
+msgstr ""
+
+#: templates/inbox.html
+msgid "Unread"
 msgstr ""
 
 #: src/field.rs
@@ -2746,9 +3386,17 @@ msgstr ""
 msgid "Updated"
 msgstr ""
 
+#: src/bulk.rs
+msgid "Updated {n} record."
+msgid_plural "Updated {n} records."
+msgstr[0] ""
+msgstr[1] ""
+
+#: src/medialib/field.rs
 #: templates/media.html
 #: templates/media_actions.html
 #: templates/media_pick.html
+#: templates/preferences.html
 msgid "Upload"
 msgstr ""
 
@@ -2758,6 +3406,10 @@ msgstr ""
 
 #: (descriptors)
 msgid "Upload media"
+msgstr ""
+
+#: templates/users_form.html
+msgid "Upload picture"
 msgstr ""
 
 #: templates/media.html
@@ -2831,6 +3483,14 @@ msgid "View the audit log"
 msgstr ""
 
 #: (descriptors)
+msgid "View the event log"
+msgstr ""
+
+#: templates/roles_form.html
+msgid "View the panel as this role"
+msgstr ""
+
+#: (descriptors)
 msgid "View the request log"
 msgstr ""
 
@@ -2840,6 +3500,14 @@ msgstr ""
 
 #: templates/jobs.html
 msgid "Waiting"
+msgstr ""
+
+#: (descriptors)
+msgid "Warning"
+msgstr ""
+
+#: (descriptors)
+msgid "Warnings and errors the application logs are stored for the Event Log."
 msgstr ""
 
 #: (descriptors)
@@ -2866,8 +3534,16 @@ msgstr ""
 msgid "What the image shows, for readers who cannot see it."
 msgstr ""
 
+#: templates/_roles_form_fields.html
+msgid "What the role is for, shown in the Roles list."
+msgstr ""
+
 #: src/surface.rs
 msgid "What the screen has."
+msgstr ""
+
+#: templates/users_form.html
+msgid "What they sign in with. Tell them when you change it."
 msgstr ""
 
 #: src/surface.rs
@@ -2889,6 +3565,7 @@ msgstr ""
 msgid "Where it belongs"
 msgstr ""
 
+#: src/settings/mail.rs
 #: (descriptors)
 msgid "While set, every message goes to this address instead of its recipients. For development."
 msgstr ""
@@ -2905,8 +3582,16 @@ msgstr ""
 msgid "Widgets"
 msgstr ""
 
+#: templates/media_file.html
+msgid "Width"
+msgstr ""
+
 #: (descriptors)
 msgid "With no rule, a lookup runs, an addition or a change asks first, and a delete or a send is not offered. The rule that names an ability most exactly decides."
+msgstr ""
+
+#: templates/base.html
+msgid "Working on it…"
 msgstr ""
 
 #: templates/import/_run_status.html
@@ -2921,12 +3606,20 @@ msgstr ""
 msgid "Would update"
 msgstr ""
 
+#: (descriptors)
+msgid "Wrap long lines"
+msgstr ""
+
 #: src/field.rs
 msgid "Write"
 msgstr ""
 
 #: templates/base.html
 msgid "You are here"
+msgstr ""
+
+#: templates/base.html
+msgid "You are viewing the panel as the role {role}."
 msgstr ""
 
 #: templates/_form_fields.html
@@ -2969,6 +3662,14 @@ msgstr ""
 msgid "Your current password is not correct."
 msgstr ""
 
+#: templates/preferences.html
+msgid "Your details"
+msgstr ""
+
+#: src/lib.rs
+msgid "Your details could not be saved."
+msgstr ""
+
 #: src/board.rs
 msgid "Your layout was saved."
 msgstr ""
@@ -2983,6 +3684,10 @@ msgstr ""
 
 #: src/lib.rs
 msgid "Your password was changed, so you were signed out. Sign in with the new one."
+msgstr ""
+
+#: templates/preferences.html
+msgid "Your picture"
 msgstr ""
 
 #: src/lib.rs
@@ -3005,6 +3710,38 @@ msgstr ""
 msgid "`{{ content }}` is the rendered body; `{{ brand_css }}` the brand stylesheet, `{{ brand.button_bg }}` a brand colour; a `<style>` element here carries the layout's own CSS."
 msgstr ""
 
+#: src/list.rs
+msgid "after"
+msgstr ""
+
+#: templates/list.html
+msgid "and"
+msgstr ""
+
+#: src/list.rs
+msgid "at least"
+msgstr ""
+
+#: src/list.rs
+msgid "at most"
+msgstr ""
+
+#: src/list.rs
+msgid "before"
+msgstr ""
+
+#: src/list.rs
+msgid "between"
+msgstr ""
+
+#: src/medialib/field.rs
+msgid "images"
+msgstr ""
+
+#: src/list.rs
+msgid "is"
+msgstr ""
+
 #: templates/jobs.html
 msgid "mode"
 msgstr ""
@@ -3017,16 +3754,39 @@ msgstr ""
 msgid "of"
 msgstr ""
 
+#: src/list.rs
+msgid "on"
+msgstr ""
+
 #: templates/_upload.html
 msgid "or drop it here"
+msgstr ""
+
+#: src/medialib/field.rs
+msgid "up to {n} MB"
 msgstr ""
 
 #: src/import/pages.rs
 msgid "{field} must be matched to a column."
 msgstr ""
 
+#: src/relation.rs
+msgid "{label}: {n} record"
+msgid_plural "{label}: {n} records"
+msgstr[0] ""
+msgstr[1] ""
+
 #: src/medialib/field.rs
 msgid "{name} is private, and this field is shown to people who are not signed in. Make the file public in Media, or choose another."
+msgstr ""
+
+#: src/medialib/field.rs
+msgid "{name} was not uploaded to this field. Upload the file here."
+msgstr ""
+
+#: src/list.rs
+#: templates/list.html
+msgid "{n} chosen"
 msgstr ""
 
 #: src/jobs.rs
@@ -3035,9 +3795,31 @@ msgid_plural "{n} failed jobs were dropped."
 msgstr[0] ""
 msgstr[1] ""
 
+#: src/medialib/mod.rs
+msgid "{n} file is still used by a record and was kept; deleting it needs the permission to delete linked media."
+msgid_plural "{n} files are still used by records and were kept; deleting them needs the permission to delete linked media."
+msgstr[0] ""
+msgstr[1] ""
+
+#: src/medialib/mod.rs
+msgid "{n} file was kept: deleting files needs a permission you do not hold."
+msgid_plural "{n} files were kept: deleting files needs a permission you do not hold."
+msgstr[0] ""
+msgstr[1] ""
+
 #: templates/media.html
 msgid "{n} file(s)"
 msgstr ""
+
+#: src/medialib/field.rs
+msgid "{n} files at most"
+msgstr ""
+
+#: src/medialib/mod.rs
+msgid "{n} folder still holds something and was kept."
+msgid_plural "{n} folders still hold something and were kept."
+msgstr[0] ""
+msgstr[1] ""
 
 #: src/jobs.rs
 msgid "{n} job is back on its queue."
@@ -3051,6 +3833,11 @@ msgstr ""
 
 #: src/medialib/mod.rs
 msgid "{n} record(s) still use this file; deleting it needs the permission to delete linked media."
+msgstr ""
+
+#: templates/list.html
+#: templates/media.html
+msgid "{n} selected"
 msgstr ""
 
 #: src/medialib/mod.rs

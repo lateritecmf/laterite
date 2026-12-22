@@ -1667,6 +1667,9 @@ pub struct ListMessages {
     pub trashed: Option<Text>,
     /// Said after records come back from the trash.
     pub restored: Option<Text>,
+    /// Said when a delete removed nothing: no row was ticked, or the ticked
+    /// records were already gone.
+    pub none_deleted: Option<Text>,
     /// Asked before the ticked records are deleted.
     pub confirm_delete: Option<Text>,
     /// Asked before the ticked records go to the trash.

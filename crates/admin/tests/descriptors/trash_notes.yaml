@@ -5,6 +5,8 @@ permission: acme.manage_notes
 soft_delete: true
 list:
   deletable: true
+  messages:
+    none_deleted: 'Nothing was removed.'
   columns:
     title: {}
 form:

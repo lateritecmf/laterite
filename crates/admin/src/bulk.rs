@@ -558,8 +558,14 @@ pub(crate) async fn delete_handler(
         Action::Delete => ctx.base_path.clone(),
         Action::Restore | Action::Purge => format!("{}?trashed=1", ctx.base_path),
     };
+    // A list's own words stand in for a delete only: a restore keeps ours.
+    let none = match action {
+        Action::Delete | Action::Purge => ctx.messages.none_deleted.clone(),
+        Action::Restore => None,
+    };
     if ids.is_empty() {
-        session.push_flash(FlashLevel::Error, t!("Select a record first."));
+        let message = none.unwrap_or_else(|| t!("Select a record first."));
+        session.push_flash(FlashLevel::Error, message);
         return crate::form::saved_response(crate::form::is_htmx(&headers), &back);
     }
 
@@ -602,12 +608,17 @@ pub(crate) async fn delete_handler(
         };
         session.push_flash(FlashLevel::Success, message);
     }
+    let silent = outcome.deleted == 0 && outcome.refused.is_empty() && outcome.failed == 0;
     // Each refusal carries its own reason, so they are shown rather than counted.
     for message in outcome.refused {
         session.push_flash(FlashLevel::Error, message);
     }
     if outcome.failed > 0 {
         session.push_flash(FlashLevel::Error, t!("Some records could not be deleted."));
+    }
+    if silent {
+        let message = none.unwrap_or_else(|| t!("No records were deleted."));
+        session.push_flash(FlashLevel::Error, message);
     }
     crate::form::saved_response(crate::form::is_htmx(&headers), &back)
 }

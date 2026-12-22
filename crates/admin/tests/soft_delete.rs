@@ -266,6 +266,9 @@ async fn delete_permanently_removes_only_trashed_records() {
         2,
         "a live record is not purged"
     );
+    // A delete that removed nothing says so, in the list's own words.
+    let (_, html) = send(&app, "GET", "/admin/notes?trashed=1", &session, "").await;
+    assert!(html.contains("Nothing was removed."));
 
     send(&app, "POST", "/admin/notes/delete", &session, "id=1").await;
     send(&app, "POST", "/admin/notes/purge", &session, "id=1").await;

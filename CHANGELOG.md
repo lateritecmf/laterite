@@ -18,6 +18,7 @@ versions follow [Semantic Versioning](https://semver.org/) as Cargo reads it: be
 
 ### Changed
 
+- An icon name on a bulk action, a list toolbar button or a form tab is checked at boot: an unknown name stops the start with the nearest names, as a menu or settings icon does.
 - On a narrow window a form's buttons stack at full width, and a table that scrolls sideways fades at the edge that has more.
 - A list row's pencil is grey and turns orange under the pointer; a link in a table cell is highlighted under the pointer, with no underline.
 - A flash message is a filled surface in its level's colour (green, red, amber) in both colour modes, so it stands apart from the bar and the page.
@@ -28,6 +29,7 @@ versions follow [Semantic Versioning](https://semver.org/) as Cargo reads it: be
 
 ### Added
 
+- A list's `messages.none_deleted` is said when a delete removed nothing. A permanent delete whose ticked records were already gone now says so; it said nothing before.
 - `ui::RowActions` renders the cell that ends a hand-built table row: the pencil (`edit`), the eye for a read-only page (`view`), or only the icon links given (`new`).
 - A `title` attribute anywhere in the admin shows as the standard tooltip.
 - A link carrying `data-lat-view` opens its picture over the page, with a close button and arrows among the pictures of a `data-lat-view-group`.
