@@ -648,17 +648,7 @@ impl Bootstrap {
             // What the plugin's manifest declares joins what its code
             // registered; the same thing in both stops it, like a panic.
             let registered = catch_unwind(AssertUnwindSafe(|| {
-                module.register(&mut contributions);
-                if let Some(manifest) = module.manifest() {
-                    if let Err(e) = crate::manifest::contribute(manifest, mid, &mut contributions) {
-                        panic!("{id}: plugin.yaml: {e}");
-                    }
-                    let set = module.migrations();
-                    let names: Vec<&str> = set.migrations.iter().map(|m| m.name()).collect();
-                    if let Err(e) = manifest.check_migrations(&names) {
-                        panic!("{id}: updates/version.yaml: {e}");
-                    }
-                }
+                crate::manifest::register(*module, &mut contributions)
             }));
             match registered {
                 // Init succeeded: clear the marker so this plugin is not blamed for

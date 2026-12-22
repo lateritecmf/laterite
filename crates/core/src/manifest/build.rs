@@ -35,6 +35,8 @@ pub const LAYOUT: &[&str] = &[
     "assets",
     "src",
     "tests",
+    "examples",
+    "benches",
     "target",
 ];
 

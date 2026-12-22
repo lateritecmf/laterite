@@ -93,6 +93,15 @@ for (file, text) in manifest().descriptors() {
 }
 ```
 
+## Assemble it in a test
+
+```rust
+let mut registry = Registry::new();
+laterite_admin::manifest::register(&acme_blog::Plugin, &mut registry);
+```
+
+`register` adds what the plugin's code registers and what its manifest and `descriptors/` declare.
+
 ## List the versions
 
 `updates/version.yaml` lists each version, oldest first, with what changed and the migrations that came with it.

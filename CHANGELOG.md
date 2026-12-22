@@ -31,6 +31,7 @@ versions follow [Semantic Versioning](https://semver.org/) as Cargo reads it: be
 
 ### Added
 
+- `laterite_admin::manifest::register` assembles a plugin whole (its code, its manifest and its descriptors), for a test that builds a registry by hand.
 - A plugin's `updates/version.yaml`: each version with its note and migrations, read by `manifest!()` as `Manifest::history`. The newest must be the crate's version and every migration listed once, or the plugin does not load.
 - A plugin's `plugin.yaml`, read with `laterite_core::manifest!()` and returned from `Module::manifest`: its id, name, requirements, permissions, menu entries and settings screens in one file. See the Plugin Manifest guide.
 - A plugin's `build.rs` calls `laterite_core::manifest::build::plugin()`, which embeds `plugin.yaml`, the version history and `descriptors/`, and fails the build on a departure from the layout. A YAML file at the top of `descriptors/` registers itself as a resource.

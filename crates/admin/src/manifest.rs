@@ -85,6 +85,37 @@ fn taken(what: &str, name: &str, by: ModuleId, plugin: ModuleId) -> String {
     }
 }
 
+/// Registers a module whole: what its code registers, then what its
+/// manifest declares. The application does this for every module at start;
+/// a test that assembles a plugin by hand calls it in place of
+/// [`Module::register`](laterite_core::Module::register).
+///
+/// ```rust,ignore
+/// let mut registry = Registry::new();
+/// laterite_admin::manifest::register(&acme_blog::Plugin, &mut registry);
+/// ```
+///
+/// # Panics
+///
+/// When the manifest does not read, declares what the code also registers,
+/// or lists migrations the module does not have. The message names the
+/// module and the file.
+pub fn register(module: &dyn laterite_core::Module, registry: &mut Registry) {
+    let id = module.id();
+    registry.set_owner(id);
+    module.register(registry);
+    if let Some(manifest) = module.manifest() {
+        if let Err(e) = contribute(manifest, id, registry) {
+            panic!("{id}: plugin.yaml: {e}");
+        }
+        let set = module.migrations();
+        let names: Vec<&str> = set.migrations.iter().map(|m| m.name()).collect();
+        if let Err(e) = manifest.check_migrations(&names) {
+            panic!("{id}: updates/version.yaml: {e}");
+        }
+    }
+}
+
 /// Adds what `manifest` declares to the registry, on behalf of `plugin`.
 ///
 /// Refuses a manifest written for another plugin, an entry that does not
