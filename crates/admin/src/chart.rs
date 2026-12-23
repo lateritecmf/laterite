@@ -648,7 +648,7 @@ impl Chart {
             String::new()
         };
         Markup::from_override(format!(
-            r#"<figure class="lat-chart" id="{id}">{title}<div class="lat-chart__legend">{legend}</div><div class="lat-chart__body"><div class="lat-chart__y" aria-hidden="true">{ticks}</div><div class="lat-chart__plot"><svg viewBox="0 0 {WIDTH} 100" preserveAspectRatio="none" aria-hidden="true">{svg}</svg><div class="lat-chart__cols" style="grid-template-columns:repeat({n},1fr)" aria-hidden="true">{columns}</div>{empty}</div><div class="lat-chart__x" style="grid-template-columns:repeat({n},1fr)" aria-hidden="true">{dates}</div></div><table class="lat-chart__data"><thead><tr><td></td>{heads}</tr></thead><tbody>{table}</tbody></table></figure>"#
+            r#"<figure class="lat-chart" id="{id}">{title}<div class="lat-chart__legend">{legend}</div><div class="lat-chart__body"><div class="lat-chart__y" aria-hidden="true">{ticks}</div><div class="lat-chart__plot"><svg viewBox="0 0 {WIDTH} 100" preserveAspectRatio="none" aria-hidden="true">{svg}</svg><div class="lat-chart__cols" style="grid-template-columns:repeat({n},1fr)" aria-hidden="true">{columns}</div>{empty}</div><div class="lat-chart__x" style="grid-template-columns:repeat({n},1fr)" aria-hidden="true">{dates}</div></div><div class="lat-chart__data"><table><thead><tr><td></td>{heads}</tr></thead><tbody>{table}</tbody></table></div></figure>"#
         ))
     }
 }

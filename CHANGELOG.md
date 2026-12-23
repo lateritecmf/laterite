@@ -121,6 +121,7 @@ versions follow [Semantic Versioning](https://semver.org/) as Cargo reads it: be
 
 ### Fixed
 
+- A chart with several series no longer widens its page: the table of its values for screen readers kept its full width.
 - Restoring a record that is not in the trash no longer counts as a restore; the list says no records were restored.
 - A job that runs longer than `queue.retry_after_seconds` is no longer claimed and run a second time: a worker renews its claim while the job runs (`QueueDriver::touch`).
 - A list search or text filter over a number column matches by its digits; on Postgres it failed with a server error.
