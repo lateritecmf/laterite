@@ -7,6 +7,10 @@ versions follow [Semantic Versioning](https://semver.org/) as Cargo reads it: be
 
 ## [Unreleased]
 
+## [0.13.0] - 2026-12-24
+
+Plugin structure: a plugin declares itself in `plugin.yaml`, keeps one layout, and embeds both from its build script.
+
 ### Breaking
 
 - A plugin declares itself in `plugin.yaml` and is refused without one: add `plugin.yaml` (`code`, `name`), `updates/version.yaml`, a `build.rs` calling `laterite_core::manifest::build::plugin()` with `laterite-core` under `[build-dependencies]`, return `laterite_core::manifest!()` from `Module::manifest`, and move YAML descriptors to `descriptors/`. The `[package.metadata.laterite]` marker is no longer read. See the Plugin Manifest guide.

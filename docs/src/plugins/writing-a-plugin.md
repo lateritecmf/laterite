@@ -27,8 +27,8 @@ Declare the framework by version in `Cargo.toml`:
 
 ```toml
 [dependencies]
-laterite-core = "0.12"
-laterite-admin = "0.12"
+laterite-core = "0.13"
+laterite-admin = "0.13"
 ```
 
 The dependency requirement is the compatibility statement. `lat plugin add`

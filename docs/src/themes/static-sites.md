@@ -5,7 +5,7 @@ into a directory any static host serves.
 
 ```toml
 [dependencies]
-laterite-web = "0.12"
+laterite-web = "0.13"
 ```
 
 Type | Role

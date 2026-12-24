@@ -31,8 +31,8 @@ Path | Holds
 
 ```toml
 [dependencies]
-lateritecmf = { version = "0.12", features = ["postgres"] }
-laterite-core = "0.12"
+lateritecmf = { version = "0.13", features = ["postgres"] }
+laterite-core = "0.13"
 plugins-manifest = { path = "plugins-manifest" }
 ```
 

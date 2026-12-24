@@ -20,16 +20,16 @@ Every `laterite-*` and `lateritecmf` requirement moves together.
 ```toml
 # Cargo.toml
 [workspace.dependencies]
-lateritecmf = { version = "0.12", features = ["postgres"] }
-laterite-core = "0.12"
-laterite-admin = "0.12"
+lateritecmf = { version = "0.13", features = ["postgres"] }
+laterite-core = "0.13"
+laterite-admin = "0.13"
 ```
 
 ```toml
 # plugins/<folder>/Cargo.toml, for each plugin the application owns
 [dependencies]
-laterite-core = "0.12"
-laterite-admin = "0.12"
+laterite-core = "0.13"
+laterite-admin = "0.13"
 ```
 
 Crate | Description
