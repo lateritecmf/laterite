@@ -1261,6 +1261,10 @@ msgstr ""
 msgid "Height"
 msgstr ""
 
+#: templates/plugins.html
+msgid "History"
+msgstr ""
+
 #: (descriptors)
 msgid "Hits"
 msgstr ""

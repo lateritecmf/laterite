@@ -1258,6 +1258,11 @@ tr.is-drop-after td{box-shadow:inset 0 -2px 0 var(--accent)}
 /* The plugins table: its two forms sit in one line, and on a phone each
    plugin is a block with its actions underneath. */
 .lat-plugins__actions form{display:inline-block;margin-left:6px}
+.lat-plugins__history{margin-top:4px;font-size:var(--fs-12)}
+.lat-plugins__history summary{cursor:pointer;color:var(--text-muted)}
+.lat-plugins__history dl{margin:6px 0 0;display:grid;grid-template-columns:auto 1fr;gap:2px 10px;max-width:420px}
+.lat-plugins__history dt{font-variant-numeric:tabular-nums;white-space:nowrap}
+.lat-plugins__history dd{margin:0;color:var(--text-muted);overflow-wrap:anywhere}
 @media (max-width:768px){
   .lat-plugins thead{display:none}
   .lat-plugins,.lat-plugins tbody,.lat-plugins tr,.lat-plugins td{display:block}

@@ -9,6 +9,7 @@ versions follow [Semantic Versioning](https://semver.org/) as Cargo reads it: be
 
 ### Added
 
+- The Plugins screen shows each plugin's version history, from its `updates/version.yaml`.
 - `lat make:resource` declares the resource's permission in the plugin's `plugin.yaml`; a crate with no `plugin.yaml` still gets it in code.
 
 ## [0.13.0] - 2026-12-24

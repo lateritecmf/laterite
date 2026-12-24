@@ -596,6 +596,8 @@ impl Bootstrap {
         crate::plugins::record_roster(&db, plugin_ids.iter().map(String::as_str)).await?;
         for module in &self.plugin_modules {
             crate::plugins::record_about(&db, module.id().as_str(), &module.about()).await?;
+            let history = module.manifest().map_or(&[][..], |m| m.history());
+            crate::plugins::record_history(&db, module.id().as_str(), history).await?;
         }
 
         // Crash-loop journal: reconcile the previous boot's load markers against

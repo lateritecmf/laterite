@@ -39,6 +39,7 @@ impl Module for PluginsModule {
                 Box::new(CreatePlugins),
                 Box::new(AddPluginAbout),
                 Box::new(AddPluginPending),
+                Box::new(AddPluginHistory),
             ],
         )
     }
@@ -69,6 +70,7 @@ enum LateritePlugins {
     Name,
     Description,
     Pending,
+    History,
 }
 
 struct CreatePlugins;
@@ -170,6 +172,101 @@ impl Migration for AddPluginPending {
         )
         .await
     }
+}
+
+/// Adds the versions a plugin lists in its history, as the running binary
+/// has them.
+struct AddPluginHistory;
+
+#[async_trait(?Send)]
+impl Migration for AddPluginHistory {
+    fn name(&self) -> &str {
+        "0004_add_plugin_history"
+    }
+    async fn up(&self, s: &mut Schema<'_>) -> CoreResult<()> {
+        s.exec(
+            Table::alter()
+                .table(LateritePlugins::Table)
+                .add_column(ColumnDef::new(LateritePlugins::History).text())
+                .to_owned(),
+        )
+        .await
+    }
+    async fn down(&self, s: &mut Schema<'_>) -> CoreResult<()> {
+        s.exec(
+            Table::alter()
+                .table(LateritePlugins::Table)
+                .drop_column(LateritePlugins::History)
+                .to_owned(),
+        )
+        .await
+    }
+}
+
+/// Records the versions a plugin's `updates/version.yaml` lists, with what
+/// each changed. A plugin with no history clears what an older binary
+/// recorded.
+pub async fn record_history(
+    db: &Db,
+    plugin_id: &str,
+    releases: &[laterite_core::manifest::Release],
+) -> anyhow::Result<()> {
+    let kept: Vec<serde_json::Value> = releases
+        .iter()
+        .map(|r| serde_json::json!({ "version": r.version, "note": r.note }))
+        .collect();
+    let (sql, values) = build(
+        db.backend,
+        Query::update()
+            .table(LateritePlugins::Table)
+            .value(
+                LateritePlugins::History,
+                (!kept.is_empty()).then(|| serde_json::Value::Array(kept).to_string()),
+            )
+            .and_where(Expr::col(LateritePlugins::PluginId).eq(plugin_id))
+            .to_owned(),
+    );
+    bind_values(sqlx::query(&sql), values)
+        .execute(&db.pool)
+        .await?;
+    Ok(())
+}
+
+/// Each plugin's recorded history, newest version first, as (version, what
+/// changed), by plugin id.
+pub async fn histories(
+    db: &Db,
+) -> anyhow::Result<std::collections::HashMap<String, Vec<(String, String)>>> {
+    let (sql, values) = build(
+        db.backend,
+        Query::select()
+            .columns([LateritePlugins::PluginId, LateritePlugins::History])
+            .from(LateritePlugins::Table)
+            .and_where(Expr::col(LateritePlugins::History).is_not_null())
+            .to_owned(),
+    );
+    let rows = bind_values(sqlx::query(&sql), values)
+        .fetch_all(&db.pool)
+        .await?;
+    Ok(rows
+        .iter()
+        .filter_map(|r| {
+            let id = r.get_text("plugin_id").ok()?;
+            let text = r.get_text_opt("history").ok().flatten()?;
+            let listed: Vec<serde_json::Value> = serde_json::from_str(&text).ok()?;
+            let mut lines: Vec<(String, String)> = listed
+                .iter()
+                .map(|v| {
+                    (
+                        v["version"].as_str().unwrap_or_default().to_string(),
+                        v["note"].as_str().unwrap_or_default().to_string(),
+                    )
+                })
+                .collect();
+            lines.reverse();
+            Some((id, lines))
+        })
+        .collect())
 }
 
 /// What [`set_pending`] records for a plugin whose tables are to be removed
@@ -606,11 +703,14 @@ struct PluginView {
     removing: bool,
     /// Why the last removal did not finish, when it did not.
     removal_failed: String,
+    /// Its versions, newest first, each with what changed.
+    history: Vec<(String, String)>,
 }
 
 impl PluginView {
-    fn from_row(row: PluginRow) -> Self {
+    fn from_row(row: PluginRow, history: Vec<(String, String)>) -> Self {
         PluginView {
+            history,
             name: row.name.unwrap_or_default(),
             description: row.description.unwrap_or_default(),
             version: row.version.unwrap_or_else(|| "--".to_string()),
@@ -652,11 +752,18 @@ pub(crate) async fn index(
         Ok(rows) => rows,
         Err(_) => return render_error(),
     };
+    let mut history = histories(&state.db).await.unwrap_or_default();
     render(PluginsTemplate {
         shell,
         toggle_action: format!("{}/plugins/toggle", state.admin_path),
         data_action: format!("{}/plugins/data", state.admin_path),
-        plugins: rows.into_iter().map(PluginView::from_row).collect(),
+        plugins: rows
+            .into_iter()
+            .map(|row| {
+                let listed = history.remove(&row.id).unwrap_or_default();
+                PluginView::from_row(row, listed)
+            })
+            .collect(),
     })
 }
 
@@ -879,13 +986,29 @@ mod tests {
         assert_eq!(row.name.as_deref(), Some("Blog"));
         assert_eq!(row.description.as_deref(), Some("Posts and categories."));
         assert_eq!(row.version.as_deref(), Some("1.2.0"));
-        let view = PluginView::from_row(row);
+        let view = PluginView::from_row(row, Vec::new());
         assert_eq!(
             (view.name.as_str(), view.version.as_str()),
             ("Blog", "1.2.0")
         );
 
         // A binary that says nothing clears what the older one recorded.
+        // Its history is kept beside it, and read back newest first.
+        let listed = laterite_core::manifest::history(
+            "1.0.0: First version.\n1.1.0:\n  note: Added tags.\n  migrations: [0002_add_tags]\n",
+            "1.1.0",
+        )
+        .unwrap();
+        record_history(&db, "acme.blog", &listed).await.unwrap();
+        assert_eq!(
+            histories(&db).await.unwrap()["acme.blog"],
+            [
+                ("1.1.0".to_string(), "Added tags.".to_string()),
+                ("1.0.0".to_string(), "First version.".to_string()),
+            ]
+        );
+        record_history(&db, "acme.blog", &[]).await.unwrap();
+        assert!(histories(&db).await.unwrap().is_empty());
         record_about(&db, "acme.blog", &laterite_core::ModuleAbout::default())
             .await
             .unwrap();
