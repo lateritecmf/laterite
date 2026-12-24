@@ -164,9 +164,9 @@ a:hover{color:var(--text-link-hover);text-decoration:underline;text-underline-of
 .lat-usermenu__name{padding:8px 10px 6px;font-size:var(--fs-12);color:var(--text-muted);border-bottom:1px solid var(--border-subtle);margin-bottom:4px}
 .lat-usermenu__item{display:block;width:100%;text-align:left;padding:8px 10px;font-family:var(--font-body);font-size:var(--fs-13);color:var(--text-body);background:transparent;border:0;border-radius:var(--radius-control);cursor:pointer;text-decoration:none}
 .lat-usermenu__item:hover{background:var(--accent-subtle)}
-.lat-usermenu__poweredby{display:flex;align-items:center;gap:6px;margin-top:4px;padding:8px 10px;border-top:1px solid var(--border-subtle);font-family:var(--font-body);font-size:var(--fs-11);color:var(--text-subtle);text-decoration:none}
+.lat-usermenu__poweredby{display:flex;align-items:center;gap:6px;margin-top:4px;padding:8px 10px;border-top:1px solid var(--border-subtle);font-family:var(--font-body);font-size:var(--fs-11);color:var(--text-muted);text-decoration:none}
 .lat-usermenu__poweredby img{width:14px;height:14px;opacity:.7}
-.lat-usermenu__poweredby:hover{color:var(--text-muted)}
+.lat-usermenu__poweredby:hover{color:var(--text-body)}
 .lat-modebtn{display:inline-flex;align-items:center;justify-content:center;width:40px;height:40px;font-size:16px;border-radius:var(--radius-control);border:1px solid rgba(244,237,228,.22);background:transparent;color:var(--bone-200);cursor:pointer;transition:var(--transition-control)}
 /* The link out to the site: same footprint as the mode button beside it, so
    the two read as one group of controls. */
@@ -1108,7 +1108,7 @@ tr.is-drop-after td{box-shadow:inset 0 -2px 0 var(--accent)}
 .lat-mediafield__open[href]:hover .lat-media-card__name{text-decoration:underline}
 .lat-mediafield__open:focus-visible{outline:none;box-shadow:var(--ring-focus)}
 .lat-mediafield__tile .lat-media-card__name{font-size:var(--fs-12)}
-.lat-mediafield__remove{align-self:flex-end;border:0;background:transparent;color:var(--text-muted);cursor:pointer;font-size:var(--fs-12);padding:0}
+.lat-mediafield__remove{align-self:flex-end;border:0;background:transparent;color:var(--text-muted);cursor:pointer;font-size:var(--fs-12);padding:0;min-width:24px;min-height:24px}
 .lat-mediafield__remove:hover{color:var(--danger)}
 .lat-mediafield__actions{display:flex;gap:8px}
 .lat-mediafield--multi .lat-mediafield__tile[draggable]{cursor:grab}

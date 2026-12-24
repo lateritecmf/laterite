@@ -1693,6 +1693,7 @@ window.lat.widget('media-field', function (root) {
       '<span class="lat-media-card__thumb"></span>' +
       '<span class="lat-media-card__name"></span></a>' +
       '<button type="button" class="lat-mediafield__remove">&times;</button>';
+    el.querySelector('.lat-mediafield__remove').setAttribute('aria-label', root.getAttribute('data-lat-remove') || 'Remove');
     if (item.url) el.querySelector('.lat-mediafield__open').href = item.url;
     var thumb = el.querySelector('.lat-media-card__thumb');
     if (item.is_image) {
@@ -2156,6 +2157,12 @@ window.lat.widget('repeater', function (root) {
     list.forEach(function (row, index) {
       row.querySelectorAll('[name]').forEach(function (control) {
         control.name = control.name.replace(/\[[^\]]*\]/, '[' + index + ']');
+      });
+      // A label finds its control by id, so the ids follow the names.
+      ['id', 'for', 'aria-describedby', 'aria-labelledby'].forEach(function (attr) {
+        row.querySelectorAll('[' + attr + '*="["]').forEach(function (el) {
+          el.setAttribute(attr, el.getAttribute(attr).replace(/\[[^\]]*\]/, '[' + index + ']'));
+        });
       });
       var up = row.querySelector('.lat-repeater__up');
       var down = row.querySelector('.lat-repeater__down');
@@ -4140,11 +4147,11 @@ window.lat.widget('palette', function (button) {
     '<div class="lat-palette__backdrop" data-palette-close></div>' +
     '<div class="lat-palette__panel">' +
     '<div class="lat-palette__bar">' +
-    '<input class="lat-palette__input" type="text" autocomplete="off" role="combobox" aria-expanded="true" aria-autocomplete="list">' +
+    '<input class="lat-palette__input" type="text" autocomplete="off" role="combobox" aria-expanded="true" aria-autocomplete="list" aria-controls="lat-palette-list">' +
     '<button class="lat-palette__send" type="button" hidden><svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 19V5"/><path d="m5 12 7-7 7 7"/></svg></button>' +
     '</div>' +
     '<div class="lat-palette__progress" hidden></div>' +
-    '<ul class="lat-palette__list" role="listbox"></ul>' +
+    '<ul class="lat-palette__list" id="lat-palette-list" role="listbox"></ul>' +
     '<div class="lat-palette__canvas" hidden></div>' +
     '<p class="lat-palette__status" role="status" aria-live="polite"></p>' +
     '</div>';
@@ -4170,6 +4177,7 @@ window.lat.widget('palette', function (button) {
   var pending = 0;
   input.placeholder = button.getAttribute('data-palette-placeholder') || '';
   input.setAttribute('aria-label', label);
+  list.setAttribute('aria-label', label);
   // A mode's prefix, typed first, keeps the box to that mode: what was typed
   // without it, and the mode.
   function typed() {
@@ -4200,13 +4208,22 @@ window.lat.widget('palette', function (button) {
   }
   function mark(index) {
     var all = items();
-    if (!all.length) { active = -1; return; }
+    if (!all.length) { active = -1; input.removeAttribute('aria-activedescendant'); return; }
     active = (index + all.length) % all.length;
-    all.forEach(function (a, i) { a.classList.toggle('is-active', i === active); });
+    all.forEach(function (a, i) {
+      a.classList.toggle('is-active', i === active);
+      if (a.getAttribute('role') !== 'option') return;
+      a.id = 'lat-palette-hit-' + i;
+      a.setAttribute('aria-selected', i === active ? 'true' : 'false');
+    });
+    // The box keeps the focus, so it names the marked hit for a screen reader.
+    if (all[active].id) input.setAttribute('aria-activedescendant', all[active].id);
+    else input.removeAttribute('aria-activedescendant');
     all[active].scrollIntoView({ block: 'nearest' });
   }
   function row(hit) {
     var li = document.createElement('li');
+    li.setAttribute('role', 'presentation');
     var a = document.createElement('a');
     a.className = 'lat-palette__hit';
     a.href = hit.href;
@@ -4245,9 +4262,13 @@ window.lat.widget('palette', function (button) {
     if (!hits.length && !asks) {
       var empty = document.createElement('li');
       empty.className = 'lat-palette__empty';
+      empty.setAttribute('role', 'option');
+      empty.setAttribute('aria-disabled', 'true');
+      empty.setAttribute('aria-selected', 'false');
       empty.textContent = button.getAttribute('data-palette-empty') || '';
       list.appendChild(empty);
       active = -1;
+      input.removeAttribute('aria-activedescendant');
       return;
     }
     var sentence = q.split(/\s+/).length > 3;

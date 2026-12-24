@@ -16,6 +16,7 @@ versions follow [Semantic Versioning](https://semver.org/) as Cargo reads it: be
 
 ### Fixed
 
+- A settings form's labels name their fields, and the command palette reads as a list with its marked hit, to a screen reader.
 - A password manager fills the sign-in dialog shown when a session ends: its username was read-only, which managers pass over.
 - A number sent as text (a number input, a select of ids) saves into an integer or decimal column on Postgres; it was refused there.
 

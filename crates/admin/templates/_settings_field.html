@@ -7,7 +7,7 @@
     </div>
     {% else %}
     <div class="lat-field{{ field.layout }}"{{ field.attrs|safe }}>
-      <label class="lat-field__label">{{ field.label }}</label>
+      <label class="lat-field__label" for="{{ field.id }}">{{ field.label }}</label>
       {{ field.control|safe }}
       {% if let Some(help) = field.help %}<p class="lat-help">{{ help }}</p>{% endif %}
     </div>

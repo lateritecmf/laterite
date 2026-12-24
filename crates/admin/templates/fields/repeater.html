@@ -27,7 +27,7 @@
 <div class="lat-repeater__row lat-repeater__row--compact">
   {% for cell in row %}
   <div class="lat-field">
-    <span class="lat-visually-hidden">{{ cell.label }}</span>
+    <label class="lat-visually-hidden" for="{{ cell.id }}">{{ cell.label }}</label>
     {{ cell.control|safe }}
   </div>
   {% endfor %}
@@ -40,7 +40,7 @@
 {% macro cells(row) %}
 {% for cell in row %}
 <div class="lat-field">
-  <span class="lat-field__label">{{ cell.label }}</span>
+  <label class="lat-field__label" for="{{ cell.id }}">{{ cell.label }}</label>
   {{ cell.control|safe }}
   {% if !cell.help.is_empty() %}<p class="lat-help">{{ cell.help }}</p>{% endif %}
 </div>
@@ -78,7 +78,7 @@
       <div class="lat-repeater__fields">
         {% for cell in kind.cells %}
         <div class="lat-field">
-          <span class="lat-field__label">{{ cell.label }}</span>
+          <label class="lat-field__label" for="{{ cell.id }}">{{ cell.label }}</label>
           {{ cell.control|safe }}
           {% if !cell.help.is_empty() %}<p class="lat-help">{{ cell.help }}</p>{% endif %}
         </div>

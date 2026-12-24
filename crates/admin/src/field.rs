@@ -1111,6 +1111,7 @@ fn render_row(
             };
             let vm = sub.field_type.view_model(&sub_cx);
             RepeaterCell {
+                id: name.clone(),
                 label: cx.i18n.t(&sub.field.label),
                 control: sub.field_type.render_default(&vm).into_string(),
                 help: sub
@@ -1152,6 +1153,9 @@ fn is_blank_row(row: &serde_json::Value) -> bool {
 /// One rendered cell of a repeater row.
 #[derive(Serialize, Deserialize)]
 struct RepeaterCell {
+    /// The control's DOM id, which the label points at.
+    #[serde(default)]
+    id: String,
     label: String,
     control: String,
     /// The sub-field's own help text. A collapsed row shows less context than an
