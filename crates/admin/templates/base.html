@@ -131,7 +131,7 @@
       <div class="lat-alert lat-session__error" role="alert" hidden></div>
       <div class="lat-field">
         <label class="lat-field__label" for="lat-session-username">{{ shell.t("Username") }}</label>
-        <input class="lat-input" type="text" id="lat-session-username" name="username" value="{{ shell.username }}" autocomplete="username" readonly>
+        <input class="lat-input" type="text" id="lat-session-username" name="username" value="{{ shell.username }}" data-lat-user="{{ shell.username }}" autocomplete="username" autocapitalize="none" spellcheck="false" required>
       </div>
       <div class="lat-field">
         <label class="lat-field__label" for="lat-session-password">{{ shell.t("Password") }}</label>

@@ -1116,7 +1116,12 @@ document.addEventListener('htmx:sendError', latRequestFailed);
     pending = [];
     queue.forEach(function (run) { run(); });
   }
+  // The username is an ordinary field, which is what a password manager
+  // fills: one marked read-only is passed over, and the saved password with
+  // it. Signing in as someone else is a new page, not this one carried on.
+  var username = dialog.querySelector('input[name="username"]');
   form.addEventListener('submit', function (e) {
+    if (username && username.value.trim() !== username.getAttribute('data-lat-user')) return;
     e.preventDefault();
     error.hidden = true;
     fetch(form.action, {

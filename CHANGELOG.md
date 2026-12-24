@@ -15,6 +15,7 @@ versions follow [Semantic Versioning](https://semver.org/) as Cargo reads it: be
 
 ### Fixed
 
+- A password manager fills the sign-in dialog shown when a session ends: its username was read-only, which managers pass over.
 - A number sent as text (a number input, a select of ids) saves into an integer or decimal column on Postgres; it was refused there.
 
 ## [0.13.0] - 2026-12-24
