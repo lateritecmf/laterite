@@ -7,6 +7,8 @@ versions follow [Semantic Versioning](https://semver.org/) as Cargo reads it: be
 
 ## [Unreleased]
 
+## [0.13.1] - 2026-12-24
+
 ### Added
 
 - A `duplicate` bulk action copies each ticked record through its form: `duplicate: { title: name }` on a list's `bulk_actions`. A field type says whether a copy carries its value with `FieldType::copies`.
