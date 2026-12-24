@@ -268,9 +268,17 @@ async fn a_section_lists_its_entries_in_the_sidebar_and_marks_the_tab() {
 
     assert!(
         html.contains(r#"<nav class="lat-breadcrumb""#)
-            && html.contains(r#"href="/admin/pages">Content</a>"#)
+            && html.contains(r#"<summary>Content</summary>"#)
             && html.contains(r#"href="/admin/posts">Posts</a>"#),
         "the way here: the section, then the entry: {html}"
+    );
+    // The section's crumb opens its pages, the one shown marked.
+    let crumb = html.find("lat-crumbmenu").expect(&html);
+    let menu = &html[crumb..crumb + html[crumb..].find("</details>").unwrap()];
+    assert!(
+        menu.contains(r#"<a href="/admin/pages">Pages</a>"#)
+            && menu.contains(r#"<a href="/admin/posts" aria-current="page">Posts</a>"#),
+        "{menu}"
     );
 
     let (_, html) = get(&app, "/admin/orders", &root).await;

@@ -1028,8 +1028,25 @@ impl Shell {
             .map(|n| CrumbView {
                 label: n.label.clone(),
                 href: n.path.clone(),
+                menu: Vec::new(),
             })
             .collect();
+        // A section's crumb lists the section's pages: its own link leads
+        // to the first of them, which on that page looks like nothing
+        // happening, and on a phone the side menu is out of sight.
+        let pages: Vec<(String, String, bool)> = sidebar
+            .iter()
+            .flat_map(|g| g.items.iter())
+            .filter(|i| !i.is_heading() && !i.is_ruler() && !i.path.is_empty())
+            .map(|i| (i.label.clone(), i.path.clone(), i.active))
+            .collect();
+        // A section with a page of its own (Settings and its index) keeps
+        // its link: the menu is for a section whose link is one of its pages.
+        if let Some(section) = crumbs.first_mut() {
+            if pages.len() > 1 && pages.iter().any(|(_, href, _)| *href == section.href) {
+                section.menu = pages;
+            }
+        }
         if let Some(entry) = sidebar
             .iter()
             .flat_map(|g| g.items.iter())
@@ -1038,6 +1055,7 @@ impl Shell {
             crumbs.push(CrumbView {
                 label: entry.label.clone(),
                 href: entry.path.clone(),
+                menu: Vec::new(),
             });
         }
         Shell {
@@ -1244,6 +1262,7 @@ impl Shell {
             shell.crumbs.push(CrumbView {
                 label: self.tt(&label),
                 href,
+                menu: Vec::new(),
             });
         }
         render(PageTemplate {
@@ -8204,6 +8223,10 @@ struct LocaleOption {
 struct CrumbView {
     label: String,
     href: String,
+    /// The pages under it, when it is a section: its crumb opens them as a
+    /// menu. Each is its label, its address, and whether it is the page
+    /// shown.
+    menu: Vec<(String, String, bool)>,
 }
 
 /// One tab above a page, from a settings item's tabs.

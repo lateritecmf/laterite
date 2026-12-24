@@ -531,6 +531,12 @@ textarea.lat-input[rows]:not([data-lat-grow="off"]){min-height:calc(var(--rows) 
 .lat-breadcrumb{display:flex;align-items:center;gap:8px;font-size:var(--fs-12);color:var(--text-muted);margin-bottom:14px}
 .lat-breadcrumb a{color:var(--text-muted)}
 .lat-breadcrumb a:hover{color:var(--text-link)}
+.lat-crumbmenu>summary{color:var(--text-muted);gap:4px;border-radius:var(--radius-sm)}
+.lat-crumbmenu>summary::after{content:"";width:6px;height:6px;border-right:1.5px solid currentColor;border-bottom:1.5px solid currentColor;transform:rotate(45deg) translateY(-2px)}
+.lat-crumbmenu>summary:hover,.lat-crumbmenu[open]>summary{color:var(--text-link)}
+.lat-crumbmenu .lat-menu__panel{left:0;right:auto;min-width:200px;max-width:min(320px,calc(100vw - 32px));max-height:60vh;overflow-y:auto}
+.lat-crumbmenu .lat-menu__panel a{color:var(--text-body);white-space:normal;padding:9px 10px}
+.lat-crumbmenu .lat-menu__panel a[aria-current="page"]{background:var(--accent-subtle);font-weight:600}
 .lat-formtabs{margin-top:18px}
 .lat-formtabs .lat-pagetabs__tab{display:inline-flex;align-items:center;gap:6px;background:none;border-width:0 0 2px;border-style:solid;border-color:transparent;cursor:pointer;font-family:var(--font-body)}
 .lat-formtabs .lat-pagetabs__tab:hover{color:var(--text-body)}
