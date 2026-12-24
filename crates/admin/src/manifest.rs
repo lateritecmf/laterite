@@ -116,6 +116,30 @@ pub fn register(module: &dyn laterite_core::Module, registry: &mut Registry) {
     }
 }
 
+/// The text a manifest shows an operator: the plugin's name and description,
+/// and every label its permissions, menu entries and settings screens carry.
+/// `lat i18n extract` collects these, so they are translated like the rest.
+pub fn sources(manifest: &Manifest) -> Result<Vec<String>, String> {
+    let id = manifest.id();
+    let mut registry = Registry::new();
+    registry.set_owner(id);
+    contribute(manifest, id, &mut registry)?;
+    let mut all = vec![manifest.name.clone()];
+    if !manifest.description.is_empty() {
+        all.push(manifest.description.clone());
+    }
+    for item in registry.items::<Permission>() {
+        all.extend(laterite_core::collect_sources(item));
+    }
+    for item in registry.items::<NavItem>() {
+        all.extend(laterite_core::collect_sources(item));
+    }
+    for item in registry.items::<SettingsItem>() {
+        all.extend(laterite_core::collect_sources(item));
+    }
+    Ok(all)
+}
+
 /// Adds what `manifest` declares to the registry, on behalf of `plugin`.
 ///
 /// Refuses a manifest written for another plugin, an entry that does not
@@ -261,6 +285,14 @@ mod tests {
             ["tagline", "per_page"],
             "fields keep the file's order"
         );
+    }
+
+    #[test]
+    fn a_manifest_gives_its_text_for_translation() {
+        let said = sources(&manifest(SECTIONS)).unwrap();
+        for text in ["Blog", "Manage the blog", "Publish", "Publishing"] {
+            assert!(said.iter().any(|s| s == text), "{text} in {said:?}");
+        }
     }
 
     #[test]

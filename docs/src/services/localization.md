@@ -36,6 +36,13 @@ lat i18n status           # per-locale coverage
 lat i18n check            # fail if any messages.pot is stale; run in CI
 ```
 
+`extract` reads | For
+--- | ---
+`src/**/*.rs` | `t!`, `tp!`, `tn!` and the message helpers
+`templates/**/*.html` | `shell.t(...)` and `shell.tf(...)` calls
+`descriptors/*.yaml` | Every label a resource carries
+`plugin.yaml` | The plugin's name and description, and the labels of its permissions, menu entries and settings screens
+
 A translator fills in `msgstr`:
 
 ```po

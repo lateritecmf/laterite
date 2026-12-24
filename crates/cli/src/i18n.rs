@@ -329,6 +329,18 @@ fn collect(krate: &Path) -> Result<Catalog> {
             add(&mut cat, None, source, None, at.clone());
         }
     }
+    // A plugin's manifest carries its name and the labels of its
+    // permissions, menu entries and settings screens.
+    let manifest = krate.join(laterite_core::manifest::MANIFEST_FILE);
+    if manifest.is_file() {
+        let at = rel(krate, &manifest);
+        let read = laterite_core::manifest::Manifest::parse(&fs::read_to_string(&manifest)?, "")
+            .and_then(|m| laterite_admin::manifest::sources(&m))
+            .map_err(|e| anyhow::anyhow!("{at}: {e}"))?;
+        for source in read {
+            add(&mut cat, None, source, None, at.clone());
+        }
+    }
     Ok(cat)
 }
 

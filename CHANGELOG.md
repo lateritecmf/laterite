@@ -32,6 +32,7 @@ versions follow [Semantic Versioning](https://semver.org/) as Cargo reads it: be
 
 ### Added
 
+- `lat i18n extract` reads a plugin's `plugin.yaml`: its name, description and the labels of its permissions, menu entries and settings screens.
 - `lat migrate status` and `lat migrate rollback [--step N]`: every start of the application records the migrations it applied as one run, and a rollback reverses the last run across every module it touched. `migration::history`, `rollback_run` and `begin_run` are the functions behind them.
 - `laterite_admin::manifest::register` assembles a plugin whole (its code, its manifest and its descriptors), for a test that builds a registry by hand.
 - A plugin's `updates/version.yaml`: each version with its note and migrations, read by `manifest!()` as `Manifest::history`. The newest must be the crate's version and every migration listed once, or the plugin does not load.
