@@ -2477,6 +2477,10 @@ async fn write_related(
     let backend = cx.backend();
     let fail = |e: sqlx::Error| SaveError::Failed(format!("{}: {e}", related.entity));
     let mut stamped;
+    let fitted = persist::fit_numbers(cx, &related.entity, rec)
+        .await
+        .map_err(fail)?;
+    let rec = fitted.as_ref().unwrap_or(rec);
     let rec = if related.timestamps {
         let now = chrono::Utc::now();
         stamped = rec.clone();
@@ -5111,6 +5115,9 @@ mod tests {
                     )
                     .col(ColumnDef::new(Alias::new("code")).text().not_null())
                     .col(ColumnDef::new(Alias::new("name")).text().not_null())
+                    // Number columns, for what a number input submits as text.
+                    .col(ColumnDef::new(Alias::new("seats")).big_integer())
+                    .col(ColumnDef::new(Alias::new("price")).double())
                     // Nullable, so a form that does not opt into timestamps
                     // still inserts.
                     .col(ColumnDef::new(Alias::new("created_at")).text())
@@ -5308,6 +5315,73 @@ mod tests {
     pub(super) async fn test_db() -> (Db, TestGuard) {
         let samples = MigrationSet::new("test.samples", vec![Box::new(CreateSamples)]);
         connect_test(&[samples]).await
+    }
+
+    /// A number arrives from a form as text. Every backend must take it for
+    /// an integer or a decimal column: Postgres refuses text there.
+    #[tokio::test]
+    async fn text_for_a_number_column_is_written_as_the_number() {
+        use crate::list::{ListColumn, ListConfig};
+        use crate::persist::{save, DefaultPersister, SaveRequest};
+        let (db, _guard) = test_db().await;
+        let list = ListConfig::new(
+            "samples",
+            "Samples",
+            ["code", "name", "seats", "price"]
+                .map(|c| ListColumn::new(c, c))
+                .to_vec(),
+        );
+        let persister = DefaultPersister::from_list(&list);
+        let actor = laterite_core::Actor::system("test");
+        let mut rec = Record::new("samples");
+        rec.set("code", "n1");
+        rec.set("name", "42");
+        rec.set("seats", "120");
+        rec.set("price", "12.5");
+        save(
+            SaveRequest {
+                db: &db,
+                cache: None,
+                listeners: &[],
+                persister: &persister,
+                actor: &actor,
+                op: laterite_core::Op::Create,
+                id: None,
+                then: None,
+            },
+            &mut rec,
+        )
+        .await
+        .expect("a number sent as text is saved");
+        assert_eq!(fetch_text(&db, "seats", "n1").await.as_deref(), Some("120"));
+        assert_eq!(
+            fetch_text(&db, "price", "n1").await.as_deref(),
+            Some("12.5")
+        );
+        // A text column keeps its text, digits or not.
+        assert_eq!(fetch_text(&db, "name", "n1").await.as_deref(), Some("42"));
+
+        let id = rec.id().expect("the new row's id").to_string();
+        let mut change = Record::new("samples");
+        change.set("seats", "80");
+        change.set("price", "");
+        save(
+            SaveRequest {
+                db: &db,
+                cache: None,
+                listeners: &[],
+                persister: &persister,
+                actor: &actor,
+                op: laterite_core::Op::Update,
+                id: Some(&id),
+                then: None,
+            },
+            &mut change,
+        )
+        .await
+        .expect("and updated");
+        assert_eq!(fetch_text(&db, "seats", "n1").await.as_deref(), Some("80"));
+        assert_eq!(fetch_text(&db, "price", "n1").await, None);
     }
 
     /// Reads a single text column from the one row matching `code`, so a test can

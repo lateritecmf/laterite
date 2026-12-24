@@ -13,6 +13,10 @@ versions follow [Semantic Versioning](https://semver.org/) as Cargo reads it: be
 - The Plugins screen shows each plugin's version history, from its `updates/version.yaml`.
 - `lat make:resource` declares the resource's permission in the plugin's `plugin.yaml`; a crate with no `plugin.yaml` still gets it in code.
 
+### Fixed
+
+- A number sent as text (a number input, a select of ids) saves into an integer or decimal column on Postgres; it was refused there.
+
 ## [0.13.0] - 2026-12-24
 
 Plugin structure: a plugin declares itself in `plugin.yaml`, keeps one layout, and embeds both from its build script.

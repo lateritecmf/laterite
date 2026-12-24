@@ -147,6 +147,77 @@ fn bind(value: Option<&AttrValue>) -> SimpleExpr {
     }
 }
 
+/// `rec` with each text value headed for a number column written as the
+/// number it reads as, on Postgres, which refuses text for an integer or
+/// decimal column where SQLite and MySQL convert it themselves. A number
+/// input, a select of ids and a hidden field all submit text; this is where
+/// it meets the column. `None` when nothing changes. A value that does not
+/// read as a number is left as it is, for the database to refuse.
+pub(crate) async fn fit_numbers(
+    cx: &mut SaveCx<'_>,
+    table: &str,
+    rec: &Record,
+) -> Result<Option<Record>, sqlx::Error> {
+    if cx.backend() != laterite_core::DbBackend::Postgres {
+        return Ok(None);
+    }
+    let texts: Vec<&str> = rec
+        .iter()
+        .filter(|(_, value)| matches!(value, AttrValue::Text(text) if !text.is_empty()))
+        .map(|(key, _)| key)
+        .collect();
+    if texts.is_empty() {
+        return Ok(None);
+    }
+    let (sql, values) = to_sql(
+        cx.backend(),
+        Query::select()
+            // The catalogue's own types (`name`) are not ones the driver
+            // reads: both come back as text.
+            .expr_as(
+                Expr::col(Alias::new("column_name")).cast_as(Alias::new("text")),
+                Alias::new("column_name"),
+            )
+            .expr_as(
+                Expr::col(Alias::new("data_type")).cast_as(Alias::new("text")),
+                Alias::new("data_type"),
+            )
+            .from((Alias::new("information_schema"), Alias::new("columns")))
+            .and_where(Expr::col(Alias::new("table_schema")).eq(Expr::cust("current_schema()")))
+            .and_where(Expr::col(Alias::new("table_name")).eq(table))
+            .and_where(Expr::col(Alias::new("column_name")).is_in(texts.iter().copied()))
+            .to_owned(),
+    );
+    let rows = bind_values(sqlx::query(&sql), values)
+        .fetch_all(cx.conn())
+        .await?;
+    let mut fitted: Option<Record> = None;
+    for row in &rows {
+        let (Ok(column), Ok(kind)) = (row.get_text("column_name"), row.get_text("data_type"))
+        else {
+            continue;
+        };
+        let Some(text) = rec.text(&column).map(str::trim) else {
+            continue;
+        };
+        let number = match kind.as_str() {
+            "smallint" | "integer" | "bigint" => text.parse::<i64>().ok().map(AttrValue::Int),
+            "real" | "double precision" | "numeric" => text
+                .parse::<f64>()
+                .ok()
+                .filter(|n| n.is_finite())
+                .map(AttrValue::Float),
+            _ => None,
+        };
+        if let Some(number) = number {
+            fitted
+                .get_or_insert_with(|| rec.clone())
+                .set(column, number);
+        }
+    }
+    Ok(fitted)
+}
+
 /// Runs the listeners around a persister write: each `before_save` may change
 /// the record or refuse the write, then the persister writes, then each
 /// `after_save` runs. `after_save` is not atomic with the write.
@@ -479,6 +550,10 @@ impl DefaultPersister {
 #[async_trait]
 impl Persister for DefaultPersister {
     async fn create(&self, cx: &mut SaveCx<'_>, rec: &Record) -> Result<i64, SaveError> {
+        let fitted = fit_numbers(cx, &self.entity, rec)
+            .await
+            .map_err(|e| SaveError::Failed(e.to_string()))?;
+        let rec = fitted.as_ref().unwrap_or(rec);
         // The PK is database-assigned, so the insert never lists it. Scope the
         // builder so it drops before the await, keeping the future `Send`.
         let stmt = {
@@ -498,6 +573,10 @@ impl Persister for DefaultPersister {
 
     async fn update(&self, cx: &mut SaveCx<'_>, id: &str, rec: &Record) -> Result<(), SaveError> {
         let backend = cx.backend();
+        let fitted = fit_numbers(cx, &self.entity, rec)
+            .await
+            .map_err(|e| SaveError::Failed(e.to_string()))?;
+        let rec = fitted.as_ref().unwrap_or(rec);
         // Only what the record carries: an attribute a field type left out (a
         // blank password, a sealed value's mask) keeps the stored value.
         let columns: Vec<String> = rec
