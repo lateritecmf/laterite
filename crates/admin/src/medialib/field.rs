@@ -366,6 +366,10 @@ fn ids_in(value: &str) -> Vec<i64> {
 }
 
 impl FieldType for MediaField {
+    fn copies(&self) -> bool {
+        false
+    }
+
     fn view_key(&self) -> &'static str {
         "media"
     }

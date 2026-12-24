@@ -9,6 +9,7 @@ versions follow [Semantic Versioning](https://semver.org/) as Cargo reads it: be
 
 ### Added
 
+- A `duplicate` bulk action copies each ticked record through its form: `duplicate: { title: name }` on a list's `bulk_actions`. A field type says whether a copy carries its value with `FieldType::copies`.
 - A section's breadcrumb opens a menu of the section's pages; it led to the first of them, which on that page did nothing.
 - The Plugins screen shows each plugin's version history, from its `updates/version.yaml`.
 - `lat make:resource` declares the resource's permission in the plugin's `plugin.yaml`; a crate with no `plugin.yaml` still gets it in code.

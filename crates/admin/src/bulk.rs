@@ -335,6 +335,112 @@ async fn set_selected(
     outcome
 }
 
+/// How many values are tried for a field that must be unique before a copy
+/// is given up.
+const COPY_TRIES: usize = 20;
+
+/// A value for a copy's unique field: the original's with a mark that it is
+/// a copy, numbered from the second try. A slug keeps to a slug's letters.
+fn copy_value(original: &str, attempt: usize) -> String {
+    let slug = !original.is_empty()
+        && original
+            .chars()
+            .all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '-' || c == '_');
+    match (slug, attempt) {
+        (true, 1) => format!("{original}-copy"),
+        (true, n) => format!("{original}-copy-{n}"),
+        (false, 1) => format!("{original} (copy)"),
+        (false, n) => format!("{original} (copy {n})"),
+    }
+}
+
+/// Makes a copy of each selected record through the form, so the rules, the
+/// listeners and the audit entry run for every copy.
+async fn duplicate_selected(
+    db: &Db,
+    cache: &laterite_core::Cache,
+    ctx: &BulkContext,
+    ids: &[String],
+    actor: &Actor,
+    spec: &crate::list::DuplicateSpec,
+    shell: &crate::Shell,
+) -> Outcome {
+    let mut outcome = Outcome::default();
+    let Some(form) = &ctx.form else {
+        outcome.failed = ids.len();
+        return outcome;
+    };
+    let handle = crate::form::FormHandle::new(db.clone(), cache.clone(), form.clone());
+    let (carried, unique) = handle.copied();
+    for id in ids {
+        let Ok(numeric) = id.parse::<i64>() else {
+            outcome.failed += 1;
+            continue;
+        };
+        let original = match handle.load(numeric).await {
+            Ok(Some(data)) => data,
+            Ok(None) => continue,
+            Err(e) => {
+                tracing::error!(entity = %ctx.entity, id = %id, error = ?e, "a record could not be read to copy");
+                outcome.failed += 1;
+                continue;
+            }
+        };
+        let mut data: std::collections::HashMap<String, String> = original
+            .into_iter()
+            .filter(|(key, _)| carried.contains(key))
+            .collect();
+        if let Some(title) = spec.title.as_ref().filter(|t| !unique.contains(t)) {
+            if let Some(value) = data.get_mut(title).filter(|v| !v.trim().is_empty()) {
+                *value = shell.tt(&t!("Copy of {name}", name = value.as_str()));
+            }
+        }
+        let kept: Vec<(String, String)> = unique
+            .iter()
+            .filter_map(|field| Some((field.clone(), data.get(field)?.clone())))
+            .filter(|(_, value)| !value.trim().is_empty())
+            .collect();
+        // A unique field is tried with one value after another until the
+        // form takes the copy.
+        let mut saved = None;
+        for attempt in 1..=COPY_TRIES.max(1) {
+            for (field, value) in &kept {
+                data.insert(field.clone(), copy_value(value, attempt));
+            }
+            match handle.create(data.clone(), actor).await {
+                Err(SaveError::Invalid(bag))
+                    if !kept.is_empty()
+                        && attempt < COPY_TRIES
+                        && bag
+                            .iter()
+                            .any(|(field, _)| kept.iter().any(|(k, _)| k == field)) =>
+                {
+                    continue;
+                }
+                other => {
+                    saved = Some(other);
+                    break;
+                }
+            }
+        }
+        match saved {
+            Some(Ok(_)) => outcome.deleted += 1,
+            Some(Err(SaveError::Invalid(bag))) => {
+                outcome.refused.extend(
+                    bag.iter()
+                        .flat_map(|(_, messages)| messages.iter().cloned()),
+                );
+            }
+            Some(Err(SaveError::Failed(e))) => {
+                tracing::error!(entity = %ctx.entity, id = %id, error = %e, "a record could not be copied");
+                outcome.failed += 1;
+            }
+            None => outcome.failed += 1,
+        }
+    }
+    outcome
+}
+
 /// Handles one of a list's own bulk actions: sets its fields on the ticked
 /// records, or hands them to its registered handler, then returns to the list
 /// saying what happened.
@@ -343,6 +449,7 @@ pub(crate) async fn action_handler(
     State(state): State<AdminState>,
     Extension(user): Extension<AuthenticatedUser>,
     Extension(session): Extension<SessionHandle>,
+    Extension(shell): Extension<crate::Shell>,
     ctx: Arc<BulkContext>,
     spec: Arc<crate::list::BulkActionSpec>,
     headers: axum::http::HeaderMap,
@@ -391,11 +498,22 @@ pub(crate) async fn action_handler(
                 }
             }
         }
-        None => {
-            let outcome =
-                set_selected(&state.db, &state.cache, &ctx, &ids, &actor, &spec.set).await;
-            (outcome.deleted, outcome.refused, outcome.failed, None)
-        }
+        None => match &spec.duplicate {
+            Some(how) => {
+                let outcome =
+                    duplicate_selected(&state.db, &state.cache, &ctx, &ids, &actor, how, &shell)
+                        .await;
+                let made = outcome.deleted as i64;
+                let said = (made > 0 && spec.done.is_none())
+                    .then(|| laterite_core::tn!("Made {n} copy.", "Made {n} copies.", n = made));
+                (outcome.deleted, outcome.refused, outcome.failed, said)
+            }
+            None => {
+                let outcome =
+                    set_selected(&state.db, &state.cache, &ctx, &ids, &actor, &spec.set).await;
+                (outcome.deleted, outcome.refused, outcome.failed, None)
+            }
+        },
     };
     if let Some(message) = message {
         session.push_flash(FlashLevel::Success, message);

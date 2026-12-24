@@ -228,6 +228,13 @@ pub trait FieldType: Send + Sync + 'static {
         true
     }
 
+    /// Whether a copy of a record carries this field's value. `false` for a
+    /// value that belongs to the one record: a secret, a password, a file, a
+    /// set of related records, the record's own id. Default `true`.
+    fn copies(&self) -> bool {
+        true
+    }
+
     /// Builds the serialisable presentation payload. Pure, no IO.
     fn view_model(&self, cx: &FieldCx<'_>) -> FieldVm;
 
@@ -3408,6 +3415,10 @@ impl FieldType for PartialField {
 pub(crate) struct RelationField;
 
 impl FieldType for RelationField {
+    fn copies(&self) -> bool {
+        false
+    }
+
     fn view_key(&self) -> &'static str {
         "relation"
     }
@@ -3894,6 +3905,10 @@ impl Default for PasswordOptions {
 pub(crate) struct PasswordField;
 
 impl FieldType for PasswordField {
+    fn copies(&self) -> bool {
+        false
+    }
+
     fn view_key(&self) -> &'static str {
         "password"
     }
@@ -4120,6 +4135,10 @@ impl SensitiveField {
 }
 
 impl FieldType for SensitiveField {
+    fn copies(&self) -> bool {
+        false
+    }
+
     fn view_key(&self) -> &'static str {
         "sensitive"
     }
@@ -4493,6 +4512,10 @@ impl RefPickerField {
 pub(crate) struct IdField;
 
 impl FieldType for IdField {
+    fn copies(&self) -> bool {
+        false
+    }
+
     fn view_key(&self) -> &'static str {
         "id"
     }

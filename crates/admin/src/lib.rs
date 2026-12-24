@@ -5126,13 +5126,16 @@ fn mount_resource(
                     move |state: State<AdminState>,
                           user: Extension<AuthenticatedUser>,
                           session: Extension<session::SessionHandle>,
+                          shell: Extension<Shell>,
                           headers: axum::http::HeaderMap,
                           form: Form<Vec<(String, String)>>| {
                         let ctx = ctx.clone();
                         let spec = spec.clone();
                         async move {
-                            bulk::action_handler(state, user, session, ctx, spec, headers, form)
-                                .await
+                            bulk::action_handler(
+                                state, user, session, shell, ctx, spec, headers, form,
+                            )
+                            .await
                         }
                     },
                 ),

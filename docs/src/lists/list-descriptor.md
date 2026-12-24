@@ -147,6 +147,10 @@ list:
       icon: printer
       confirm: Print a label for each ticked order?
       handler: acme.labels
+    - name: duplicate
+      label: Duplicate
+      icon: copy
+      duplicate: { title: name }
 ```
 
 ```rust
@@ -172,6 +176,7 @@ registry.add_bulk_action(BulkActionReg::new("acme.labels", Arc::new(Labels)));
 `icon` | none | An [icon](../reference/icons.md).
 `set` | none | Form fields set on each ticked record, validated and saved as an edit of it. A resource with no form writes the columns directly. An action has `set` or `handler`.
 `handler` | none | A registered bulk action's name; it receives the ticked ids.
+`duplicate` | none | Copies each ticked record through the form. `title` names the field whose copy reads "Copy of ...". A `unique` field gets `-copy` or ` (copy)`, numbered from the second. Files, related records, passwords and sealed values stay with the original.
 `group` | none | Actions naming the same group share one dropdown of that label.
 `confirm` | none | A question asked first.
 `permission` | none | Hides the action from, and refuses it to, an operator without the grant.
@@ -195,7 +200,7 @@ registry.add_bulk_action(BulkActionReg::new("acme.labels", Arc::new(Labels)));
 
 A button and a dropdown are disabled until a row is ticked; the bar shows how
 many are. An unknown `handler`, a repeated `name`, a `set` field the form lacks, or an
-action with both or neither of `set` and `handler` aborts the start.
+action with none or more than one of `set`, `handler` and `duplicate` aborts the start.
 
 ## Send a row click anywhere
 

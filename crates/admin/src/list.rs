@@ -2281,6 +2281,32 @@ pub struct BulkActionSpec {
     /// What to say afterwards; `{n}` is the number of records changed.
     #[serde(default)]
     pub done: Option<Text>,
+    /// Makes a copy of each ticked record through the form. An action has
+    /// this, `set` or a `handler`.
+    #[serde(default)]
+    pub duplicate: Option<DuplicateSpec>,
+}
+
+/// How a bulk action copies a record.
+///
+/// ```yaml
+/// bulk_actions:
+///   - name: duplicate
+///     label: Duplicate
+///     icon: copy
+///     duplicate: { title: name }
+/// ```
+///
+/// A copy carries the record's own values. It leaves out files, related
+/// records, passwords and sealed values, and a field under a `unique` rule
+/// is given a value no other record holds.
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+#[non_exhaustive]
+pub struct DuplicateSpec {
+    /// The field that names the record: the copy's reads "Copy of ...".
+    #[serde(default)]
+    pub title: Option<String>,
 }
 
 impl BulkActionSpec {
@@ -2323,7 +2349,18 @@ impl BulkActionSpec {
             handler: None,
             trash: false,
             done: None,
+            duplicate: None,
         }
+    }
+
+    /// An action that makes a copy of each ticked record through the form.
+    /// `title` names the field whose value the copy reads "Copy of ..." in.
+    pub fn duplicate(name: impl Into<String>, label: impl Into<Text>, title: Option<&str>) -> Self {
+        let mut action = Self::bare(name, label);
+        action.duplicate = Some(DuplicateSpec {
+            title: title.map(str::to_string),
+        });
+        action
     }
 
     /// Sets the icon, by name from the icon set.
@@ -4699,8 +4736,9 @@ impl ListConfig {
         self
     }
 
-    /// Refuses a bulk action with a malformed or repeated name, with neither
-    /// or both of `set` and `handler`, or naming a handler nobody registered.
+    /// Refuses a bulk action with a malformed or repeated name, with none or
+    /// more than one of `set`, `handler` and `duplicate`, or naming a handler
+    /// nobody registered.
     pub(crate) fn check_bulk_actions(
         &self,
         registered: &crate::bulk::BulkRegistry,
@@ -4716,12 +4754,22 @@ impl ListConfig {
             if !seen.insert(name) {
                 return Err(format!("bulk action `{name}` is declared twice"));
             }
+            if action.duplicate.is_some() {
+                if action.handler.is_some() || !action.set.is_empty() {
+                    return Err(format!(
+                        "bulk action `{name}` has `duplicate` beside `set` or `handler`"
+                    ));
+                }
+                continue;
+            }
             match (&action.handler, action.set.is_empty()) {
                 (Some(_), false) => {
                     return Err(format!("bulk action `{name}` has both `set` and `handler`"))
                 }
                 (None, true) => {
-                    return Err(format!("bulk action `{name}` needs `set` or `handler`"))
+                    return Err(format!(
+                        "bulk action `{name}` needs `set`, `handler` or `duplicate`"
+                    ))
                 }
                 (Some(handler), true) if !registered.contains_key(handler) => {
                     return Err(format!(

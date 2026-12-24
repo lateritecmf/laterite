@@ -575,6 +575,10 @@ msgstr ""
 msgid "Copy"
 msgstr ""
 
+#: src/bulk.rs
+msgid "Copy of {name}"
+msgstr ""
+
 #: src/medialib/mod.rs
 msgid "Could not be recorded."
 msgstr ""
@@ -1497,6 +1501,12 @@ msgstr ""
 #: src/palette_do.rs
 msgid "Looks up"
 msgstr ""
+
+#: src/bulk.rs
+msgid "Made {n} copy."
+msgid_plural "Made {n} copies."
+msgstr[0] ""
+msgstr[1] ""
 
 #: (descriptors)
 msgid "Mail"

@@ -22,8 +22,13 @@ list:
       icon: check
       confirm: Archive the ticked tasks?
       handler: acme.archive
+    - name: duplicate
+      label: Duplicate
+      icon: copy
+      duplicate: { title: title }
 form:
   title: Task
   fields:
     title: { rules: [required] }
     status: {}
+    code: { rules: [unique] }

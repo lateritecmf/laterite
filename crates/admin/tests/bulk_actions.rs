@@ -39,6 +39,7 @@ impl Migration for CreateTasks {
                 )
                 .col(ColumnDef::new(Alias::new("title")).text().not_null())
                 .col(ColumnDef::new(Alias::new("status")).text().not_null())
+                .col(ColumnDef::new(Alias::new("code")).text())
                 .to_owned(),
         )
         .await
@@ -331,4 +332,77 @@ async fn a_permission_may_name_alternatives_or_a_prefix() {
     let (_, html) = send(&app, "GET", "/admin/either", &clerk, "").await;
     assert!(html.contains("/admin/any-acme"));
     assert!(!html.contains("/admin/reopeners"));
+}
+
+/// Every task's title and code, in id order.
+async fn titles(db: &Db) -> Vec<(String, String)> {
+    use laterite_core::AnyRowExt;
+    let (sql, values) = build(
+        db.backend,
+        Query::select()
+            .columns([Alias::new("title"), Alias::new("code")])
+            .from(Alias::new("tasks"))
+            .order_by(Alias::new("id"), Order::Asc)
+            .to_owned(),
+    );
+    bind_values(sqlx::query(&sql), values)
+        .fetch_all(&db.pool)
+        .await
+        .unwrap()
+        .iter()
+        .map(|r| {
+            (
+                r.get_text("title").unwrap_or_default(),
+                r.get_text_opt("code").ok().flatten().unwrap_or_default(),
+            )
+        })
+        .collect()
+}
+
+#[tokio::test]
+async fn a_duplicate_action_copies_each_ticked_record() {
+    let (db, _g) = test_db().await;
+    seed(&db).await;
+    let (sql, values) = build(
+        db.backend,
+        Query::update()
+            .table(Alias::new("tasks"))
+            .value(Alias::new("code"), "one")
+            .and_where(Expr::col(Alias::new("id")).eq(1))
+            .to_owned(),
+    );
+    bind_values(sqlx::query(&sql), values)
+        .execute(&db.pool)
+        .await
+        .unwrap();
+    let app = app(&db, Arc::default());
+    let (root, _) = sessions(&db).await;
+
+    let (status, _) = send(
+        &app,
+        "POST",
+        "/admin/tasks/bulk/duplicate",
+        &root,
+        "id=1&id=2",
+    )
+    .await;
+    assert!(status.is_redirection());
+    let all = titles(&db).await;
+    assert_eq!(all.len(), 5, "{all:?}");
+    // The title says it is a copy, and the unique code is one nothing holds.
+    assert_eq!(all[3], ("Copy of One".to_string(), "one-copy".to_string()));
+    // A blank unique field stays blank.
+    assert_eq!(all[4], ("Copy of Two".to_string(), String::new()));
+    assert_eq!(statuses(&db).await[3..], ["open", "open"]);
+    let (_, html) = send(&app, "GET", "/admin/tasks", &root, "").await;
+    assert!(html.contains("Made 2 copies."), "{html}");
+
+    // A second copy of the same record takes the next free code.
+    let (status, _) = send(&app, "POST", "/admin/tasks/bulk/duplicate", &root, "id=1").await;
+    assert!(status.is_redirection());
+    let all = titles(&db).await;
+    assert_eq!(
+        all[5],
+        ("Copy of One".to_string(), "one-copy-2".to_string())
+    );
 }

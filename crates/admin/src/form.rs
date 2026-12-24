@@ -2951,6 +2951,29 @@ impl FormHandle {
         &self.form.config.fields
     }
 
+    /// The fields a copy of a record carries, and of those the ones under a
+    /// `unique` rule. A field of a related record, one that stores nothing,
+    /// and one whose type keeps its value to the one record
+    /// ([`FieldType::copies`](crate::field::FieldType::copies)) are left out.
+    pub(crate) fn copied(&self) -> (Vec<String>, Vec<String>) {
+        let mut carried = Vec::new();
+        let mut unique = Vec::new();
+        for (field, prepared) in self.form.config.fields.iter().zip(&self.form.fields) {
+            if field.related.is_some()
+                || field.transient
+                || !prepared.field_type.stores()
+                || !prepared.field_type.copies()
+            {
+                continue;
+            }
+            carried.push(field.name.clone());
+            if field.rules.iter().any(|r| matches!(r, Rule::Unique)) {
+                unique.push(field.name.clone());
+            }
+        }
+        (carried, unique)
+    }
+
     /// Validates `data` as a submission and saves a new record, returning its id.
     ///
     /// `data` holds each field's value under the field's name, as the form's
