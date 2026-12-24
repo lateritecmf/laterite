@@ -94,6 +94,41 @@ fn record_unreleased(file: &Path, name: &str) -> Result<()> {
     write(file, &format!("{header}{body}"))
 }
 
+/// Declares a resource's permission in a plugin's `plugin.yaml`, under
+/// `permissions`, leaving the rest of the file as it is written. Returns
+/// whether it was added: a code already declared there is left alone.
+fn declare_permission(file: &Path, code: &str, label: &str, group: &str) -> Result<bool> {
+    let text = fs::read_to_string(file).with_context(|| format!("reading {}", file.display()))?;
+    let entry =
+        format!("  {code}:\n    label: {label}\n    group: {group}\n    roles: [admin, editor]\n");
+    let mut lines: Vec<&str> = text.lines().collect();
+    let Some(at) = lines.iter().position(|l| l.trim_end() == "permissions:") else {
+        let gap = if text.ends_with('\n') { "" } else { "\n" };
+        write(file, &format!("{text}{gap}permissions:\n{entry}"))?;
+        return Ok(true);
+    };
+    // The section runs to the next key at the left edge, or the end.
+    let end = lines[at + 1..]
+        .iter()
+        .position(|l| !l.is_empty() && !l.starts_with([' ', '#']))
+        .map_or(lines.len(), |i| at + 1 + i);
+    if lines[at + 1..end]
+        .iter()
+        .any(|l| l.trim_end() == format!("  {code}:"))
+    {
+        return Ok(false);
+    }
+    // After the section's last entry, before any blank lines that close it.
+    let mut place = end;
+    while place > at + 1 && lines[place - 1].trim().is_empty() {
+        place -= 1;
+    }
+    let entry_lines: Vec<&str> = entry.lines().collect();
+    lines.splice(place..place, entry_lines);
+    write(file, &format!("{}\n", lines.join("\n")))?;
+    Ok(true)
+}
+
 /// Slugifies a description into snake_case: lower-case alphanumerics, every other
 /// run collapsed to a single `_`, with no leading or trailing underscore.
 fn slug(input: &str) -> String {
@@ -413,7 +448,22 @@ mod tests {
             lib.contains("registry.add_resource(admin::post::resource());"),
             "{lib}"
         );
-        assert!(lib.contains("registry.add_permission(admin::post::permission());"));
+        // The permission is declared in the manifest, and nowhere in the code.
+        assert!(!lib.contains("add_permission"), "{lib}");
+        let declared = fs::read_to_string(plugin_dir.join("plugin.yaml")).unwrap();
+        assert!(
+            declared.contains(
+                "permissions:\n  acme.site.post.manage:\n    label: Manage posts\n    \
+                 group: Posts\n    roles: [admin, editor]\n"
+            ),
+            "{declared}"
+        );
+        laterite_admin::manifest::sources(
+            &laterite_core::manifest::Manifest::parse(&declared, "0.1.0").unwrap(),
+        )
+        .unwrap();
+        let admin = fs::read_to_string(plugin_dir.join("src/admin/post.rs")).unwrap();
+        assert!(!admin.contains("fn permission()"), "{admin}");
         // What was scaffolded follows the layout it is held to.
         let wrong = crate::plugin::layout_of(&plugin_dir).unwrap();
         assert!(wrong.is_empty(), "{wrong:?}");
@@ -459,8 +509,34 @@ mod tests {
                 kind: FieldKind::Text,
             }],
             None,
+            false,
         );
         assert!(!plain.contains(".source("));
+        assert!(
+            plain.contains("pub fn permission() -> Permission"),
+            "{plain}"
+        );
+
+        // A second resource's permission goes after the first, and the same
+        // one is declared once.
+        let tmp = tempfile::tempdir().unwrap();
+        let file = tmp.path().join("plugin.yaml");
+        fs::write(
+            &file,
+            "code: acme.blog\nname: Blog\npermissions:\n  acme.blog.note.manage:\n    \
+             label: Manage notes\n\nnavigation:\n  acme.blog: { label: Blog }\n",
+        )
+        .unwrap();
+        assert!(declare_permission(&file, "acme.blog.tag.manage", "Manage tags", "Tags").unwrap());
+        assert!(!declare_permission(&file, "acme.blog.tag.manage", "Manage tags", "Tags").unwrap());
+        let text = fs::read_to_string(&file).unwrap();
+        assert!(
+            text.contains(
+                "    label: Manage notes\n  acme.blog.tag.manage:\n    label: Manage tags\n    \
+                 group: Tags\n    roles: [admin, editor]\n\nnavigation:\n"
+            ),
+            "{text}"
+        );
     }
 
     /// An application's manifest carries its module impl after the set; the
@@ -654,7 +730,6 @@ fn plugin_lib(id: &str, admin: bool) -> String {
     let register = if admin {
         "\n    fn register(&self, registry: &mut Registry) {\n        \
          use laterite_admin::AdminRegistry;\n        let _ = registry;\n        \
-         // registry.add_permission(admin::thing::permission());\n        \
          // registry.add_resource(admin::thing::resource());\n    }\n"
     } else {
         ""
@@ -1066,16 +1141,37 @@ pub fn run_resource(args: MakeResourceArgs) -> Result<()> {
     if admin.exists() {
         bail!("{} already exists", admin.display());
     }
+    // A plugin declares the permission in its `plugin.yaml`; a crate with
+    // none keeps it in the code.
+    let manifest = args.path.join(laterite_core::manifest::MANIFEST_FILE);
+    let declared = if manifest.is_file() && !module_id.is_empty() {
+        declare_permission(
+            &manifest,
+            &format!("{module_id}.{entity}.manage"),
+            &format!("Manage {table}"),
+            &pascal(&table),
+        )?;
+        true
+    } else {
+        false
+    };
     fs::write(
         &admin,
-        resource_admin(&module_id, &entity, &table, &fields, source.as_ref()),
+        resource_admin(
+            &module_id,
+            &entity,
+            &table,
+            &fields,
+            source.as_ref(),
+            declared,
+        ),
     )?;
     declare_module(&admin_dir.join("mod.rs"), &entity)?;
 
     // The crate root has to declare what was just created, or the command leaves
     // a crate that does not compile.
     wire_lib(&src.join("lib.rs"), &module_id)?;
-    let registered = register_in_lib(&src.join("lib.rs"), &entity)?;
+    let registered = register_in_lib(&src.join("lib.rs"), &entity, declared)?;
 
     // A sourced resource is a collection the site shows: a component for the
     // theme and the pages the build renders, one per record.
@@ -1112,7 +1208,12 @@ pub fn run_resource(args: MakeResourceArgs) -> Result<()> {
     } else {
         println!("\nRegister it from your Module::register:");
         println!("  registry.add_resource(admin::{entity}::resource());");
-        println!("  registry.add_permission(admin::{entity}::permission());");
+        if !declared {
+            println!("  registry.add_permission(admin::{entity}::permission());");
+        }
+    }
+    if declared {
+        println!("  declared its permission in {}", manifest.display());
     }
     if let Some(shape) = &source {
         let ext = match shape.format.as_str() {
@@ -1370,7 +1471,7 @@ async fn rows(db: &Db, slug: &str, limit: Option<u64>) -> Result<Vec<Value>, The
 
 /// Fills the register placeholders `make:plugin --admin` left, for the first
 /// resource. Returns whether it did; a later resource is registered by hand.
-fn register_in_lib(lib: &Path, entity: &str) -> Result<bool> {
+fn register_in_lib(lib: &Path, entity: &str, declared: bool) -> Result<bool> {
     let Ok(src) = fs::read_to_string(lib) else {
         return Ok(false);
     };
@@ -1378,14 +1479,17 @@ fn register_in_lib(lib: &Path, entity: &str) -> Result<bool> {
         "        // registry.add_permission(admin::thing::permission());\n",
         "        // registry.add_resource(admin::thing::resource());\n",
     ];
-    if !placeholders.iter().all(|p| src.contains(p)) {
+    if !src.contains(placeholders[1]) {
         return Ok(false);
     }
+    // A permission declared in `plugin.yaml` is not registered in code as
+    // well: the same one in both places stops the plugin.
+    let permission = match declared {
+        true => String::new(),
+        false => format!("        registry.add_permission(admin::{entity}::permission());\n"),
+    };
     let wired = src
-        .replace(
-            placeholders[0],
-            &format!("        registry.add_permission(admin::{entity}::permission());\n"),
-        )
+        .replace(placeholders[0], &permission)
         .replace(
             placeholders[1],
             &format!("        registry.add_resource(admin::{entity}::resource());\n"),
@@ -1659,6 +1763,7 @@ fn resource_admin(
     table: &str,
     fields: &[Field],
     source: Option<&SourceShape>,
+    declared: bool,
 ) -> String {
     // An application crate has no module marker; its permissions are its own.
     let permission = if module_id.is_empty() {
@@ -1668,6 +1773,24 @@ fn resource_admin(
     };
     let title = pascal(entity);
     let plural_title = pascal(table);
+    // A plugin's permission is declared in its `plugin.yaml`; elsewhere the
+    // code registers it.
+    let (imports, where_declared, permission_fn) = match declared {
+        true => (
+            "Resource".to_string(),
+            " It is declared in `plugin.yaml`.".to_string(),
+            String::new(),
+        ),
+        false => (
+            "{Permission, Resource}".to_string(),
+            String::new(),
+            format!(
+                "\npub fn permission() -> Permission {{\n    \
+                 Permission::new(MANAGE, \"Manage {table}\", \"{plural_title}\")\n        \
+                 .roles([laterite_admin::ROLE_ADMIN, laterite_admin::ROLE_EDITOR])\n}}\n"
+            ),
+        ),
+    };
     let list_columns: String = fields
         .iter()
         .map(|f| {
@@ -1730,17 +1853,12 @@ fn resource_admin(
 
 use laterite_admin::form::{{FormConfig, FormField}};
 use laterite_admin::list::{{ListColumn, ListConfig}};
-use laterite_admin::{{Permission, Resource}};
+use laterite_admin::{imports};
 {source_use}
 /// The permission gating this resource. A resource with a form must declare one,
-/// or boot aborts.
+/// or boot aborts.{where_declared}
 pub const MANAGE: &str = "{permission}";
-
-pub fn permission() -> Permission {{
-    Permission::new(MANAGE, "Manage {table}", "{plural_title}")
-        .roles([laterite_admin::ROLE_ADMIN, laterite_admin::ROLE_EDITOR])
-}}
-
+{permission_fn}
 pub fn resource() -> Resource {{
     Resource::new("/{table}", "{plural_title}", list())
         .form(form())

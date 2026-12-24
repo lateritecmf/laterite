@@ -221,6 +221,16 @@ lat make:resource article --field title:text --field body:text --field published
 ```
 
 Scaffolds the entity's migration, schema, store and admin screen, mounted at
-`/articles`. Field types: `text`, `integer`, `boolean`, `datetime`. See
+`/articles`, and declares its permission in `plugin.yaml`:
+
+```yaml
+permissions:
+  acme.blog.article.manage:
+    label: Manage articles
+    group: Articles
+    roles: [admin, editor]
+```
+
+Field types: `text`, `integer`, `boolean`, `datetime`. See
 [Resource Features and Hooks](resource-hooks.md). `--source content/articles`
 keeps the records as files; see [Records in Files](../database/records-in-files.md).

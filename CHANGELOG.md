@@ -7,6 +7,10 @@ versions follow [Semantic Versioning](https://semver.org/) as Cargo reads it: be
 
 ## [Unreleased]
 
+### Added
+
+- `lat make:resource` declares the resource's permission in the plugin's `plugin.yaml`; a crate with no `plugin.yaml` still gets it in code.
+
 ## [0.13.0] - 2026-12-24
 
 Plugin structure: a plugin declares itself in `plugin.yaml`, keeps one layout, and embeds both from its build script.
