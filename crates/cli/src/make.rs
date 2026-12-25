@@ -255,330 +255,6 @@ fn describe(description: &str) -> String {
     out
 }
 
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn slug_collapses_separators() {
-        assert_eq!(slug("create_events"), "create_events");
-        assert_eq!(slug("add user avatar"), "add_user_avatar");
-        assert_eq!(slug("  Add  User--Avatar!! "), "add_user_avatar");
-        assert_eq!(slug("!!!"), "");
-    }
-
-    #[test]
-    fn describe_reads_as_a_sentence() {
-        assert_eq!(describe("create_events"), "Create events.");
-        assert_eq!(describe("add user avatar"), "Add user avatar.");
-    }
-
-    #[test]
-    fn next_sequence_follows_the_highest_file() {
-        let tmp = tempfile::tempdir().unwrap();
-        let dir = tmp.path();
-        assert_eq!(next_sequence(dir).unwrap(), 1);
-        fs::write(dir.join("mod.rs"), "").unwrap();
-        fs::write(dir.join("m0001_create_events.rs"), "").unwrap();
-        fs::write(dir.join("m0002_add_flags.rs"), "").unwrap();
-        assert_eq!(next_sequence(dir).unwrap(), 3);
-    }
-
-    #[test]
-    fn make_scaffolds_and_lists_the_migration() {
-        let tmp = tempfile::tempdir().unwrap();
-        let crate_dir = tmp.path();
-        let migrations = crate_dir.join("src").join("migrations");
-        fs::create_dir_all(&migrations).unwrap();
-        fs::write(
-            migrations.join("mod.rs"),
-            "//! Manifest.\n\nlaterite_core::migration_set! {\n    module_id: \"acme\",\n}\n",
-        )
-        .unwrap();
-
-        run(MakeMigrationArgs {
-            description: "create events".to_string(),
-            path: crate_dir.to_path_buf(),
-        })
-        .unwrap();
-
-        let file = migrations.join("m0001_create_events.rs");
-        assert!(file.exists());
-        let body = fs::read_to_string(&file).unwrap();
-        assert!(body.contains("\"0001_create_events\""));
-        assert!(body.contains("pub struct Migration;"));
-
-        let manifest = fs::read_to_string(migrations.join("mod.rs")).unwrap();
-        assert!(manifest.contains("    m0001_create_events,"));
-        // The entry sits inside the block, above its closing brace.
-        let entry = manifest.find("m0001_create_events").unwrap();
-        let close = manifest.rfind('}').unwrap();
-        assert!(entry < close);
-
-        // A second run picks up the next number.
-        run(MakeMigrationArgs {
-            description: "add flags".to_string(),
-            path: crate_dir.to_path_buf(),
-        })
-        .unwrap();
-        assert!(migrations.join("m0002_add_flags.rs").exists());
-    }
-
-    /// `--source` keys the resource by a slug, adds the body for markdown,
-    #[test]
-    fn make_model_writes_a_typed_struct_and_wires_the_module() {
-        let tmp = tempfile::tempdir().unwrap();
-        let src = tmp.path().join("src");
-        fs::create_dir_all(&src).unwrap();
-        fs::write(src.join("lib.rs"), "//! A plugin.\n").unwrap();
-        run_model(MakeModelArgs {
-            name: "article".to_string(),
-            path: tmp.path().to_path_buf(),
-            field: vec![
-                "title:text".into(),
-                "views:integer".into(),
-                "published_at:datetime".into(),
-            ],
-            table: None,
-        })
-        .unwrap();
-        let model = fs::read_to_string(src.join("models/article.rs")).unwrap();
-        assert!(model.contains("#[model(table = \"articles\")]"), "{model}");
-        assert!(model.contains("pub struct Article {"), "{model}");
-        assert!(model.contains("    pub views: i64,"), "{model}");
-        assert!(
-            model.contains("    pub published_at: Option<DateTime<Utc>>,"),
-            "{model}"
-        );
-        assert!(
-            model.contains("use laterite_core::model::{DateTime, Utc};"),
-            "{model}"
-        );
-        assert!(fs::read_to_string(src.join("models/mod.rs"))
-            .unwrap()
-            .contains("pub mod article;"));
-        assert!(fs::read_to_string(src.join("lib.rs"))
-            .unwrap()
-            .contains("pub mod models;"));
-        // Running it again refuses rather than overwriting.
-        assert!(run_model(MakeModelArgs {
-            name: "article".to_string(),
-            path: tmp.path().to_path_buf(),
-            field: Vec::new(),
-            table: None,
-        })
-        .is_err());
-    }
-
-    /// and declares the source on the resource.
-    #[test]
-    fn make_resource_with_a_source_scaffolds_a_file_backed_resource() {
-        let tmp = tempfile::tempdir().unwrap();
-        let crate_dir = tmp.path();
-        let src = crate_dir.join("src");
-        fs::create_dir_all(src.join("migrations")).unwrap();
-        fs::write(src.join("lib.rs"), "//! A plugin.\n").unwrap();
-        fs::write(
-            src.join("migrations").join("mod.rs"),
-            "//! Manifest.\n\nlaterite_core::migration_set! {\n    module_id: \"acme.blog\",\n}\n",
-        )
-        .unwrap();
-
-        run_resource(MakeResourceArgs {
-            name: "article".to_string(),
-            path: crate_dir.to_path_buf(),
-            field: vec!["title:text".to_string(), "published:boolean".to_string()],
-            source: Some("content/articles".to_string()),
-            format: "markdown".to_string(),
-            git: true,
-        })
-        .unwrap();
-
-        let admin = fs::read_to_string(src.join("admin").join("article.rs")).unwrap();
-        assert!(admin.contains("use laterite_core::source::{Format, Source};"));
-        assert!(admin.contains("Source::git(\"content/articles\", Format::Markdown)"));
-        assert!(admin.contains(".body(\"body\")"));
-        assert!(admin.contains(".slug_from(\"title\")"));
-        assert!(admin.contains("FormField::text(\"slug\", \"Slug\").unique(),"));
-        assert!(admin.contains("FormField::textarea(\"body\", \"Body\"),"));
-        assert!(admin.contains("FormField::switch(\"published\", \"Published\"),"));
-
-        // A plugin scaffolded with `--admin` has its first resource registered.
-        let plugin = tempfile::tempdir().unwrap();
-        run_plugin(MakePluginArgs {
-            id: "acme.site".to_string(),
-            path: plugin.path().to_path_buf(),
-            admin: true,
-            r#static: true,
-        })
-        .unwrap();
-        let plugin_dir = plugin.path().join("site-plugin");
-        let cargo = fs::read_to_string(plugin_dir.join("Cargo.toml")).unwrap();
-        let manifest = fs::read_to_string(plugin_dir.join("plugin.yaml")).unwrap();
-        assert!(
-            manifest.contains("code: acme.site\nname: Site\n"),
-            "{manifest}"
-        );
-        assert!(manifest.contains("static: true"), "{manifest}");
-        assert!(!cargo.contains("metadata.laterite"), "{cargo}");
-        for shared in ["\nsqlx", "\nsea-query", "\nserde_json", "\nminijinja"] {
-            assert!(
-                !cargo.contains(shared),
-                "comes through laterite-core: {cargo}"
-            );
-        }
-        let lib = fs::read_to_string(plugin_dir.join("src/lib.rs")).unwrap();
-        assert!(lib.contains("laterite_core::manifest!()"), "{lib}");
-        assert!(!lib.contains("supports_static"), "{lib}");
-        assert!(
-            cargo.contains(&format!("laterite-core = \"{}\"", framework_requirement())),
-            "{cargo}"
-        );
-        run_resource(MakeResourceArgs {
-            name: "post".to_string(),
-            path: plugin_dir.clone(),
-            field: vec!["title:text".to_string()],
-            source: Some("content/posts".to_string()),
-            format: "markdown".to_string(),
-            git: false,
-        })
-        .unwrap();
-        let lib = fs::read_to_string(plugin_dir.join("src/lib.rs")).unwrap();
-        assert!(
-            lib.contains("registry.add_resource(admin::post::resource());"),
-            "{lib}"
-        );
-        // The permission is declared in the manifest, and nowhere in the code.
-        assert!(!lib.contains("add_permission"), "{lib}");
-        let declared = fs::read_to_string(plugin_dir.join("plugin.yaml")).unwrap();
-        assert!(
-            declared.contains(
-                "permissions:\n  acme.site.post.manage:\n    label: Manage posts\n    \
-                 group: Posts\n    roles: [admin, editor]\n"
-            ),
-            "{declared}"
-        );
-        laterite_admin::manifest::sources(
-            &laterite_core::manifest::Manifest::parse(&declared, "0.1.0").unwrap(),
-        )
-        .unwrap();
-        let admin = fs::read_to_string(plugin_dir.join("src/admin/post.rs")).unwrap();
-        assert!(!admin.contains("fn permission()"), "{admin}");
-        // What was scaffolded follows the layout it is held to.
-        let wrong = crate::plugin::layout_of(&plugin_dir).unwrap();
-        assert!(wrong.is_empty(), "{wrong:?}");
-        // Its migration is listed in the history, which still reads.
-        let history = fs::read_to_string(plugin_dir.join("updates/version.yaml")).unwrap();
-        assert!(history.starts_with("# Each version"), "{history}");
-        let read = laterite_core::manifest::history(&history, "0.1.0").unwrap();
-        assert_eq!(read[0].note, "First version.");
-        assert_eq!(read[1].version, "unreleased");
-        assert_eq!(read[1].migrations, ["0001_create_posts"]);
-        assert!(!lib.contains("let _ = registry;"));
-        assert!(lib.contains("mod site;"), "{lib}");
-        assert!(
-            lib.contains("        site::post::register(registry);"),
-            "{lib}"
-        );
-        let site = fs::read_to_string(plugin_dir.join("src/site/post.rs")).unwrap();
-        assert!(site.contains("\"acme.site.posts\""), "{site}");
-        assert!(site.contains("\"/posts/:slug\""), "{site}");
-        assert!(
-            site.contains("const BODY: Option<&str> = Some(\"body\");"),
-            "{site}"
-        );
-        let cargo = fs::read_to_string(plugin_dir.join("Cargo.toml")).unwrap();
-        assert!(cargo.contains("laterite-web = "), "{cargo}");
-        assert!(
-            !cargo.contains("\nserde_json"),
-            "through laterite-core: {cargo}"
-        );
-
-        let migration =
-            fs::read_to_string(src.join("migrations").join("m0001_create_articles.rs")).unwrap();
-        assert!(migration.contains("Articles::Slug"));
-        assert!(migration.contains("Articles::Body"));
-
-        // Without a source nothing of it appears.
-        let plain = resource_admin(
-            "acme.blog",
-            "note",
-            "notes",
-            &[Field {
-                name: "title".to_string(),
-                kind: FieldKind::Text,
-            }],
-            None,
-            false,
-        );
-        assert!(!plain.contains(".source("));
-        assert!(
-            plain.contains("pub fn permission() -> Permission"),
-            "{plain}"
-        );
-
-        // A second resource's permission goes after the first, and the same
-        // one is declared once.
-        let tmp = tempfile::tempdir().unwrap();
-        let file = tmp.path().join("plugin.yaml");
-        fs::write(
-            &file,
-            "code: acme.blog\nname: Blog\npermissions:\n  acme.blog.note.manage:\n    \
-             label: Manage notes\n\nnavigation:\n  acme.blog: { label: Blog }\n",
-        )
-        .unwrap();
-        assert!(declare_permission(&file, "acme.blog.tag.manage", "Manage tags", "Tags").unwrap());
-        assert!(!declare_permission(&file, "acme.blog.tag.manage", "Manage tags", "Tags").unwrap());
-        let text = fs::read_to_string(&file).unwrap();
-        assert!(
-            text.contains(
-                "    label: Manage notes\n  acme.blog.tag.manage:\n    label: Manage tags\n    \
-                 group: Tags\n    roles: [admin, editor]\n\nnavigation:\n"
-            ),
-            "{text}"
-        );
-    }
-
-    /// An application's manifest carries its module impl after the set; the
-    /// entry goes into the set, never into the impl's braces.
-    #[test]
-    fn make_lists_inside_the_set_not_the_module_impl() {
-        let tmp = tempfile::tempdir().unwrap();
-        let migrations = tmp.path().join("src").join("migrations");
-        fs::create_dir_all(&migrations).unwrap();
-        fs::write(
-            migrations.join("mod.rs"),
-            "use lateritecmf::prelude::*;\n\nmigration_set! {\n    module_id: \"acme\",\n}\n\n\
-             pub struct AppModule;\n\nimpl Module for AppModule {\n    fn id(&self) -> ModuleId {\n        \
-             ModuleId::new(MODULE_ID)\n    }\n}\n",
-        )
-        .unwrap();
-
-        run(MakeMigrationArgs {
-            description: "create events".to_string(),
-            path: tmp.path().to_path_buf(),
-        })
-        .unwrap();
-
-        let manifest = fs::read_to_string(migrations.join("mod.rs")).unwrap();
-        let entry = manifest.find("    m0001_create_events,").unwrap();
-        let set_close = manifest.find("\n}\n").unwrap();
-        assert!(entry < set_close, "{manifest}");
-        assert!(manifest.ends_with("ModuleId::new(MODULE_ID)\n    }\n}\n"));
-    }
-
-    #[test]
-    fn make_without_a_manifest_fails() {
-        let tmp = tempfile::tempdir().unwrap();
-        let err = run(MakeMigrationArgs {
-            description: "create events".to_string(),
-            path: tmp.path().to_path_buf(),
-        })
-        .unwrap_err();
-        assert!(err.to_string().contains("no migration manifest"));
-    }
-}
-
 /// `lat make:plugin`: scaffold a plugin crate in the expected layout.
 #[derive(Args)]
 pub struct MakePluginArgs {
@@ -1892,4 +1568,328 @@ fn form() -> FormConfig {{
 }}
 "#
     )
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn slug_collapses_separators() {
+        assert_eq!(slug("create_events"), "create_events");
+        assert_eq!(slug("add user avatar"), "add_user_avatar");
+        assert_eq!(slug("  Add  User--Avatar!! "), "add_user_avatar");
+        assert_eq!(slug("!!!"), "");
+    }
+
+    #[test]
+    fn describe_reads_as_a_sentence() {
+        assert_eq!(describe("create_events"), "Create events.");
+        assert_eq!(describe("add user avatar"), "Add user avatar.");
+    }
+
+    #[test]
+    fn next_sequence_follows_the_highest_file() {
+        let tmp = tempfile::tempdir().unwrap();
+        let dir = tmp.path();
+        assert_eq!(next_sequence(dir).unwrap(), 1);
+        fs::write(dir.join("mod.rs"), "").unwrap();
+        fs::write(dir.join("m0001_create_events.rs"), "").unwrap();
+        fs::write(dir.join("m0002_add_flags.rs"), "").unwrap();
+        assert_eq!(next_sequence(dir).unwrap(), 3);
+    }
+
+    #[test]
+    fn make_scaffolds_and_lists_the_migration() {
+        let tmp = tempfile::tempdir().unwrap();
+        let crate_dir = tmp.path();
+        let migrations = crate_dir.join("src").join("migrations");
+        fs::create_dir_all(&migrations).unwrap();
+        fs::write(
+            migrations.join("mod.rs"),
+            "//! Manifest.\n\nlaterite_core::migration_set! {\n    module_id: \"acme\",\n}\n",
+        )
+        .unwrap();
+
+        run(MakeMigrationArgs {
+            description: "create events".to_string(),
+            path: crate_dir.to_path_buf(),
+        })
+        .unwrap();
+
+        let file = migrations.join("m0001_create_events.rs");
+        assert!(file.exists());
+        let body = fs::read_to_string(&file).unwrap();
+        assert!(body.contains("\"0001_create_events\""));
+        assert!(body.contains("pub struct Migration;"));
+
+        let manifest = fs::read_to_string(migrations.join("mod.rs")).unwrap();
+        assert!(manifest.contains("    m0001_create_events,"));
+        // The entry sits inside the block, above its closing brace.
+        let entry = manifest.find("m0001_create_events").unwrap();
+        let close = manifest.rfind('}').unwrap();
+        assert!(entry < close);
+
+        // A second run picks up the next number.
+        run(MakeMigrationArgs {
+            description: "add flags".to_string(),
+            path: crate_dir.to_path_buf(),
+        })
+        .unwrap();
+        assert!(migrations.join("m0002_add_flags.rs").exists());
+    }
+
+    /// `--source` keys the resource by a slug, adds the body for markdown,
+    #[test]
+    fn make_model_writes_a_typed_struct_and_wires_the_module() {
+        let tmp = tempfile::tempdir().unwrap();
+        let src = tmp.path().join("src");
+        fs::create_dir_all(&src).unwrap();
+        fs::write(src.join("lib.rs"), "//! A plugin.\n").unwrap();
+        run_model(MakeModelArgs {
+            name: "article".to_string(),
+            path: tmp.path().to_path_buf(),
+            field: vec![
+                "title:text".into(),
+                "views:integer".into(),
+                "published_at:datetime".into(),
+            ],
+            table: None,
+        })
+        .unwrap();
+        let model = fs::read_to_string(src.join("models/article.rs")).unwrap();
+        assert!(model.contains("#[model(table = \"articles\")]"), "{model}");
+        assert!(model.contains("pub struct Article {"), "{model}");
+        assert!(model.contains("    pub views: i64,"), "{model}");
+        assert!(
+            model.contains("    pub published_at: Option<DateTime<Utc>>,"),
+            "{model}"
+        );
+        assert!(
+            model.contains("use laterite_core::model::{DateTime, Utc};"),
+            "{model}"
+        );
+        assert!(fs::read_to_string(src.join("models/mod.rs"))
+            .unwrap()
+            .contains("pub mod article;"));
+        assert!(fs::read_to_string(src.join("lib.rs"))
+            .unwrap()
+            .contains("pub mod models;"));
+        // Running it again refuses rather than overwriting.
+        assert!(run_model(MakeModelArgs {
+            name: "article".to_string(),
+            path: tmp.path().to_path_buf(),
+            field: Vec::new(),
+            table: None,
+        })
+        .is_err());
+    }
+
+    /// and declares the source on the resource.
+    #[test]
+    fn make_resource_with_a_source_scaffolds_a_file_backed_resource() {
+        let tmp = tempfile::tempdir().unwrap();
+        let crate_dir = tmp.path();
+        let src = crate_dir.join("src");
+        fs::create_dir_all(src.join("migrations")).unwrap();
+        fs::write(src.join("lib.rs"), "//! A plugin.\n").unwrap();
+        fs::write(
+            src.join("migrations").join("mod.rs"),
+            "//! Manifest.\n\nlaterite_core::migration_set! {\n    module_id: \"acme.blog\",\n}\n",
+        )
+        .unwrap();
+
+        run_resource(MakeResourceArgs {
+            name: "article".to_string(),
+            path: crate_dir.to_path_buf(),
+            field: vec!["title:text".to_string(), "published:boolean".to_string()],
+            source: Some("content/articles".to_string()),
+            format: "markdown".to_string(),
+            git: true,
+        })
+        .unwrap();
+
+        let admin = fs::read_to_string(src.join("admin").join("article.rs")).unwrap();
+        assert!(admin.contains("use laterite_core::source::{Format, Source};"));
+        assert!(admin.contains("Source::git(\"content/articles\", Format::Markdown)"));
+        assert!(admin.contains(".body(\"body\")"));
+        assert!(admin.contains(".slug_from(\"title\")"));
+        assert!(admin.contains("FormField::text(\"slug\", \"Slug\").unique(),"));
+        assert!(admin.contains("FormField::textarea(\"body\", \"Body\"),"));
+        assert!(admin.contains("FormField::switch(\"published\", \"Published\"),"));
+
+        // A plugin scaffolded with `--admin` has its first resource registered.
+        let plugin = tempfile::tempdir().unwrap();
+        run_plugin(MakePluginArgs {
+            id: "acme.site".to_string(),
+            path: plugin.path().to_path_buf(),
+            admin: true,
+            r#static: true,
+        })
+        .unwrap();
+        let plugin_dir = plugin.path().join("site-plugin");
+        let cargo = fs::read_to_string(plugin_dir.join("Cargo.toml")).unwrap();
+        let manifest = fs::read_to_string(plugin_dir.join("plugin.yaml")).unwrap();
+        assert!(
+            manifest.contains("code: acme.site\nname: Site\n"),
+            "{manifest}"
+        );
+        assert!(manifest.contains("static: true"), "{manifest}");
+        assert!(!cargo.contains("metadata.laterite"), "{cargo}");
+        for shared in ["\nsqlx", "\nsea-query", "\nserde_json", "\nminijinja"] {
+            assert!(
+                !cargo.contains(shared),
+                "comes through laterite-core: {cargo}"
+            );
+        }
+        let lib = fs::read_to_string(plugin_dir.join("src/lib.rs")).unwrap();
+        assert!(lib.contains("laterite_core::manifest!()"), "{lib}");
+        assert!(!lib.contains("supports_static"), "{lib}");
+        assert!(
+            cargo.contains(&format!("laterite-core = \"{}\"", framework_requirement())),
+            "{cargo}"
+        );
+        run_resource(MakeResourceArgs {
+            name: "post".to_string(),
+            path: plugin_dir.clone(),
+            field: vec!["title:text".to_string()],
+            source: Some("content/posts".to_string()),
+            format: "markdown".to_string(),
+            git: false,
+        })
+        .unwrap();
+        let lib = fs::read_to_string(plugin_dir.join("src/lib.rs")).unwrap();
+        assert!(
+            lib.contains("registry.add_resource(admin::post::resource());"),
+            "{lib}"
+        );
+        // The permission is declared in the manifest, and nowhere in the code.
+        assert!(!lib.contains("add_permission"), "{lib}");
+        let declared = fs::read_to_string(plugin_dir.join("plugin.yaml")).unwrap();
+        assert!(
+            declared.contains(
+                "permissions:\n  acme.site.post.manage:\n    label: Manage posts\n    \
+                 group: Posts\n    roles: [admin, editor]\n"
+            ),
+            "{declared}"
+        );
+        laterite_admin::manifest::sources(
+            &laterite_core::manifest::Manifest::parse(&declared, "0.1.0").unwrap(),
+        )
+        .unwrap();
+        let admin = fs::read_to_string(plugin_dir.join("src/admin/post.rs")).unwrap();
+        assert!(!admin.contains("fn permission()"), "{admin}");
+        // What was scaffolded follows the layout it is held to.
+        let wrong = crate::plugin::layout_of(&plugin_dir).unwrap();
+        assert!(wrong.is_empty(), "{wrong:?}");
+        // Its migration is listed in the history, which still reads.
+        let history = fs::read_to_string(plugin_dir.join("updates/version.yaml")).unwrap();
+        assert!(history.starts_with("# Each version"), "{history}");
+        let read = laterite_core::manifest::history(&history, "0.1.0").unwrap();
+        assert_eq!(read[0].note, "First version.");
+        assert_eq!(read[1].version, "unreleased");
+        assert_eq!(read[1].migrations, ["0001_create_posts"]);
+        assert!(!lib.contains("let _ = registry;"));
+        assert!(lib.contains("mod site;"), "{lib}");
+        assert!(
+            lib.contains("        site::post::register(registry);"),
+            "{lib}"
+        );
+        let site = fs::read_to_string(plugin_dir.join("src/site/post.rs")).unwrap();
+        assert!(site.contains("\"acme.site.posts\""), "{site}");
+        assert!(site.contains("\"/posts/:slug\""), "{site}");
+        assert!(
+            site.contains("const BODY: Option<&str> = Some(\"body\");"),
+            "{site}"
+        );
+        let cargo = fs::read_to_string(plugin_dir.join("Cargo.toml")).unwrap();
+        assert!(cargo.contains("laterite-web = "), "{cargo}");
+        assert!(
+            !cargo.contains("\nserde_json"),
+            "through laterite-core: {cargo}"
+        );
+
+        let migration =
+            fs::read_to_string(src.join("migrations").join("m0001_create_articles.rs")).unwrap();
+        assert!(migration.contains("Articles::Slug"));
+        assert!(migration.contains("Articles::Body"));
+
+        // Without a source nothing of it appears.
+        let plain = resource_admin(
+            "acme.blog",
+            "note",
+            "notes",
+            &[Field {
+                name: "title".to_string(),
+                kind: FieldKind::Text,
+            }],
+            None,
+            false,
+        );
+        assert!(!plain.contains(".source("));
+        assert!(
+            plain.contains("pub fn permission() -> Permission"),
+            "{plain}"
+        );
+
+        // A second resource's permission goes after the first, and the same
+        // one is declared once.
+        let tmp = tempfile::tempdir().unwrap();
+        let file = tmp.path().join("plugin.yaml");
+        fs::write(
+            &file,
+            "code: acme.blog\nname: Blog\npermissions:\n  acme.blog.note.manage:\n    \
+             label: Manage notes\n\nnavigation:\n  acme.blog: { label: Blog }\n",
+        )
+        .unwrap();
+        assert!(declare_permission(&file, "acme.blog.tag.manage", "Manage tags", "Tags").unwrap());
+        assert!(!declare_permission(&file, "acme.blog.tag.manage", "Manage tags", "Tags").unwrap());
+        let text = fs::read_to_string(&file).unwrap();
+        assert!(
+            text.contains(
+                "    label: Manage notes\n  acme.blog.tag.manage:\n    label: Manage tags\n    \
+                 group: Tags\n    roles: [admin, editor]\n\nnavigation:\n"
+            ),
+            "{text}"
+        );
+    }
+
+    /// An application's manifest carries its module impl after the set; the
+    /// entry goes into the set, never into the impl's braces.
+    #[test]
+    fn make_lists_inside_the_set_not_the_module_impl() {
+        let tmp = tempfile::tempdir().unwrap();
+        let migrations = tmp.path().join("src").join("migrations");
+        fs::create_dir_all(&migrations).unwrap();
+        fs::write(
+            migrations.join("mod.rs"),
+            "use lateritecmf::prelude::*;\n\nmigration_set! {\n    module_id: \"acme\",\n}\n\n\
+             pub struct AppModule;\n\nimpl Module for AppModule {\n    fn id(&self) -> ModuleId {\n        \
+             ModuleId::new(MODULE_ID)\n    }\n}\n",
+        )
+        .unwrap();
+
+        run(MakeMigrationArgs {
+            description: "create events".to_string(),
+            path: tmp.path().to_path_buf(),
+        })
+        .unwrap();
+
+        let manifest = fs::read_to_string(migrations.join("mod.rs")).unwrap();
+        let entry = manifest.find("    m0001_create_events,").unwrap();
+        let set_close = manifest.find("\n}\n").unwrap();
+        assert!(entry < set_close, "{manifest}");
+        assert!(manifest.ends_with("ModuleId::new(MODULE_ID)\n    }\n}\n"));
+    }
+
+    #[test]
+    fn make_without_a_manifest_fails() {
+        let tmp = tempfile::tempdir().unwrap();
+        let err = run(MakeMigrationArgs {
+            description: "create events".to_string(),
+            path: tmp.path().to_path_buf(),
+        })
+        .unwrap_err();
+        assert!(err.to_string().contains("no migration manifest"));
+    }
 }
