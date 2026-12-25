@@ -13,7 +13,11 @@ versions follow [Semantic Versioning](https://semver.org/) as Cargo reads it: be
 - The theme editor announces `theme.template.saved` and `theme.template.deleted`, with the page's address.
 - A theme page answers in another format at its address plus an extension: `AlternateReg` registers the format and `ComponentOutput::alternate` offers it, named in a `Link` header.
 - Response headers on theme pages: `ComponentOutput::header` for one page, `PageHeaderReg` for every page.
-- A handler's answer fires a browser event, reloads the page or adds a header: `Handled::trigger`, `refresh` and `header`.
+- A handler's answer fires a browser event, loads a script or stylesheet, reloads the page or adds a header: `Handled::trigger`, `script`, `style`, `refresh` and `header`.
+
+### Fixed
+
+- The visitor's token cookie is set by a theme page alone, no longer by a file the site serves beside its pages.
 
 ## [0.13.1] - 2026-12-24
 

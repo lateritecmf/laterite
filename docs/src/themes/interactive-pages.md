@@ -65,6 +65,7 @@ Outcome | Renders
 `Handled::invalid(field, message)` | Status 422 with `errors.<field>` in scope; `.with_data(value)` sets the alias's data.
 `.flash(level, text)` on `data` or `invalid` | A message for the visitor: `flash.level` and `flash.text` in the page scope, and an out-of-band swap into `<div id="flash">` for HTMX.
 `.trigger(event, detail)` on `data` | The event `event` fired in the browser once the answer is in the page, with `detail` as its detail.
+`.script(url)`, `.style(url)` on `data` | The file loaded by the page, once; scripts run in the order named, then `lat:assets` fires on `document`.
 `.refresh()` on `data` | The page loaded afresh by the browser.
 `.header(name, value)` on `data` | A header on the answer.
 `Handled::Redirect(url)` | `HX-Redirect` for HTMX, a 303 otherwise.

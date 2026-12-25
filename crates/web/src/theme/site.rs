@@ -357,7 +357,14 @@ async fn serve(
 ) -> Response {
     let (token, fresh) = visitor_token(&site.ctx, &headers);
     let mut response = serve_page(&site, method, &headers, &uri, &token).await;
-    if fresh {
+    // The token is what a page's forms post with, so only a page carries
+    // it: a file or a page in another format has no form to post.
+    let page = response
+        .headers()
+        .get(header::CONTENT_TYPE)
+        .and_then(|v| v.to_str().ok())
+        .is_some_and(|kind| kind.starts_with("text/html"));
+    if fresh && page {
         if let Ok(value) = format!("{TOKEN_COOKIE}={token}; Path=/; SameSite=Lax; HttpOnly").parse()
         {
             response.headers_mut().append(header::SET_COOKIE, value);
@@ -716,8 +723,15 @@ pub const FRAMEWORK_PATH: &str = "/laterite/htmx.js";
 /// The island served after HTMX in the same file: a 422 answer (a refused
 /// input) is swapped into the target like a 200, so the field errors show
 /// where the form stood. A file, never an inline script, so a Content
-/// Security Policy that allows only the site's own scripts runs it.
-pub const ISLAND_JS: &str = "document.addEventListener('htmx:beforeSwap',function(e){if(e.detail.xhr&&e.detail.xhr.status===422){e.detail.shouldSwap=true;e.detail.isError=false;}});";
+/// Security Policy that allows only the site's own scripts runs it. It also
+/// loads the scripts and stylesheets an answer names in `lat-assets`, each
+/// once, and fires `lat:assets` on the document when the scripts have run.
+pub const ISLAND_JS: &str = r#"document.addEventListener('htmx:beforeSwap',function(e){if(e.detail.xhr&&e.detail.xhr.status===422){e.detail.shouldSwap=true;e.detail.isError=false;}});
+(function(){var seen={};function has(u){if(seen[u])return true;var n=document.querySelectorAll('script[src],link[rel=stylesheet][href]');for(var i=0;i<n.length;i++){if((n[i].getAttribute('src')||n[i].getAttribute('href'))===u)return true;}return false;}
+document.addEventListener('htmx:beforeSwap',function(e){var x=e.detail.xhr;if(!x)return;var h=x.getResponseHeader('lat-assets');if(!h)return;var a;try{a=JSON.parse(h);}catch(_){return;}
+(a.css||[]).forEach(function(u){if(has(u))return;seen[u]=1;var l=document.createElement('link');l.rel='stylesheet';l.href=u;document.head.appendChild(l);});
+var js=(a.js||[]).filter(function(u){return !has(u);}),left=js.length;function done(){document.dispatchEvent(new CustomEvent('lat:assets',{detail:a}));}
+if(!left){done();return;}js.forEach(function(u){seen[u]=1;var s=document.createElement('script');s.src=u;s.async=false;s.onload=s.onerror=function(){if(--left===0)done();};document.head.appendChild(s);});});})();"#;
 
 /// The active theme's pages as routes: `GET` each URL pattern, and `POST`
 /// too when the page attaches a component with handlers.
@@ -1067,6 +1081,7 @@ async fn handle(
     let mut status = StatusCode::OK;
     let mut answer_headers = serde_json::Map::new();
     let mut answer_events = serde_json::Map::new();
+    let mut answer_assets = serde_json::Map::new();
     let flash = match outcome {
         component::Handled::Unknown => return AdminError::NotFound.into_response(),
         component::Handled::Redirect(url) => {
@@ -1097,6 +1112,9 @@ async fn handle(
                     }
                     (component::EVENTS_KEY, serde_json::Value::Object(events)) => {
                         answer_events = events;
+                    }
+                    (component::ASSETS_KEY, serde_json::Value::Object(assets)) => {
+                        answer_assets = assets;
                     }
                     (_, value) => {
                         if !extras.iter().any(|(n, _)| *n == name) {
@@ -1195,6 +1213,14 @@ async fn handle(
                     &mut response,
                     "hx-trigger-after-swap",
                     &header_json(&serde_json::Value::Object(answer_events)),
+                );
+            }
+            // Loaded by the page's script, each file once.
+            if !answer_assets.is_empty() {
+                add_header(
+                    &mut response,
+                    "lat-assets",
+                    &header_json(&serde_json::Value::Object(answer_assets)),
                 );
             }
             response

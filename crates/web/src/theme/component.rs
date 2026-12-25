@@ -156,6 +156,10 @@ pub const HEADERS_KEY: &str = "page_headers";
 /// The page-scope name the browser events a handler fires are kept under.
 pub const EVENTS_KEY: &str = "page_events";
 
+/// The page-scope name the scripts and stylesheets a handler asks the page
+/// to load are kept under: `js` and `css`, each a list of addresses.
+pub const ASSETS_KEY: &str = "page_assets";
+
 /// The object under `key` in `inject`, made when it is not there.
 fn keyed<'a>(
     inject: &'a mut serde_json::Map<String, serde_json::Value>,
@@ -432,6 +436,30 @@ impl Handled {
         if let Handled::Data { inject, .. } = &mut self {
             let events = keyed(inject, EVENTS_KEY);
             events.insert(event.into(), detail.into());
+        }
+        self
+    }
+
+    /// Has the page load the script at `url` with a data outcome, once: a
+    /// second answer naming it loads nothing. Scripts run in the order named.
+    pub fn script(self, url: impl Into<String>) -> Self {
+        self.asset("js", url.into())
+    }
+
+    /// Has the page load the stylesheet at `url` with a data outcome, once.
+    pub fn style(self, url: impl Into<String>) -> Self {
+        self.asset("css", url.into())
+    }
+
+    fn asset(mut self, kind: &str, url: String) -> Self {
+        if let Handled::Data { inject, .. } = &mut self {
+            match keyed(inject, ASSETS_KEY)
+                .entry(kind.to_string())
+                .or_insert_with(|| serde_json::Value::Array(Vec::new()))
+            {
+                serde_json::Value::Array(urls) => urls.push(serde_json::Value::String(url)),
+                other => *other = serde_json::Value::Array(vec![serde_json::Value::String(url)]),
+            }
         }
         self
     }

@@ -61,6 +61,8 @@ impl Component for Todo {
                     .inject("saved", true)
                     .flash("success", "Added.")
                     .trigger("todo:added", serde_json::json!({ "count": count }))
+                    .script("/static/todo.js")
+                    .style("/static/todo.css")
                     .header("x-acme", "added"))
             }
             "leave" => Ok(Handled::Redirect("/thanks".to_string())),
@@ -309,6 +311,7 @@ async fn a_visitor_gets_a_token_and_the_page_reads_it() {
         &script.body[..80.min(script.body.len())]
     );
     assert!(script.body.contains("htmx:beforeSwap"));
+    assert!(script.body.contains("lat-assets"));
 }
 
 #[tokio::test]
@@ -526,6 +529,8 @@ async fn a_page_answers_in_a_registered_format_and_names_it() {
     let markdown = get("/list.md").await;
     assert_eq!(markdown.status, StatusCode::OK, "{}", markdown.body);
     assert_eq!(markdown.body, "- milk\n");
+    // No form posts from it, so it sets no visitor token.
+    assert!(markdown.headers.get("set-cookie").is_none());
     assert_eq!(
         markdown.headers.get("content-type").unwrap(),
         "text/markdown; charset=utf-8"
@@ -575,4 +580,9 @@ async fn a_handler_fires_a_browser_event_and_adds_a_header() {
         "{\"todo:added\":{\"count\":2}}"
     );
     assert_eq!(page.headers.get("x-acme").unwrap(), "added");
+    // The files the answer needs, for the page's script to load once.
+    assert_eq!(
+        page.headers.get("lat-assets").unwrap(),
+        "{\"js\":[\"/static/todo.js\"],\"css\":[\"/static/todo.css\"]}"
+    );
 }
