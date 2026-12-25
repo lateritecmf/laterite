@@ -58,6 +58,53 @@ Name | Gives
 
 A layout's components run first, then the page's; a page alias replaces a layout's.
 
+## Offer a page in another format
+
+```rust
+use laterite_web::theme::component::AlternateReg;
+
+fn register(&self, registry: &mut Registry) {
+    registry.add(AlternateReg::new("md", "text/markdown; charset=utf-8"));
+}
+
+async fn run(&self, cx: &ComponentContext<'_>) -> Result<ComponentOutput, ThemeError> {
+    let post = posts::find(cx.db, cx.properties["slug"].as_str().unwrap_or("")).await?;
+    Ok(ComponentOutput::data(json!({ "post": post }))
+        .alternate("md", format!("# {}\n\n{}\n", post.title, post.body)))
+}
+```
+
+```bash
+curl https://acme.test/news/first        # the page, with: Link: </news/first.md>; rel="alternate"; type="text/markdown"
+curl https://acme.test/news/first.md     # the body the component offered, as text/markdown
+```
+
+Name | Gives
+--- | ---
+`AlternateReg::new(extension, content_type)` | A format any page may offer, asked for by the extension after the page's address.
+`.alternate(extension, body)` | This page in that format. A page that offers none answers 404 at the address with the extension.
+
+## Add response headers
+
+```rust
+use laterite_web::theme::component::PageHeaderReg;
+
+// One page, from its component.
+Ok(ComponentOutput::data(json!({ "post": post })).header("x-robots-tag", "noarchive"))
+
+// Every page, from a module.
+registry.add(PageHeaderReg::new(|path| {
+    vec![("link".to_string(), "</llms.txt>; rel=\"describedby\"".to_string())]
+}));
+```
+
+Name | Gives
+--- | ---
+`.header(name, value)` | A header on this page's response. A second value under one name is sent beside the first.
+`PageHeaderReg::new(f)` | The headers `f` answers with for a page's path, on every page the theme serves.
+
+`Content-Type`, `Content-Length`, `Set-Cookie`, `Cache-Control` and `Content-Security-Policy` are the page's own and are left as they are.
+
 ## Ship markup with a component
 
 A component may ship markup; a theme overrides it per alias:

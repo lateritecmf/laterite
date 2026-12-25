@@ -48,6 +48,10 @@ struct SiteState {
     markup: Vec<Arc<dyn Markup>>,
     /// The components every module registered.
     components: Vec<Arc<ComponentReg>>,
+    /// The formats pages may be offered in beside HTML.
+    alternates: Vec<component::AlternateReg>,
+    /// The headers modules add to every page.
+    page_headers: Vec<component::PageHeaderReg>,
     /// The config's `theme.copy` folders, `(served under, read from)`, so
     /// the server shows what the build copies.
     copies: Vec<(String, std::path::PathBuf)>,
@@ -131,6 +135,16 @@ impl PublicRoute for Site {
             engines: EngineCache::with_cache(ctx.cache().clone()),
             markup,
             components,
+            alternates: ctx
+                .contributions::<component::AlternateReg>()
+                .into_iter()
+                .cloned()
+                .collect(),
+            page_headers: ctx
+                .contributions::<component::PageHeaderReg>()
+                .into_iter()
+                .cloned()
+                .collect(),
         });
         Router::new()
             .route("/", get(serve).post(handle))
@@ -209,6 +223,62 @@ fn head_tags(
         ));
     }
     tags
+}
+
+/// The page a path asks for in another format: `/news/first.md` is the page
+/// `/news/first` in the format registered for `md`.
+fn wanted_format(
+    formats: &[component::AlternateReg],
+    path: &str,
+) -> Option<(String, component::AlternateReg)> {
+    let (page, extension) = path.rsplit_once('.')?;
+    if extension.contains('/') || page.is_empty() || page.ends_with('/') {
+        return None;
+    }
+    let format = formats
+        .iter()
+        .find(|f| f.extension.eq_ignore_ascii_case(extension))?;
+    Some((page.to_string(), format.clone()))
+}
+
+/// Adds a header a component or a module asked for. One that is not a valid
+/// header is left out and logged, and one the page must keep is not touched.
+fn add_header(response: &mut Response, name: &str, value: &str) {
+    use laterite_admin::axum::http::{HeaderName, HeaderValue};
+    const KEPT: [&str; 5] = [
+        "content-type",
+        "content-length",
+        "set-cookie",
+        "cache-control",
+        "content-security-policy",
+    ];
+    let lower = name.to_ascii_lowercase();
+    match (
+        HeaderName::try_from(lower.as_str()),
+        HeaderValue::try_from(value),
+    ) {
+        (Ok(name), Ok(value)) if !KEPT.contains(&lower.as_str()) => {
+            response.headers_mut().append(name, value);
+        }
+        _ => tracing::warn!(header = %lower, "a page header was not added"),
+    }
+}
+
+/// JSON for a header's value: characters outside ASCII are written as
+/// escapes, since a header carries none.
+fn header_json(value: &serde_json::Value) -> String {
+    let mut out = String::new();
+    for c in value.to_string().chars() {
+        if c.is_ascii() {
+            out.push(c);
+        } else {
+            let mut units = [0u16; 2];
+            for unit in c.encode_utf16(&mut units) {
+                out.push_str(&format!("\\u{unit:04x}"));
+            }
+        }
+    }
+    out
 }
 
 fn html(status: StatusCode, body: String, preview: bool) -> Response {
@@ -316,6 +386,11 @@ async fn serve_page(
     if let Some(response) = copied_file(&site.copies, &path) {
         return response;
     }
+    // `/news/first.md` asks for the page `/news/first` in a registered format.
+    let (path, wanted) = match wanted_format(&site.alternates, &path) {
+        Some((page, format)) => (page, Some(format)),
+        None => (path, None),
+    };
     // An operator with the themes permission sees their edit theme and hidden pages.
     let operator = ctx.operator(headers).await;
     let previewer = operator
@@ -424,6 +499,8 @@ async fn serve_page(
             }
         }
     };
+    let mut offered = serde_json::Map::new();
+    let mut added = serde_json::Map::new();
     let rendered = match run_components(
         &engine,
         &regs,
@@ -437,6 +514,41 @@ async fn serve_page(
     .await
     {
         Ok(mut extras) => {
+            for (name, value) in &extras {
+                match (name.as_str(), value) {
+                    (component::ALTERNATES_KEY, serde_json::Value::Object(formats)) => {
+                        offered = formats.clone();
+                    }
+                    (component::HEADERS_KEY, serde_json::Value::Object(headers)) => {
+                        added = headers.clone();
+                    }
+                    _ => {}
+                }
+            }
+            // The page in the format asked for, when it offers that format.
+            if let Some(format) = wanted {
+                let body = (status == StatusCode::OK)
+                    .then(|| offered.get(&format.extension)?.as_str())
+                    .flatten();
+                return match body {
+                    Some(body) => (
+                        [
+                            (header::CONTENT_TYPE, format.content_type.as_str()),
+                            (
+                                header::CACHE_CONTROL,
+                                if preview {
+                                    http_cache::PRIVATE_NO_STORE
+                                } else {
+                                    http_cache::REVALIDATE
+                                },
+                            ),
+                        ],
+                        body.to_string(),
+                    )
+                        .into_response(),
+                    None => AdminError::NotFound.into_response(),
+                };
+            }
             extras.push((
                 TOKEN_KEY.to_string(),
                 serde_json::Value::String(token.to_string()),
@@ -492,7 +604,46 @@ async fn serve_page(
                 preview,
             )
         }
-        Ok(body) => html(status, body, preview),
+        Ok(body) => {
+            let mut response = html(status, body, preview);
+            // The page's other formats, for a reader that prefers one.
+            if status == StatusCode::OK {
+                for format in site
+                    .alternates
+                    .iter()
+                    .filter(|f| offered.contains_key(&f.extension))
+                {
+                    add_header(
+                        &mut response,
+                        "link",
+                        &format!(
+                            "<{}.{}>; rel=\"alternate\"; type=\"{}\"",
+                            path.trim_end_matches('/'),
+                            format.extension,
+                            format
+                                .content_type
+                                .split(';')
+                                .next()
+                                .unwrap_or_default()
+                                .trim(),
+                        ),
+                    );
+                }
+            }
+            for (name, values) in &added {
+                for value in values.as_array().into_iter().flatten() {
+                    if let Some(value) = value.as_str() {
+                        add_header(&mut response, name, value);
+                    }
+                }
+            }
+            for reg in &site.page_headers {
+                for (name, value) in (reg.headers)(&path) {
+                    add_header(&mut response, &name, &value);
+                }
+            }
+            response
+        }
         Err(e) => {
             tracing::error!(error = %e, theme = %theme.code, page = %name, "rendering a page failed");
             // The theme's own error page, else a plain 500.
@@ -914,6 +1065,8 @@ async fn handle(
         serde_json::Value::String(field.to_string()),
     ));
     let mut status = StatusCode::OK;
+    let mut answer_headers = serde_json::Map::new();
+    let mut answer_events = serde_json::Map::new();
     let flash = match outcome {
         component::Handled::Unknown => return AdminError::NotFound.into_response(),
         component::Handled::Redirect(url) => {
@@ -937,8 +1090,19 @@ async fn handle(
         } => {
             replace_alias(&mut extras, alias, data);
             for (name, value) in inject {
-                if !extras.iter().any(|(n, _)| *n == name) {
-                    extras.push((name, value));
+                match (name.as_str(), value) {
+                    // What the handler asked of the answer itself.
+                    (component::HEADERS_KEY, serde_json::Value::Object(headers)) => {
+                        answer_headers = headers;
+                    }
+                    (component::EVENTS_KEY, serde_json::Value::Object(events)) => {
+                        answer_events = events;
+                    }
+                    (_, value) => {
+                        if !extras.iter().any(|(n, _)| *n == name) {
+                            extras.push((name, value));
+                        }
+                    }
                 }
             }
             message
@@ -1009,7 +1173,7 @@ async fn handle(
             if let (true, Some(message)) = (htmx, &flash) {
                 body.push_str(&flash_markup(message));
             }
-            (
+            let mut response = (
                 status,
                 [
                     (header::CONTENT_TYPE, "text/html; charset=utf-8"),
@@ -1017,7 +1181,23 @@ async fn handle(
                 ],
                 body,
             )
-                .into_response()
+                .into_response();
+            for (name, values) in &answer_headers {
+                for value in values.as_array().into_iter().flatten() {
+                    if let Some(value) = value.as_str() {
+                        add_header(&mut response, name, value);
+                    }
+                }
+            }
+            // Fired once the answer is in the page, so a listener finds it.
+            if !answer_events.is_empty() {
+                add_header(
+                    &mut response,
+                    "hx-trigger-after-swap",
+                    &header_json(&serde_json::Value::Object(answer_events)),
+                );
+            }
+            response
         }
         Err(e) => error_response(e.to_string()),
     }

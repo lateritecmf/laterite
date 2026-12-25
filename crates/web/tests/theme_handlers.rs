@@ -9,8 +9,8 @@ use laterite_admin::{router, AdminConfig, Contributions};
 use laterite_auth::{AuthConfig, AuthService};
 use laterite_core::{CatalogStore, Db, Module};
 use laterite_web::theme::component::{
-    Component, ComponentContext, ComponentOutput, ComponentReg, Handled, HandlerContext,
-    PropertyDef, PropertyKind,
+    AlternateReg, Component, ComponentContext, ComponentOutput, ComponentReg, Handled,
+    HandlerContext, PageHeaderReg, PropertyDef, PropertyKind,
 };
 use laterite_web::theme::{self, site, store, Kind, ThemeError, ThemeModule};
 use std::sync::Arc;
@@ -34,9 +34,11 @@ impl Component for Todo {
         vec![PropertyDef::new("max", "Max", PropertyKind::Number).default(3)]
     }
     async fn run(&self, _cx: &ComponentContext<'_>) -> Result<ComponentOutput, ThemeError> {
-        Ok(ComponentOutput::data(
-            serde_json::json!({ "items": ["milk"] }),
-        ))
+        Ok(
+            ComponentOutput::data(serde_json::json!({ "items": ["milk"] }))
+                .alternate("md", "- milk\n")
+                .header("x-acme", "listed"),
+        )
     }
     fn handlers(&self) -> &'static [&'static str] {
         &["add", "leave", "count"]
@@ -54,9 +56,12 @@ impl Component for Todo {
                     return Ok(Handled::invalid("new_item", "The list is full."));
                 }
                 items.push(new);
+                let count = items.len();
                 Ok(Handled::data(serde_json::json!({ "items": items }))
                     .inject("saved", true)
-                    .flash("success", "Added."))
+                    .flash("success", "Added.")
+                    .trigger("todo:added", serde_json::json!({ "count": count }))
+                    .header("x-acme", "added"))
             }
             "leave" => Ok(Handled::Redirect("/thanks".to_string())),
             "count" => Ok(Handled::Json(
@@ -80,6 +85,10 @@ fn app(db: &Db) -> Router {
     let mut registry = laterite_core::Registry::new();
     registry.set_owner(laterite_core::ModuleId::new("acme.todo"));
     registry.add(ComponentReg::new("acme.todo", "Todo", Arc::new(Todo)));
+    registry.add(AlternateReg::new("md", "text/markdown; charset=utf-8"));
+    registry.add(PageHeaderReg::new(|path| {
+        vec![("x-acme-path".to_string(), path.to_string())]
+    }));
     contributions.plugin_defined = Arc::new(registry);
     router(
         AuthService::new(db.clone(), AuthConfig::default()),
@@ -496,4 +505,74 @@ async fn the_gates_refuse_a_foreign_origin_a_bad_token_and_an_unknown_handler() 
     assert_eq!(no_alias.status, StatusCode::NOT_FOUND);
     let unnamed = send(&app, post(&cookie, "", "new_item=x", true, None, true)).await;
     assert_eq!(unnamed.status, StatusCode::BAD_REQUEST);
+}
+
+#[tokio::test]
+async fn a_page_answers_in_a_registered_format_and_names_it() {
+    let (db, _g) = test_db().await;
+    seed(&db).await;
+    let app = app(&db);
+    let get = |path: &'static str| {
+        let app = app.clone();
+        async move {
+            send(
+                &app,
+                Request::builder().uri(path).body(Body::empty()).unwrap(),
+            )
+            .await
+        }
+    };
+    // The page's address with the extension answers with what it offered.
+    let markdown = get("/list.md").await;
+    assert_eq!(markdown.status, StatusCode::OK, "{}", markdown.body);
+    assert_eq!(markdown.body, "- milk\n");
+    assert_eq!(
+        markdown.headers.get("content-type").unwrap(),
+        "text/markdown; charset=utf-8"
+    );
+    // The page itself names the other format, and carries the headers its
+    // component and a module added.
+    let page = get("/list").await;
+    let links: Vec<&str> = page
+        .headers
+        .get_all("link")
+        .iter()
+        .filter_map(|v| v.to_str().ok())
+        .collect();
+    assert_eq!(
+        links,
+        vec!["</list.md>; rel=\"alternate\"; type=\"text/markdown\""]
+    );
+    assert_eq!(page.headers.get("x-acme").unwrap(), "listed");
+    assert_eq!(page.headers.get("x-acme-path").unwrap(), "/list");
+    // An extension nobody registered is part of an address no page has.
+    assert_eq!(get("/list.txt").await.status, StatusCode::NOT_FOUND);
+    // A page that offers no such format has none.
+    assert_eq!(get("/missing.md").await.status, StatusCode::NOT_FOUND);
+}
+
+#[tokio::test]
+async fn a_handler_fires_a_browser_event_and_adds_a_header() {
+    let (db, _g) = test_db().await;
+    seed(&db).await;
+    let app = app(&db);
+    let (_, cookie) = visit(&app).await;
+    let page = send(
+        &app,
+        post(
+            &cookie,
+            "todo::add",
+            "items%5B%5D=milk&new_item=eggs",
+            true,
+            None,
+            true,
+        ),
+    )
+    .await;
+    assert_eq!(page.status, StatusCode::OK, "{}", page.body);
+    assert_eq!(
+        page.headers.get("hx-trigger-after-swap").unwrap(),
+        "{\"todo:added\":{\"count\":2}}"
+    );
+    assert_eq!(page.headers.get("x-acme").unwrap(), "added");
 }

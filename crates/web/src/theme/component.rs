@@ -121,6 +121,105 @@ impl ComponentOutput {
         self.inject.insert(name.into(), value.into());
         self
     }
+
+    /// Offers the page in another format: `body` is what the page's address
+    /// answers with when `.{extension}` follows it (`/news/first.md`). The
+    /// extension is one a module registered with [`AlternateReg`].
+    pub fn alternate(mut self, extension: impl Into<String>, body: impl Into<String>) -> Self {
+        keyed(&mut self.inject, ALTERNATES_KEY)
+            .insert(extension.into(), serde_json::Value::String(body.into()));
+        self
+    }
+
+    /// Adds a header to the page's response. A second value under one name
+    /// is sent beside the first.
+    pub fn header(mut self, name: impl Into<String>, value: impl Into<String>) -> Self {
+        let name = name.into().to_ascii_lowercase();
+        let value = serde_json::Value::String(value.into());
+        match keyed(&mut self.inject, HEADERS_KEY)
+            .entry(name)
+            .or_insert_with(|| serde_json::Value::Array(Vec::new()))
+        {
+            serde_json::Value::Array(values) => values.push(value),
+            other => *other = serde_json::Value::Array(vec![value]),
+        }
+        self
+    }
+}
+
+/// The page-scope name a page's other formats are kept under, by extension.
+pub const ALTERNATES_KEY: &str = "page_alternates";
+
+/// The page-scope name the headers components add are kept under, by name.
+pub const HEADERS_KEY: &str = "page_headers";
+
+/// The page-scope name the browser events a handler fires are kept under.
+pub const EVENTS_KEY: &str = "page_events";
+
+/// The object under `key` in `inject`, made when it is not there.
+fn keyed<'a>(
+    inject: &'a mut serde_json::Map<String, serde_json::Value>,
+    key: &str,
+) -> &'a mut serde_json::Map<String, serde_json::Value> {
+    let slot = inject
+        .entry(key.to_string())
+        .or_insert_with(|| serde_json::Value::Object(Default::default()));
+    if !slot.is_object() {
+        *slot = serde_json::Value::Object(Default::default());
+    }
+    slot.as_object_mut().expect("an object was just put there")
+}
+
+/// A format pages may be offered in beside HTML, by the extension that asks
+/// for it: `AlternateReg::new("md", "text/markdown; charset=utf-8")`.
+///
+/// A page offers the format from a component, with
+/// [`ComponentOutput::alternate`]. Its address followed by the extension
+/// then answers with that body, and the page itself names the other format
+/// in a `Link` header with `rel="alternate"`.
+#[derive(Debug, Clone)]
+#[non_exhaustive]
+pub struct AlternateReg {
+    /// The extension, without its dot.
+    pub extension: String,
+    /// The `Content-Type` the format is sent with.
+    pub content_type: String,
+}
+
+impl AlternateReg {
+    /// The format asked for by `extension`, sent as `content_type`.
+    pub fn new(extension: impl Into<String>, content_type: impl Into<String>) -> Self {
+        Self {
+            extension: extension
+                .into()
+                .trim_start_matches('.')
+                .to_ascii_lowercase(),
+            content_type: content_type.into(),
+        }
+    }
+}
+
+type HeadersOf = Arc<dyn Fn(&str) -> Vec<(String, String)> + Send + Sync>;
+
+/// Headers a module adds to the pages the theme serves:
+/// `PageHeaderReg::new(|path| vec![("link".into(), "</llms.txt>; rel=\"describedby\"".into())])`.
+///
+/// The function gets the page's path and answers with the headers for it,
+/// none for a page it has nothing to say about.
+#[derive(Clone)]
+#[non_exhaustive]
+pub struct PageHeaderReg {
+    /// The headers for the page at a path.
+    pub headers: HeadersOf,
+}
+
+impl PageHeaderReg {
+    /// Adds what `headers` answers with to each page's response.
+    pub fn new(headers: impl Fn(&str) -> Vec<(String, String)> + Send + Sync + 'static) -> Self {
+        Self {
+            headers: Arc::new(headers),
+        }
+    }
 }
 
 /// A compiled unit a page attaches.
@@ -303,6 +402,43 @@ impl Handled {
             inject.insert(name.into(), value.into());
         }
         self
+    }
+
+    /// Adds a header to the answer of a data outcome. A second value under
+    /// one name is sent beside the first.
+    pub fn header(mut self, name: impl Into<String>, value: impl Into<String>) -> Self {
+        if let Handled::Data { inject, .. } = &mut self {
+            let name = name.into().to_ascii_lowercase();
+            let value = serde_json::Value::String(value.into());
+            match keyed(inject, HEADERS_KEY)
+                .entry(name)
+                .or_insert_with(|| serde_json::Value::Array(Vec::new()))
+            {
+                serde_json::Value::Array(values) => values.push(value),
+                other => *other = serde_json::Value::Array(vec![value]),
+            }
+        }
+        self
+    }
+
+    /// Fires `event` in the browser once a data outcome has been swapped in,
+    /// with `detail` as the event's detail: a script on the page hears it
+    /// with `addEventListener`. Several may be fired by one answer.
+    pub fn trigger(
+        mut self,
+        event: impl Into<String>,
+        detail: impl Into<serde_json::Value>,
+    ) -> Self {
+        if let Handled::Data { inject, .. } = &mut self {
+            let events = keyed(inject, EVENTS_KEY);
+            events.insert(event.into(), detail.into());
+        }
+        self
+    }
+
+    /// Has the browser load the page afresh after a data outcome.
+    pub fn refresh(self) -> Self {
+        self.header("hx-refresh", "true")
     }
 
     /// One field's message, refusing the input.
@@ -699,6 +835,28 @@ pub async fn run_all(
     }
     // An alias wins over an injected variable of the same name.
     for (name, value) in injected {
+        // Formats and headers from several components add up.
+        if name == ALTERNATES_KEY || name == HEADERS_KEY {
+            if let Some((_, serde_json::Value::Object(kept))) =
+                pairs.iter_mut().find(|(n, _)| *n == name)
+            {
+                if let serde_json::Value::Object(more) = value {
+                    for (key, entry) in more {
+                        match (kept.get_mut(&key), entry) {
+                            (
+                                Some(serde_json::Value::Array(have)),
+                                serde_json::Value::Array(add),
+                            ) => have.extend(add),
+                            (None, entry) => {
+                                kept.insert(key, entry);
+                            }
+                            _ => {}
+                        }
+                    }
+                }
+                continue;
+            }
+        }
         if !pairs.iter().any(|(n, _)| *n == name) {
             pairs.push((name, value));
         }

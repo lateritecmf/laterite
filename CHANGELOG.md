@@ -11,6 +11,9 @@ versions follow [Semantic Versioning](https://semver.org/) as Cargo reads it: be
 
 - A console command announces events and pushes jobs: `CommandCx::events()` and `CommandCx::queue()`.
 - The theme editor announces `theme.template.saved` and `theme.template.deleted`, with the page's address.
+- A theme page answers in another format at its address plus an extension: `AlternateReg` registers the format and `ComponentOutput::alternate` offers it, named in a `Link` header.
+- Response headers on theme pages: `ComponentOutput::header` for one page, `PageHeaderReg` for every page.
+- A handler's answer fires a browser event, reloads the page or adds a header: `Handled::trigger`, `refresh` and `header`.
 
 ## [0.13.1] - 2026-12-24
 

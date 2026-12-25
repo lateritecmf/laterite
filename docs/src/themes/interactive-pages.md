@@ -64,9 +64,20 @@ Outcome | Renders
 `Handled::data(value)` | The alias with `value` as its data; `.inject(name, value)` adds a page variable.
 `Handled::invalid(field, message)` | Status 422 with `errors.<field>` in scope; `.with_data(value)` sets the alias's data.
 `.flash(level, text)` on `data` or `invalid` | A message for the visitor: `flash.level` and `flash.text` in the page scope, and an out-of-band swap into `<div id="flash">` for HTMX.
+`.trigger(event, detail)` on `data` | The event `event` fired in the browser once the answer is in the page, with `detail` as its detail.
+`.refresh()` on `data` | The page loaded afresh by the browser.
+`.header(name, value)` on `data` | A header on the answer.
 `Handled::Redirect(url)` | `HX-Redirect` for HTMX, a 303 otherwise.
 `Handled::Json(value)` | The value as `application/json`.
 `Handled::Unknown` | A 404.
+
+```rust
+Ok(Handled::data(json!({ "items": items })).trigger("cart:changed", json!({ "count": items.len() })))
+```
+
+```js
+document.body.addEventListener("cart:changed", (e) => badge.textContent = e.detail.count);
+```
 
 ## Attach it in a template
 
