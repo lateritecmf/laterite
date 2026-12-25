@@ -82,6 +82,7 @@ Where | The bus
 A screen or a public route | `ctx.events()` on `RouteCtx`
 Routes added with `Bootstrap::extend` | `ctx.events()` on `BootstrapCtx`
 A listener | `cx.events()`
+A console command | `cx.events()` on `CommandCx`
 Beside an `AuthService` | `auth.events()`
 
 ## Listen for a framework event
@@ -95,6 +96,23 @@ Name | Type | Fields
 `auth.locked_out` | `LockedOut` | `user_id`, `username`, `ip_address`, `user_agent`
 `auth.signed_out` | `SignedOut` | `user_id`
 `auth.password_changed` | `PasswordChanged` | `user_id`, `changed_by` (none for a process); `by_owner()`
+
+Types are in `laterite_web::theme::events`.
+
+Name | Type | Fields
+--- | --- | ---
+`theme.template.saved` | `TemplateSaved` | `theme`, `active`, `kind`, `path`, `url` (a page's address, none for another kind), `by`
+`theme.template.deleted` | `TemplateDeleted` | `theme`, `active`, `kind`, `path`, `url`, `by`
+
+Types are in `laterite_admin::medialib`.
+
+Name | Type | Fields
+--- | --- | ---
+`media.stored` | `MediaStored` | `id`, `hash`, `name`, `by`
+`media.removed` | `MediaRemoved` | `id`, `hash`, `name`, `by`
+`media.renamed` | `MediaRenamed` | `id`, `name`, `was`, `by`
+`media.moved` | `MediaMoved` | `id`, `folder_id`, `by`
+`media.folder.changed` | `MediaFolderChanged` | `id`, `path`, `change`, `by`
 
 Record writes are heard through
 [Model Listeners](../database/model-listeners.md), which can also refuse one.

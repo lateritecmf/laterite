@@ -44,6 +44,8 @@ lat help-app
 `db()` | The application's database, migrated.
 `registry()` | Every module's registrations.
 `storage_dir()` | `backend.storage`.
+`events()` | The bus, to announce a fact once a write has committed.
+`queue()` | The queue, to push a job the application's workers run.
 
 ## Parse arguments
 

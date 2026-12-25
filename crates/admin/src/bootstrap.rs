@@ -1263,7 +1263,7 @@ impl Bootstrap {
                 db: db.clone(),
                 capabilities,
                 translator: Translator::new(&config.app.locale),
-                events,
+                events: events.clone(),
                 cache,
                 queue: queue.clone(),
                 schedule: schedule.clone(),
@@ -1282,6 +1282,7 @@ impl Bootstrap {
             admin_url: format!("{origin}{admin_path}"),
             storage_dir: config.backend.storage.clone(),
             route_map,
+            events,
             queue,
             schedule,
             schedule_mode,
@@ -1330,6 +1331,8 @@ struct Prepared {
     route_map: Vec<crate::routemap::RouteRow>,
     /// The admin's address, for `admin` to open.
     admin_url: String,
+    /// The bus, for a module command that announces a fact.
+    events: laterite_core::Events,
     queue: laterite_core::Queue,
     schedule: laterite_core::Schedule,
     schedule_mode: laterite_core::schedule::Mode,
@@ -1632,7 +1635,9 @@ impl Prepared {
             &self.db,
             &self.static_site.plugin_defined,
             &self.storage_dir,
-        );
+        )
+        .with_events(&self.events)
+        .with_queue(&self.queue);
         reg.command
             .run(&cx, args)
             .await

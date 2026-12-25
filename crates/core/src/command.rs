@@ -4,7 +4,7 @@
 
 use std::sync::Arc;
 
-use crate::{Db, Registry, Text};
+use crate::{Db, Events, Queue, Registry, Text};
 
 /// Why a command failed: the message printed before the binary exits non-zero.
 pub type CommandError = Box<dyn std::error::Error + Send + Sync>;
@@ -14,6 +14,8 @@ pub struct CommandCx<'a> {
     db: &'a Db,
     registry: &'a Registry,
     storage_dir: &'a str,
+    events: Option<&'a Events>,
+    queue: Option<&'a Queue>,
 }
 
 impl<'a> CommandCx<'a> {
@@ -23,7 +25,33 @@ impl<'a> CommandCx<'a> {
             db,
             registry,
             storage_dir,
+            events: None,
+            queue: None,
         }
+    }
+
+    /// The same context, announcing on `events`.
+    pub fn with_events(mut self, events: &'a Events) -> Self {
+        self.events = Some(events);
+        self
+    }
+
+    /// The same context, pushing jobs to `queue`.
+    pub fn with_queue(mut self, queue: &'a Queue) -> Self {
+        self.queue = Some(queue);
+        self
+    }
+
+    /// The application's bus, to announce a fact once the command's write has
+    /// committed. `None` in a context built without one.
+    pub fn events(&self) -> Option<&Events> {
+        self.events
+    }
+
+    /// The application's queue, to push a job. A job pushed here is run by
+    /// the application's workers; `None` in a context built without one.
+    pub fn queue(&self) -> Option<&Queue> {
+        self.queue
     }
 
     /// The application's database, migrated.

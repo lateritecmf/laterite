@@ -7,6 +7,11 @@ versions follow [Semantic Versioning](https://semver.org/) as Cargo reads it: be
 
 ## [Unreleased]
 
+### Added
+
+- A console command announces events and pushes jobs: `CommandCx::events()` and `CommandCx::queue()`.
+- The theme editor announces `theme.template.saved` and `theme.template.deleted`, with the page's address.
+
 ## [0.13.1] - 2026-12-24
 
 ### Added

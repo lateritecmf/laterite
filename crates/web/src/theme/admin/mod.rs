@@ -1218,6 +1218,7 @@ async fn create_template(
                 Some(&format!("{{\"theme\":\"{code}\"}}")),
             )
             .await;
+            announce_saved(&ctx, &code, &t, &user).await;
             back(&ctx, &format!("{code}/templates/{}", t.id))
         }
         Err(e) => {
@@ -1261,6 +1262,28 @@ struct TemplateActionsTemplate {
 
 /// The template `id` under the theme `code`, or none: a template is reached
 /// only through the theme that holds it.
+/// Whether `code` is the theme the site serves.
+async fn serving(ctx: &RouteCtx, code: &str) -> bool {
+    super::active_theme(ctx.db())
+        .await
+        .ok()
+        .flatten()
+        .is_some_and(|theme| theme.code == code)
+}
+
+/// Announces that `template` of the theme `code` was saved.
+async fn announce_saved(ctx: &RouteCtx, code: &str, template: &Template, user: &AuthenticatedUser) {
+    let active = serving(ctx, code).await;
+    ctx.events()
+        .emit(&super::events::TemplateSaved::new(
+            code,
+            active,
+            template,
+            &user.user.username,
+        ))
+        .await;
+}
+
 async fn owned(ctx: &RouteCtx, code: &str, id: i64) -> Result<(Theme, Template), ThemeError> {
     let theme = store::find_theme(ctx.db(), code)
         .await?
@@ -1505,6 +1528,7 @@ async fn save_template(
                 Some(&format!("{{\"theme\":\"{code}\"}}")),
             )
             .await;
+            announce_saved(&ctx, &code, &saved, &user).await;
             session.push_flash(FlashLevel::Success, t!("Template saved."));
         }
         Err(e) => flash_error(&session, &e),
@@ -1536,6 +1560,15 @@ async fn delete_template(
                 Some(&format!("{{\"theme\":\"{code}\"}}")),
             )
             .await;
+            let active = serving(&ctx, &code).await;
+            ctx.events()
+                .emit(&super::events::TemplateDeleted::new(
+                    &code,
+                    active,
+                    &template,
+                    &user.user.username,
+                ))
+                .await;
             session.push_flash(FlashLevel::Success, t!("Template deleted."));
             back(&ctx, &code)
         }
@@ -1588,6 +1621,7 @@ async fn restore(
                 Some(&format!("{{\"revision\":{}}}", form.revision)),
             )
             .await;
+            announce_saved(&ctx, &code, &saved, &user).await;
             session.push_flash(FlashLevel::Success, t!("Revision restored."));
         }
         Err(e) => flash_error(&session, &e),
