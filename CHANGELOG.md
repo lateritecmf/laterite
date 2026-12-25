@@ -9,6 +9,11 @@ versions follow [Semantic Versioning](https://semver.org/) as Cargo reads it: be
 
 ### Added
 
+- Principals of any kind: `PrincipalRef`, `PrincipalStore` and `Principals` in `laterite-auth`, with operators as the `operator` kind.
+- Tokens for any principal in `laterite_auth::token`: access tokens, rotating refresh tokens and API keys, stored hashed.
+- Guards in `laterite_auth::guard`: a route's `Requirement` checked against a session, a bearer token or an API key, refused as RFC 6750 words it.
+- Outside identities in `laterite_auth::identity`, linked to a principal by the provider's confirmed address or while signed in.
+- `AuthService::check_credentials` verifies an operator's password without issuing a session.
 - A console command announces events and pushes jobs: `CommandCx::events()` and `CommandCx::queue()`.
 - The theme editor announces `theme.template.saved` and `theme.template.deleted`, with the page's address.
 - A theme page answers in another format at its address plus an extension: `AlternateReg` registers the format and `ComponentOutput::alternate` offers it, named in a `Link` header.

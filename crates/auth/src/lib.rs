@@ -16,11 +16,15 @@
 pub mod audit_listener;
 pub mod error;
 pub mod events;
+pub mod guard;
+pub mod identity;
 pub mod migrations;
 pub mod password;
 pub mod permission;
+pub mod principal;
 pub mod service;
 pub mod store;
+pub mod token;
 
 /// The built-in role every administrative permission belongs to. Held by the
 /// first operator, and by anyone who should administer the panel itself.
@@ -35,9 +39,14 @@ mod schema;
 
 pub use audit_listener::AuditListener;
 pub use error::AuthError;
+pub use guard::{Granted, Guard, Guards, Presented, Refusal, Requirement, ScopeSource};
 pub use migrations::{migrations, MODULE_ID};
 pub use models::{AccessEvent, BackendUser, BackendUserSummary};
 pub use permission::PermissionSet;
+pub use principal::{
+    Credential, OperatorStore, Principal, PrincipalRef, PrincipalStore, PrincipalStoreReg,
+    Principals,
+};
 pub use service::{
     ActiveSession, AuditEntry, AuthConfig, AuthService, AuthenticatedUser, IssuedSession,
     NewOperator, PasswordDue, PasswordPolicy, PasswordRule, Purged, RecalledSession,

@@ -626,6 +626,39 @@ impl AuthService {
         ctx: &RequestContext,
     ) -> Result<IssuedSession, AuthError> {
         let now = Utc::now();
+        let user = self.check_credentials(username, password, ctx).await?;
+        let token = generate_token();
+        let expires_at = self.config.deadline(now, now);
+        store::insert_session(
+            &self.db,
+            &hash_token(&token),
+            user.id,
+            expires_at,
+            ctx.ip_address.as_deref(),
+            ctx.user_agent.as_deref(),
+        )
+        .await?;
+        store::touch_last_login(&self.db, user.id).await?;
+
+        Ok(IssuedSession {
+            token,
+            expires_at,
+            user_id: user.id,
+        })
+    }
+
+    /// Verifies a username and password and returns the operator, issuing
+    /// nothing: for a caller that answers with a credential of its own (an
+    /// API token). The same throttle and the same access log as
+    /// [`authenticate`](Self::authenticate), so a guessed password is counted
+    /// whichever way it arrives.
+    pub async fn check_credentials(
+        &self,
+        username: &str,
+        password: &str,
+        ctx: &RequestContext,
+    ) -> Result<BackendUser, AuthError> {
+        let now = Utc::now();
         let since = now - chrono_from_std(self.config.failure_window);
 
         let attempt = self.reserve(None, username, ctx).await?;
@@ -668,17 +701,6 @@ impl AuthService {
             return Err(AuthError::InactiveAccount);
         }
 
-        let token = generate_token();
-        let expires_at = self.config.deadline(now, now);
-        store::insert_session(
-            &self.db,
-            &hash_token(&token),
-            user.id,
-            expires_at,
-            ctx.ip_address.as_deref(),
-            ctx.user_agent.as_deref(),
-        )
-        .await?;
         self.settle(
             attempt,
             Some(user.id),
@@ -687,13 +709,7 @@ impl AuthService {
             ctx,
         )
         .await?;
-        store::touch_last_login(&self.db, user.id).await?;
-
-        Ok(IssuedSession {
-            token,
-            expires_at,
-            user_id: user.id,
-        })
+        Ok(user)
     }
 
     /// Resolves a raw session token to an identity and its stored data blob,

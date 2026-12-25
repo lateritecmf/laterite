@@ -151,3 +151,51 @@ pub(crate) enum BackendUserGroups {
     BackendUserId,
     BackendGroupId,
 }
+
+/// A token a principal presents: an access token, the refresh token that
+/// renews it, or a long-lived API key.
+#[derive(Iden)]
+pub(crate) enum AuthTokens {
+    Table,
+    Id,
+    PrincipalKind,
+    PrincipalId,
+    /// Which sign-in surface issued it; null for one issued in code.
+    Realm,
+    /// A device name or a key's label.
+    Name,
+    /// `access`, `refresh` or `api_key`.
+    Kind,
+    /// SHA-256 of the token. The token itself is shown once and never kept.
+    Hash,
+    /// The token's first characters, to tell one from another on a screen.
+    Hint,
+    /// JSON array of the scopes granted.
+    Scopes,
+    /// The registered client it was issued to, when there is one.
+    ClientId,
+    /// What a refresh token and everything renewed from it share.
+    Family,
+    ExpiresAt,
+    /// When a refresh token was exchanged for its successor.
+    UsedAt,
+    LastUsedAt,
+    LastUsedIp,
+    RevokedAt,
+    CreatedAt,
+}
+
+/// An identity an outside provider vouches for, linked to a principal.
+#[derive(Iden)]
+pub(crate) enum AuthIdentities {
+    Table,
+    Id,
+    PrincipalKind,
+    PrincipalId,
+    /// The mechanism that vouches: `google`, `apple`.
+    Provider,
+    /// The provider's own id for the person, stable across sign-ins.
+    Subject,
+    Email,
+    LinkedAt,
+}
