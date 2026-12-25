@@ -103,6 +103,7 @@
 
 - [Events](services/events.md)
 - [Sessions and CSRF](services/sessions.md)
+- [Guards, Principals and Tokens](services/guards.md)
 - [Localization](services/localization.md)
 - [Search](services/search.md)
 - [Storage Disks](services/storage-disks.md)

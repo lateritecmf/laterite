@@ -39,7 +39,9 @@ mod schema;
 
 pub use audit_listener::AuditListener;
 pub use error::AuthError;
-pub use guard::{Granted, Guard, Guards, Presented, Refusal, Requirement, ScopeSource};
+pub use guard::{
+    Granted, Guard, Guards, Presented, Refusal, Requirement, ScopeSource, ScopeSourceReg,
+};
 pub use migrations::{migrations, MODULE_ID};
 pub use models::{AccessEvent, BackendUser, BackendUserSummary};
 pub use permission::PermissionSet;

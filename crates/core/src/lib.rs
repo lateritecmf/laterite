@@ -26,6 +26,7 @@ pub mod model;
 pub mod module;
 pub mod pagination;
 pub mod parameters;
+pub mod problem;
 pub mod query;
 pub mod queue;
 pub mod record;

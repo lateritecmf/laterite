@@ -34,6 +34,7 @@ mod export;
 pub mod field;
 pub mod form;
 pub mod format;
+pub mod guard;
 pub mod html;
 pub mod http_cache;
 mod icons;

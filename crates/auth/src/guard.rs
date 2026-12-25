@@ -226,6 +226,22 @@ pub trait ScopeSource: Send + Sync + 'static {
     fn permissions(&self, scope: &str) -> Option<Vec<String>>;
 }
 
+/// A scope source a module contributes:
+/// `registry.add(ScopeSourceReg::new(Arc::new(Scopes)))`. An application
+/// has at most one; the first registered is read.
+#[derive(Clone)]
+pub struct ScopeSourceReg {
+    /// The source.
+    pub source: Arc<dyn ScopeSource>,
+}
+
+impl ScopeSourceReg {
+    /// Registers `source` as what each scope stands for.
+    pub fn new(source: Arc<dyn ScopeSource>) -> Self {
+        Self { source }
+    }
+}
+
 /// The guard an application's routes are checked by.
 #[derive(Clone)]
 pub struct Guards {

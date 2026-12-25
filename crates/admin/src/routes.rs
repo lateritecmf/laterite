@@ -244,6 +244,34 @@ impl RouteCtx {
         )
     }
 
+    /// The guard this application's routes are checked by: its sessions,
+    /// the principal stores every module registered beside the operators,
+    /// and what each scope stands for when a module says. See
+    /// [`crate::guard`] for putting it on a router.
+    pub fn guards(&self) -> laterite_auth::Guards {
+        use laterite_auth::{OperatorStore, PrincipalStore, PrincipalStoreReg, Principals};
+        let operators: Arc<dyn PrincipalStore> = Arc::new(OperatorStore::new(self.auth.clone()));
+        let registered = self
+            .contributions::<PrincipalStoreReg>()
+            .into_iter()
+            .map(|reg| reg.store.clone());
+        let principals = Principals::new(std::iter::once(operators.clone()).chain(registered))
+            .unwrap_or_else(|e| {
+                // Two stores for one kind: the operators still sign in, and
+                // the log says which kind to fix.
+                tracing::error!(error = %e, "the principal stores could not be collected");
+                Principals::new([operators]).unwrap_or_default()
+            });
+        let guards = laterite_auth::Guards::new(self.db.clone(), self.auth.clone(), principals);
+        match self
+            .contributions::<laterite_auth::ScopeSourceReg>()
+            .first()
+        {
+            Some(reg) => guards.with_scopes(reg.source.clone()),
+            None => guards,
+        }
+    }
+
     /// The operator a request's session cookie belongs to, when it carries a
     /// live one: how a public route tells an operator from a visitor.
     pub async fn operator(&self, headers: &axum::http::HeaderMap) -> Option<AuthenticatedUser> {
