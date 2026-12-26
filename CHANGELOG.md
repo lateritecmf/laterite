@@ -7,6 +7,8 @@ versions follow [Semantic Versioning](https://semver.org/) as Cargo reads it: be
 
 ## [Unreleased]
 
+## [0.13.2] - 2026-12-26
+
 ### Added
 
 - A page's meta fields read its components' data (`"meta_title": "{{ post.title }}"`),

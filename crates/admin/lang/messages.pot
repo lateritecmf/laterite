@@ -154,6 +154,10 @@ msgstr ""
 msgid "Active"
 msgstr ""
 
+#: templates/users_form.html
+msgid "Activity"
+msgstr ""
+
 #: src/field.rs
 msgid "Add"
 msgstr ""
@@ -416,6 +420,10 @@ msgstr ""
 #: templates/users_form.html
 #: templates/users_new.html
 msgid "Cancel"
+msgstr ""
+
+#: (descriptors)
+msgid "Change"
 msgstr ""
 
 #: templates/preferences.html
@@ -1265,6 +1273,7 @@ msgstr ""
 msgid "Height"
 msgstr ""
 
+#: src/form.rs
 #: templates/plugins.html
 msgid "History"
 msgstr ""
@@ -1915,6 +1924,10 @@ msgstr ""
 #: templates/preferences.html
 #: templates/users_form.html
 msgid "Not recorded"
+msgstr ""
+
+#: (descriptors)
+msgid "Nothing has been changed yet."
 msgstr ""
 
 #: (descriptors)
@@ -2577,6 +2590,10 @@ msgstr ""
 
 #: (descriptors)
 msgid "Search by message"
+msgstr ""
+
+#: (descriptors)
+msgid "Search by operator, action or name"
 msgstr ""
 
 #: (descriptors)
@@ -3538,6 +3555,10 @@ msgstr ""
 
 #: (descriptors)
 msgid "What an operator sees before choosing their own."
+msgstr ""
+
+#: (descriptors)
+msgid "What changed"
 msgstr ""
 
 #: src/palette_do.rs
