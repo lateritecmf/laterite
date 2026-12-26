@@ -11,6 +11,7 @@ versions follow [Semantic Versioning](https://semver.org/) as Cargo reads it: be
 
 - Scoped access: a role given with a limit reaches only the records within it.
   `ScopeKindReg`, `ScopedEntityReg` and a Limits screen on each backend user.
+  A table picker's search is limited too; `access::hold` limits your own select.
 - Sign-in mechanisms in `laterite_auth::mechanism`: the `Mechanism` trait, its
   descriptor with the settings it needs, and `MechanismReg`.
 

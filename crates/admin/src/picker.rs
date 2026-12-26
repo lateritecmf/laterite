@@ -198,6 +198,12 @@ impl PickerSource for TableSource {
                 &mut sel,
                 &[],
             );
+            // A person limited to some of the table's records is offered
+            // those alone.
+            laterite_core::access::hold(
+                &laterite_core::ScopeCx::new(&self.table, db.backend),
+                &mut sel,
+            );
             // Capability-gated matchers are deferred, and `Db` does
             // not carry the boot capability set yet, so the portable default is
             // what applies. This argument is the one line that changes when it does.

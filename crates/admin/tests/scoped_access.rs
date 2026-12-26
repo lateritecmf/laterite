@@ -81,6 +81,12 @@ fn app(db: &Db) -> Router {
                 t!("Acme"),
             )],
             plugin_defined: Arc::new(registry),
+            picker_sources: vec![laterite_admin::picker::PickerSourceReg::new(
+                "acme.orders",
+                Arc::new(laterite_admin::picker::TableSource::new(
+                    "orders", "id", "title",
+                )),
+            )],
             ..Default::default()
         },
         config,
@@ -144,6 +150,12 @@ async fn send(
         .method(method)
         .uri(path)
         .header("cookie", format!("{SESSION_COOKIE}={session}"));
+    if method == "QUERY" {
+        req = req
+            .header("content-type", "application/json")
+            .header("sec-fetch-site", "same-origin")
+            .header("x-csrf-token", CSRF);
+    }
     if method == "POST" {
         req = req
             .header("content-type", "application/x-www-form-urlencoded")
@@ -232,6 +244,30 @@ async fn a_limited_role_reads_only_what_is_within_its_reach() {
         !html.contains("Charlie") && !html.contains("Delta"),
         "{html}"
     );
+
+    // A picker over the table offers them the same records.
+    let (status, found) = send(
+        &app,
+        "QUERY",
+        "/admin/pickers/acme.orders/search",
+        &clerk,
+        "{\"q\":\"\"}",
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    assert!(
+        found.contains("Alpha") && !found.contains("Charlie"),
+        "{found}"
+    );
+    let (_, found) = send(
+        &app,
+        "QUERY",
+        "/admin/pickers/acme.orders/search",
+        &root,
+        "{\"q\":\"\"}",
+    )
+    .await;
+    assert!(found.contains("Charlie"), "{found}");
 
     // A record within reach opens; one outside it is not found.
     let (status, _) = send(&app, "GET", "/admin/orders/1/edit", &clerk, "").await;

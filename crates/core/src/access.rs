@@ -47,6 +47,9 @@ type ReachFn = dyn Fn(Option<&str>, &str) -> Reach + Send + Sync;
 #[derive(Clone)]
 pub struct Viewer {
     reach: Arc<ReachFn>,
+    /// The application's scoped columns, for a read made outside a screen's
+    /// own hooks.
+    access: Option<Arc<Access>>,
 }
 
 impl std::fmt::Debug for Viewer {
@@ -62,7 +65,16 @@ impl Viewer {
     pub fn new(reach: impl Fn(Option<&str>, &str) -> Reach + Send + Sync + 'static) -> Self {
         Self {
             reach: Arc::new(reach),
+            access: None,
         }
+    }
+
+    /// This viewer knowing the application's scoped columns, so [`hold`]
+    /// can limit a read no screen's hooks reach: a picker's search, a
+    /// module's own query.
+    pub fn with_access(mut self, access: Access) -> Self {
+        self.access = Some(Arc::new(access));
+        self
     }
 
     /// A viewer who reaches everything.
@@ -91,6 +103,25 @@ pub async fn with_viewer<F: Future>(viewer: Viewer, work: F) -> F::Output {
 /// The viewer the current work is made for, when there is one.
 pub fn viewer() -> Option<Viewer> {
     VIEWER.try_with(Clone::clone).ok()
+}
+
+/// Holds `select`, a read of `cx.entity`, to the reach of whoever the
+/// current work is for. Nothing is added when there is nobody, when they
+/// reach everything, or when the entity is not scoped.
+///
+/// A list, a form and an export are held by the screen's own hooks; this is
+/// for a read made beside them.
+pub fn hold(cx: &ScopeCx<'_>, select: &mut SelectStatement) {
+    let Some(viewer) = viewer() else {
+        return;
+    };
+    let Some(access) = viewer.access.clone() else {
+        return;
+    };
+    for (column, members) in access.limits(&viewer, cx.entity, cx.backend) {
+        let column = Expr::col((Alias::new(cx.entity), Alias::new(column))).into();
+        select.and_where(admitted(column, members, cx.backend));
+    }
 }
 
 /// The values a limit admits.
@@ -548,6 +579,24 @@ mod tests {
         assert!(!sql.contains("WHERE"), "{sql}");
         let sql = with_viewer(Viewer::unrestricted(), async { read("orders") }).await;
         assert!(!sql.contains("WHERE"), "{sql}");
+    }
+
+    #[tokio::test]
+    async fn a_read_beside_the_hooks_is_held_when_the_viewer_knows_the_columns() {
+        let held = |viewer: Viewer| async move {
+            with_viewer(viewer, async {
+                let mut select = Query::select();
+                select.column(Alias::new("id")).from(Alias::new("orders"));
+                hold(&ScopeCx::new("orders", DbBackend::Sqlite), &mut select);
+                select.to_string(SqliteQueryBuilder)
+            })
+            .await
+        };
+        assert!(held(limited().with_access(access()))
+            .await
+            .contains("IN ('3', '46')"));
+        // A viewer who was told of no columns is not limited here.
+        assert!(!held(limited()).await.contains("WHERE"));
     }
 
     #[tokio::test]

@@ -92,6 +92,7 @@ Open, preview | Not found.
 Save | Refused; so is moving a record outside the limit.
 Create | Refused unless the value is within the limit.
 Delete, trash, restore, bulk actions that set fields | Refused.
+A search in a `TableSource` picker over the entity | The record is left out.
 
 A record whose column is empty is outside every limit. A job, a command and a seed reach every record.
 
@@ -109,3 +110,4 @@ Name | Gives
 `limits::viewer(db, user)` | The person's reach.
 `access::with_viewer(viewer, work)` | `work` held to that reach.
 `access::viewer()` | The viewer of the current work, when there is one.
+`access::hold(&cx, &mut select)` | Your own select held to the current viewer's reach.

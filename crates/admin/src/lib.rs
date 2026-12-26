@@ -6327,7 +6327,7 @@ async fn require_auth(
     }
     // Everything the request reads and writes is held to this person's reach.
     let viewer = match laterite_auth::limits::viewer(&state.db, &viewer_of).await {
-        Ok(viewer) => viewer,
+        Ok(viewer) => viewer.with_access(state.access.clone()),
         Err(e) => {
             // Without their limits nothing can be shown safely.
             return AdminError::Internal(anyhow::anyhow!(
