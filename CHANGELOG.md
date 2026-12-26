@@ -7,6 +7,8 @@ versions follow [Semantic Versioning](https://semver.org/) as Cargo reads it: be
 
 ## [Unreleased]
 
+## [0.13.3] - 2026-12-27
+
 ### Added
 
 - Scoped access: a role given with a limit reaches only the records within it.
