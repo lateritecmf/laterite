@@ -814,6 +814,24 @@ impl FieldType for RepeaterField {
         }))
     }
 
+    /// What the fields in its rows need, so a picker or an editor inside a
+    /// row arrives with its script as it would on the form itself.
+    fn assets(&self, opts: &ResolvedOptions) -> Vec<&'static str> {
+        let Some(options) = opts.get::<RepeaterOptions>() else {
+            return Vec::new();
+        };
+        let mut keys: Vec<&'static str> = Vec::new();
+        let groups = options.groups.iter().flat_map(|group| group.rows.iter());
+        for sub in options.rows.iter().chain(groups) {
+            for key in sub.field_type.assets(&sub.opts) {
+                if !keys.contains(&key) {
+                    keys.push(key);
+                }
+            }
+        }
+        keys
+    }
+
     fn view_model(&self, cx: &FieldCx<'_>) -> FieldVm {
         let opts = cx.opts.get::<RepeaterOptions>();
         // A settings screen hands the rows over typed; a descriptor form hands

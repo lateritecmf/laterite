@@ -132,11 +132,18 @@ pub(crate) async fn show(
     } else {
         None
     };
-    let rendered = match note {
-        Some(_) => String::new(),
-        None => form(&state, &fields)?
-            .render(&Value::Object(stored), &shell)
-            .into_string(),
+    // The scripts the fields' controls need go with the page.
+    let (rendered, assets) = match note {
+        Some(_) => (String::new(), Vec::new()),
+        None => {
+            let value_form = form(&state, &fields)?;
+            (
+                value_form
+                    .render(&Value::Object(stored), &shell)
+                    .into_string(),
+                value_form.assets(),
+            )
+        }
     };
     let body = Markup::from_template(&LimitsBody {
         note,
@@ -152,7 +159,8 @@ pub(crate) async fn show(
         "{}: {}",
         shell.t("Limits"),
         user.username
-    )));
+    )))
+    .assets(&assets);
     Ok(shell.page_with(head, body))
 }
 

@@ -12,6 +12,11 @@ versions follow [Semantic Versioning](https://semver.org/) as Cargo reads it: be
 - Scoped access: a role given with a limit reaches only the records within it.
   `ScopeKindReg`, `ScopedEntityReg` and a Limits screen on each backend user.
 
+### Fixed
+
+- A picker or an editor inside a `repeater` row arrives with its script and
+  styles; it was left unstyled.
+
 ## [0.13.2] - 2026-12-26
 
 ### Added
