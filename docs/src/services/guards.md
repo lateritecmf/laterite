@@ -195,3 +195,59 @@ The provider confirmed the address and a principal holds it | `Linked` to that p
 Otherwise | `Unknown`.
 
 `identity::unlink` refuses to remove a principal's only identity when `has_credential` answers `false`.
+
+## Declare a sign-in mechanism
+
+```rust
+use laterite_auth::mechanism::{
+    Begin, Input, Mechanism, MechanismCx, MechanismDescriptor, MechanismError, MechanismKind,
+    MechanismReg, SettingField, Settings,
+};
+
+struct Sms;
+
+#[async_trait]
+impl Mechanism for Sms {
+    fn descriptor(&self) -> MechanismDescriptor {
+        MechanismDescriptor::new("acme.sms", t!("Text message"), MechanismKind::Challenge)
+            .setting(SettingField::new("sender", t!("Sender id")))
+            .setting(SettingField::new("api_key", t!("API key")).secret())
+    }
+
+    async fn begin(&self, cx: &MechanismCx<'_>, settings: &Settings, input: &Input) -> Result<Begin, MechanismError> {
+        let phone = input.text("phone").ok_or_else(|| MechanismError::refused("Enter a phone number."))?;
+        Ok(Begin::Challenge { id: send_code(settings, phone).await?, hint: mask(phone) })
+    }
+
+    async fn complete(&self, cx: &MechanismCx<'_>, settings: &Settings, input: &Input) -> Result<ExternalIdentity, MechanismError> {
+        let phone = check_code(input.text("id"), input.text("code")).await?;
+        Ok(ExternalIdentity::new("acme.sms", phone))
+    }
+}
+
+registry.add(MechanismReg::new(Arc::new(Sms)));
+```
+
+Kind | Flow
+--- | ---
+`Redirect` | `begin` answers `Begin::Redirect(url)`; `complete` takes what the provider sent back.
+`Challenge` | `begin` answers `Begin::Challenge { id, hint }`; `complete` takes the id and the code.
+`Ceremony` | `begin` answers `Begin::Ceremony(options)`; `complete` takes the device's answer.
+`Token` | `verify_native_token` checks a token from a native SDK.
+
+Method | Default | Gives
+--- | --- | ---
+`descriptor` | required | The id, the label, the kind, the settings and the callback path.
+`begin` | required | The start of a sign-in.
+`complete` | required | The person, as an `ExternalIdentity`.
+`verify_native_token` | `Unsupported` | The person, from a native token.
+`revoke` | nothing | Tells the provider the account is gone.
+
+Error | Means
+--- | ---
+`Refused(message)` | The person's input was wrong; the message is shown to them.
+`Unavailable(message)` | The provider is down; the host offers another mechanism.
+`NotConfigured(name)` | A required setting is empty.
+`Unsupported` | The mechanism has no such step.
+
+`SettingField::new(name, label)` names a setting; `.secret()` marks one to keep sealed, `.optional()` one that may be empty. The settings arrive with every call. `resolve` in `laterite_auth::identity` turns the answer into a principal.
