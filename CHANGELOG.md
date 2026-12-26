@@ -7,6 +7,11 @@ versions follow [Semantic Versioning](https://semver.org/) as Cargo reads it: be
 
 ## [Unreleased]
 
+### Added
+
+- Extension points in `laterite_core::extension`: a module registers an
+  `ExtensionReg` for a point another module owns, and neither depends on the other.
+
 ## [0.13.3] - 2026-12-27
 
 ### Added

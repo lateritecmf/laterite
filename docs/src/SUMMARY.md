@@ -76,6 +76,7 @@
 - [Resource Features and Hooks](plugins/resource-hooks.md)
 - [Console Commands](plugins/console-commands.md)
 - [Abilities](plugins/abilities.md)
+- [Extension Points](plugins/extension-points.md)
 - [Surfaces](plugins/surfaces.md)
 - [Palette Modes](plugins/palette-modes.md)
 

@@ -17,6 +17,7 @@ pub mod crypt;
 pub mod db;
 pub mod error;
 pub mod events;
+pub mod extension;
 pub mod i18n;
 pub mod icons;
 pub mod listeners;
