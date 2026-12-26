@@ -25,6 +25,7 @@
 
 - [Users and Roles](admin/users-and-roles.md)
 - [Permissions](admin/permissions.md)
+- [Scoped Access](admin/scoped-access.md)
 - [Navigation](admin/navigation.md)
 - [Branding](admin/branding.md)
 - [Skins](admin/skins.md)

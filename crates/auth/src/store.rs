@@ -2288,6 +2288,21 @@ pub async fn user_role_ids(db: &Db, user_id: i64) -> Result<Vec<i64>, AuthError>
 /// One transaction, so an operator is never briefly left holding none of them.
 pub async fn set_user_roles(db: &Db, user_id: i64, role_ids: &[i64]) -> Result<(), AuthError> {
     let mut tx = db.pool.begin().await?;
+    // A role taken away takes its limits with it. The statement is built
+    // before the wait: it is not held across one.
+    let (sql, values) = {
+        use crate::schema::BackendUserRoleScopes as Scopes;
+        let mut gone = Query::delete();
+        gone.from_table(Scopes::Table)
+            .and_where(Expr::col(Scopes::BackendUserId).eq(user_id));
+        if !role_ids.is_empty() {
+            gone.and_where(Expr::col(Scopes::BackendRoleId).is_not_in(role_ids.to_vec()));
+        }
+        build(db.backend, gone)
+    };
+    bind_values(sqlx::query(&sql), values)
+        .execute(&mut *tx)
+        .await?;
     let (sql, values) = build(
         db.backend,
         Query::delete()

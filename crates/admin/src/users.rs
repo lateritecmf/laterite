@@ -640,6 +640,10 @@ pub(crate) async fn edit_form(
     page.reset_action = format!("{}/users/{id}/password", state.admin_path);
     page.locked = locked;
     page.unlock_action = format!("{}/users/{id}/unlock", state.admin_path);
+    // Offered when a module has registered a way to limit a role.
+    if !state.access.kinds().is_empty() {
+        page.limits_path = format!("{}/users/{id}/limits", state.admin_path);
+    }
     page.can_edit_details = match &target {
         Some(user) => {
             editor.permissions.allows(crate::users::MANAGE_USERS)
@@ -994,6 +998,7 @@ fn build(
         reset_action: String::new(),
         locked: false,
         unlock_action: String::new(),
+        limits_path: String::new(),
         can_edit_details: false,
         can_set_superuser: false,
         superuser_action: String::new(),
@@ -1101,6 +1106,8 @@ struct UsersFormTemplate {
     /// Failed sign-ins have locked the account out for now.
     locked: bool,
     unlock_action: String,
+    /// Where this person's limits are set; empty when nothing limits a role.
+    limits_path: String,
     /// Whether the viewing operator may change the account's name, email and
     /// username: holding the permission, and nothing the account holds that
     /// they lack.

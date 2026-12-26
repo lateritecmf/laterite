@@ -37,4 +37,5 @@ laterite_core::migration_set! {
     m0024_add_backend_role_color,
     m0025_create_auth_tokens,
     m0026_create_auth_identities,
+    m0027_create_backend_user_role_scopes,
 }

@@ -199,3 +199,17 @@ pub(crate) enum AuthIdentities {
     Email,
     LinkedAt,
 }
+
+/// A limit on a role as it is given to one person.
+#[derive(Iden)]
+pub(crate) enum BackendUserRoleScopes {
+    Table,
+    Id,
+    BackendUserId,
+    BackendRoleId,
+    /// The scope kind's code.
+    Kind,
+    /// One value the limit admits.
+    Value,
+    CreatedAt,
+}

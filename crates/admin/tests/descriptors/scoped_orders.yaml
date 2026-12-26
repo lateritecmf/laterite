@@ -1,0 +1,15 @@
+entity: orders
+path: /orders
+title: Orders
+permission: acme.manage_orders
+list:
+  creatable: true
+  deletable: true
+  columns:
+    title: {}
+    region_id: {}
+form:
+  title: Order
+  fields:
+    title: { rules: [required] }
+    region_id: { label: Region }

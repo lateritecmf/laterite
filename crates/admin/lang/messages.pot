@@ -1446,6 +1446,14 @@ msgstr ""
 msgid "Library"
 msgstr ""
 
+#: templates/users_form.html
+msgid "Limits"
+msgstr ""
+
+#: src/limits.rs
+msgid "Limits saved."
+msgstr ""
+
 #: src/field.rs
 msgid "Link"
 msgstr ""
@@ -3583,6 +3591,10 @@ msgstr ""
 
 #: templates/users_form.html
 msgid "What they sign in with. Tell them when you change it."
+msgstr ""
+
+#: src/limits.rs
+msgid "What this role reaches in this person's hands. Leave empty and it reaches every record."
 msgstr ""
 
 #: src/surface.rs

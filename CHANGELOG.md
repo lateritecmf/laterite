@@ -7,6 +7,11 @@ versions follow [Semantic Versioning](https://semver.org/) as Cargo reads it: be
 
 ## [Unreleased]
 
+### Added
+
+- Scoped access: a role given with a limit reaches only the records within it.
+  `ScopeKindReg`, `ScopedEntityReg` and a Limits screen on each backend user.
+
 ## [0.13.2] - 2026-12-26
 
 ### Added

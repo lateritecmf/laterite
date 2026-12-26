@@ -42,6 +42,7 @@ pub mod import;
 pub mod inbox;
 mod jobs;
 pub(crate) mod keyed;
+mod limits;
 pub mod list;
 mod maillog;
 mod mailtemplates;
@@ -451,6 +452,8 @@ pub(crate) struct AdminState {
     registry_summary: Arc<Vec<developer::RegistryView>>,
     /// The query hooks shaping each entity's reads, by entity.
     scopes: Arc<HashMap<String, Vec<Arc<dyn laterite_core::QueryHook>>>>,
+    /// The scope kinds and scoped columns modules registered.
+    access: laterite_core::access::Access,
     /// The admin view-override resolver, default [`field::NoOverrides`] (the
     /// compiled path). A theme layer injects a runtime-template-backed resolver
     /// so users can override a field's presentation from outside the plugin.
@@ -468,6 +471,7 @@ impl AdminState {
         Self {
             entity_links: Arc::new(HashMap::new()),
             scopes: Arc::new(HashMap::new()),
+            access: laterite_core::access::Access::default(),
             auth,
             parameters: laterite_core::parameters::Parameters::new(db.clone()),
             cache: laterite_core::Cache::local(),
@@ -2872,6 +2876,7 @@ pub fn router(
     // Every entity a screen reads gets its hooks: a soft-deleting resource's
     // trash scope first, then each contributed hook that targets it.
     let mut scopes: HashMap<String, Vec<Arc<dyn laterite_core::QueryHook>>> = HashMap::new();
+    let scoped_access;
     {
         let mut soft: std::collections::HashSet<String> = std::collections::HashSet::new();
         let mut entities: Vec<String> = Vec::new();
@@ -2910,6 +2915,38 @@ pub fn router(
                 Arc::new(cascade),
             ));
         }
+        // Scoped access: the kinds modules registered and the columns that
+        // carry them. A column with no permission named takes its screen's.
+        let access = {
+            use laterite_core::access::{Access, ScopeKindReg, ScopedEntityReg};
+            let kinds = plugin_defined
+                .items::<ScopeKindReg>()
+                .into_iter()
+                .map(|reg| reg.kind.clone());
+            let columns = plugin_defined
+                .items::<ScopedEntityReg>()
+                .into_iter()
+                .map(|reg| {
+                    let mut reg = reg.clone();
+                    if reg.permission.is_none() {
+                        reg.permission = resources
+                            .iter()
+                            .find(|r| r.list.entity == reg.entity)
+                            .and_then(|r| r.permission.clone());
+                    }
+                    reg
+                });
+            // A scope that cannot be enforced must not look as if it were.
+            Access::new(kinds, columns).unwrap_or_else(|e| panic!("scoped access: {e}"))
+        };
+        if !access.is_empty() {
+            app_listeners.push(laterite_core::ModelListenerReg::all(Arc::new(
+                laterite_core::access::AccessGuard::new(access.clone()),
+            )));
+        }
+        let access_hook: Arc<dyn laterite_core::QueryHook> =
+            Arc::new(laterite_core::access::AccessHook::new(access.clone()));
+        scoped_access = access.clone();
         for entity in entities {
             if scopes.contains_key(&entity) {
                 continue;
@@ -2917,6 +2954,9 @@ pub fn router(
             let mut hooks: Vec<Arc<dyn laterite_core::QueryHook>> = Vec::new();
             if soft.contains(&entity) {
                 hooks.push(Arc::new(laterite_core::SoftDelete));
+            }
+            if access.of(&entity).next().is_some() {
+                hooks.push(access_hook.clone());
             }
             hooks.extend(
                 app_query_hooks
@@ -3138,6 +3178,7 @@ pub fn router(
     let state = AdminState {
         entity_links: Arc::new(entity_links(&resources)),
         scopes: Arc::new(scopes),
+        access: scoped_access,
         route_map: Arc::new(route_map),
         registry_summary: Arc::new(registry_summary),
         auth,
@@ -3595,6 +3636,10 @@ pub fn router(
             .route(
                 &format!("{admin_path}/users/{{id}}/unlock"),
                 post(users::unlock),
+            )
+            .route(
+                &format!("{admin_path}/users/{{id}}/limits"),
+                get(limits::show).post(limits::save),
             ),
         "backend.manage_users",
     ));
@@ -6272,6 +6317,7 @@ async fn require_auth(
     }
     shell.badges = badges;
     shell.viewing_as = viewing_as;
+    let viewer_of = user.clone();
     request.extensions_mut().insert(user);
     request.extensions_mut().insert(shell);
     request.extensions_mut().insert(handle.clone());
@@ -6279,7 +6325,18 @@ async fn require_auth(
     if let Some(pending) = &deferred {
         request.extensions_mut().insert(pending.clone());
     }
-    let mut response = next.run(request).await;
+    // Everything the request reads and writes is held to this person's reach.
+    let viewer = match laterite_auth::limits::viewer(&state.db, &viewer_of).await {
+        Ok(viewer) => viewer,
+        Err(e) => {
+            // Without their limits nothing can be shown safely.
+            return AdminError::Internal(anyhow::anyhow!(
+                "an operator's limits could not be read: {e}"
+            ))
+            .into_response();
+        }
+    };
+    let mut response = laterite_core::access::with_viewer(viewer, next.run(request)).await;
 
     // A deferred check that never happened means the handler took the upload
     // without the verifying extractor. Refuse the response rather than let the
@@ -8730,6 +8787,7 @@ mod tests {
             keep_unsaved: true,
             entity_links: Arc::new(HashMap::new()),
             scopes: Arc::new(HashMap::new()),
+            access: laterite_core::access::Access::default(),
             auth: AuthService::new(db.clone(), laterite_auth::AuthConfig::default()),
             db: db.clone(),
             parameters: laterite_core::parameters::Parameters::new(db.clone()),

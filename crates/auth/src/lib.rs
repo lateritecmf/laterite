@@ -18,6 +18,7 @@ pub mod error;
 pub mod events;
 pub mod guard;
 pub mod identity;
+pub mod limits;
 pub mod migrations;
 pub mod password;
 pub mod permission;
