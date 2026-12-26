@@ -107,6 +107,8 @@ Method | Default | Answers
 `find(db, id)` | | The principal, a disabled one included.
 `by_credential(db, credential, ctx)` | Refuses | The principal a login and password prove.
 `by_email(db, email)` | None | The principal holding an address, for linking an outside identity.
+`by_phone(db, phone)` | None | The principal holding a phone number in E.164, for linking an outside identity.
+`sign_up(db, events, identity, ctx)` | None | A new principal made from an outside identity; `None` when sign-up is closed.
 `has_credential(db, id)` | `true` | Whether the principal has a password of its own.
 
 A `PrincipalRef` writes as `member:7`.
@@ -183,8 +185,15 @@ use laterite_auth::identity::{self, ExternalIdentity, Resolved};
 let google = ExternalIdentity::new("google", subject).email(address, verified);
 match identity::resolve(db, &Members, &google, signed_in.as_ref()).await? {
     Resolved::Known(principal) | Resolved::Linked(principal) => sign_in(principal).await,
-    Resolved::Unknown => sign_up(google).await,
+    Resolved::Unknown => match identity::sign_up(db, events, &Members, &google, &ctx).await? {
+        Some(principal) => sign_in(principal.reference).await,
+        None => refuse().await,
+    },
 }
+```
+
+```rust
+let phone = ExternalIdentity::new("acme.phone", number).phone(number, true);
 ```
 
 Case | Result
@@ -192,7 +201,10 @@ Case | Result
 The identity is linked | `Known`, its principal.
 Somebody is signed in | `Linked` to them.
 The provider confirmed the address and a principal holds it | `Linked` to that principal.
+The provider confirmed the phone number and a principal holds it | `Linked` to that principal.
 Otherwise | `Unknown`.
+
+`identity::sign_up` asks the store's `sign_up` for a new principal and links the identity to it.
 
 `identity::unlink` refuses to remove a principal's only identity when `has_credential` answers `false`.
 

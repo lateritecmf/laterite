@@ -33,6 +33,8 @@ pub struct ExternalIdentity {
     pub avatar: Option<String>,
     /// The person's phone number, when the provider gives one.
     pub phone: Option<String>,
+    /// Whether the provider has itself confirmed that number.
+    pub phone_verified: bool,
     /// Everything the provider sent, for a mechanism's own use.
     pub raw: serde_json::Value,
 }
@@ -48,6 +50,7 @@ impl ExternalIdentity {
             name: None,
             avatar: None,
             phone: None,
+            phone_verified: false,
             raw: serde_json::Value::Null,
         }
     }
@@ -56,6 +59,13 @@ impl ExternalIdentity {
     pub fn email(mut self, email: impl Into<String>, verified: bool) -> Self {
         self.email = Some(email.into());
         self.email_verified = verified;
+        self
+    }
+
+    /// With the number `phone` in E.164, confirmed by the provider or not.
+    pub fn phone(mut self, phone: impl Into<String>, verified: bool) -> Self {
+        self.phone = Some(phone.into());
+        self.phone_verified = verified;
         self
     }
 
@@ -88,8 +98,8 @@ pub enum Resolved {
     /// The identity is now linked to this principal: the one signed in, or
     /// the one whose confirmed address it carries.
     Linked(PrincipalRef),
-    /// Nobody here has this identity. The caller may make a new principal
-    /// and [`link`] it, where sign-up is open.
+    /// Nobody here has this identity. [`sign_up`] makes a new principal for
+    /// it, where the store's sign-up is open.
     Unknown,
 }
 
@@ -240,8 +250,9 @@ pub async fn unlink(
 /// In order: an identity already linked is that principal. With somebody
 /// signed in (`signed_in`), it is linked to them. With an address the
 /// provider has confirmed that a principal here holds, it is linked to that
-/// principal. An address the provider has not confirmed links to nobody:
-/// anyone can type someone else's address into a provider that does not check.
+/// principal; a confirmed phone number is treated the same way. An address
+/// or number the provider has not confirmed links to nobody: anyone can type
+/// someone else's into a provider that does not check.
 pub async fn resolve(
     db: &Db,
     store: &dyn PrincipalStore,
@@ -261,7 +272,31 @@ pub async fn resolve(
             return Ok(Resolved::Linked(holder.reference));
         }
     }
+    if let (Some(phone), true) = (&identity.phone, identity.phone_verified) {
+        if let Some(holder) = store.by_phone(db, phone).await?.filter(|p| p.active) {
+            link(db, &holder.reference, identity).await?;
+            return Ok(Resolved::Linked(holder.reference));
+        }
+    }
     Ok(Resolved::Unknown)
+}
+
+/// Makes a new principal for an identity that [`resolve`] found
+/// [`Resolved::Unknown`], and links the identity to it. `None` when the
+/// store's sign-up is closed or the identity carries nothing the store can
+/// make an account from.
+pub async fn sign_up(
+    db: &Db,
+    events: &laterite_core::Events,
+    store: &dyn PrincipalStore,
+    identity: &ExternalIdentity,
+    ctx: &crate::RequestContext,
+) -> Result<Option<crate::principal::Principal>, AuthError> {
+    let Some(principal) = store.sign_up(db, events, identity, ctx).await? else {
+        return Ok(None);
+    };
+    link(db, &principal.reference, identity).await?;
+    Ok(Some(principal))
 }
 
 #[cfg(test)]
@@ -297,6 +332,28 @@ mod tests {
                 false => Ok(None),
             }
         }
+        async fn by_phone(&self, db: &Db, phone: &str) -> Result<Option<Principal>, AuthError> {
+            match phone == "+919812345678" {
+                true => self.find(db, 7).await,
+                false => Ok(None),
+            }
+        }
+        async fn sign_up(
+            &self,
+            _db: &Db,
+            _events: &laterite_core::Events,
+            identity: &ExternalIdentity,
+            _ctx: &crate::RequestContext,
+        ) -> Result<Option<Principal>, AuthError> {
+            // Open to a confirmed number alone.
+            Ok(identity.phone_verified.then(|| {
+                Principal::new(
+                    PrincipalRef::new("member", 9),
+                    "new",
+                    PermissionSet::default(),
+                )
+            }))
+        }
         async fn has_credential(&self, _db: &Db, _id: i64) -> Result<bool, AuthError> {
             Ok(self.password)
         }
@@ -331,6 +388,46 @@ mod tests {
             resolve(&db, &store, &stranger, None).await.unwrap(),
             Resolved::Unknown
         );
+    }
+
+    #[tokio::test]
+    async fn a_confirmed_number_links_and_a_new_one_signs_up() {
+        let (db, _guard) = connect_test(&[crate::migrations()]).await;
+        let store = Members { password: true };
+        let events = laterite_core::Events::new(db.clone());
+        let ctx = crate::RequestContext::default();
+        let typed = ExternalIdentity::new("acme.phone", "p-1").phone("+919812345678", false);
+        assert_eq!(
+            resolve(&db, &store, &typed, None).await.unwrap(),
+            Resolved::Unknown
+        );
+        let proved = ExternalIdentity::new("acme.phone", "p-2").phone("+919812345678", true);
+        assert_eq!(
+            resolve(&db, &store, &proved, None).await.unwrap(),
+            Resolved::Linked(ada())
+        );
+        // A number nobody holds: the store makes the account and it is linked.
+        let fresh = ExternalIdentity::new("acme.phone", "p-3").phone("+919800000001", true);
+        assert_eq!(
+            resolve(&db, &store, &fresh, None).await.unwrap(),
+            Resolved::Unknown
+        );
+        let made = sign_up(&db, &events, &store, &fresh, &ctx)
+            .await
+            .unwrap()
+            .unwrap();
+        assert_eq!(made.reference, PrincipalRef::new("member", 9));
+        assert_eq!(
+            resolve(&db, &store, &fresh, None).await.unwrap(),
+            Resolved::Known(PrincipalRef::new("member", 9))
+        );
+        // Sign-up closed to it: nobody is made, nothing is linked.
+        let closed = ExternalIdentity::new("acme.id", "c-1").email("eve@acme.example", true);
+        assert!(sign_up(&db, &events, &store, &closed, &ctx)
+            .await
+            .unwrap()
+            .is_none());
+        assert!(find(&db, "acme.id", "c-1").await.unwrap().is_none());
     }
 
     #[tokio::test]

@@ -176,6 +176,27 @@ pub trait PrincipalStore: Send + Sync + 'static {
         Ok(None)
     }
 
+    /// The principal whose phone number `phone` is, in E.164, for linking an
+    /// outside identity to an account that already exists. Default: none.
+    async fn by_phone(&self, db: &Db, phone: &str) -> Result<Option<Principal>, AuthError> {
+        let _ = (db, phone);
+        Ok(None)
+    }
+
+    /// Makes a new principal from what a provider says of a person nobody
+    /// here matches. `None` when sign-up is closed or the identity carries
+    /// too little. Default: this kind signs nobody up.
+    async fn sign_up(
+        &self,
+        db: &Db,
+        events: &laterite_core::Events,
+        identity: &crate::identity::ExternalIdentity,
+        ctx: &RequestContext,
+    ) -> Result<Option<Principal>, AuthError> {
+        let _ = (db, events, identity, ctx);
+        Ok(None)
+    }
+
     /// Whether the principal has a way in of its own (a password), beside
     /// the outside identities linked to it. The last linked identity of one
     /// that has none cannot be removed. Default: it has.

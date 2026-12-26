@@ -234,3 +234,12 @@ permissions:
 Field types: `text`, `integer`, `boolean`, `datetime`. See
 [Resource Features and Hooks](resource-hooks.md). `--source content/articles`
 keeps the records as files; see [Records in Files](../database/records-in-files.md).
+
+## Work with another plugin
+
+```rust
+registry.add(ExtensionReg::new("acme.payments.gateway", "acme.card", t!("Card"), Arc::new(Card)));
+```
+
+A plugin offers something to another plugin through that plugin's extension
+point, with no dependency between the two. See [Extension Points](extension-points.md).

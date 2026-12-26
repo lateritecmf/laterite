@@ -9,6 +9,8 @@ versions follow [Semantic Versioning](https://semver.org/) as Cargo reads it: be
 
 ### Added
 
+- Sign-up from an outside identity: `PrincipalStore::sign_up` and `by_phone`,
+  `identity::sign_up`, and `ExternalIdentity::phone` with whether it is confirmed.
 - Extension points in `laterite_core::extension`: a module registers an
   `ExtensionReg` for a point another module owns, and neither depends on the other.
 
