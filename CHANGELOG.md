@@ -13,6 +13,8 @@ versions follow [Semantic Versioning](https://semver.org/) as Cargo reads it: be
   `sensitive` fields and secrets redacted; `laterite_auth::redact_in_audit`.
 - The Audit Log screen filters by operator, action, target and day, and a row
   opens to show the change.
+- A `changes` field shows an audit entry as Field, Was and Now; every record's
+  form links to its History, and a backend user's form to their Activity.
 - Principals of any kind: `PrincipalRef`, `PrincipalStore` and `Principals` in `laterite-auth`, with operators as the `operator` kind.
 - Tokens for any principal in `laterite_auth::token`: access tokens, rotating refresh tokens and API keys, stored hashed.
 - Guards in `laterite_auth::guard`: a route's `Requirement` checked against a session, a bearer token or an API key, refused as RFC 6750 words it.

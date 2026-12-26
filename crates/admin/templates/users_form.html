@@ -12,8 +12,11 @@
     <h1>{% if let Some(url) = avatar %}<span class="lat-avatar lat-avatar--title"><img src="{{ url }}" alt=""></span>{% endif %}{{ full_name }}</h1>
   </div>
 </div>
-{% if locked || can_reset || can_change_state || can_set_superuser %}
+{% if locked || can_reset || can_change_state || can_set_superuser || (shell.allows("backend.view_audit_log") && !username.is_empty()) %}
 <div class="lat-actionbar">
+    {% if shell.allows("backend.view_audit_log") && !username.is_empty() %}
+    <a class="lat-btn lat-btn--secondary lat-btn--sm" href="{{ shell.base() }}/audit-log?f_actor_username={{ username|urlencode }}">{{ shell.t("Activity") }}</a>
+    {% endif %}
     {% if locked %}
     <button class="lat-btn lat-btn--secondary lat-btn--sm" type="submit" form="lat-unlock">{{ shell.t("Unlock") }}</button>
     {% endif %}

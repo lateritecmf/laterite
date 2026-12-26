@@ -182,7 +182,14 @@ laterite_auth::redact_in_audit("acme_customers", "tax_number");
 ```
 
 The Audit Log screen filters by operator, action, target, target ID and day.
-A row opens to show what changed.
+A row opens to show what changed, as a table of Field, Was and Now.
+
+Link | Where | Opens
+--- | --- | ---
+History | Every record's form | The entries for that record.
+Activity | A backend user's form | The entries that user wrote.
+
+Both need `backend.view_audit_log`.
 
 The audit write runs after the change commits. A failed audit write is logged;
 the operator's action stands.

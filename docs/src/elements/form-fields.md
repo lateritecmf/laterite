@@ -238,6 +238,22 @@ Key | Default | Description
 
 A callout among the fields. Nothing is stored or submitted.
 
+## changes
+
+```yaml
+preview:
+  fields:
+    detail: { type: changes, label: What changed }
+```
+
+Column value | Shown
+--- | ---
+`{"changes": {"price": {"from": "1200", "to": "1500"}}}` | A table of Field, Was and Now.
+An attribute holding `{"redacted": true}` | A row saying it changed, without values.
+Any other text | The text.
+
+Read-only: nothing is submitted.
+
 ## ruler
 
 ```yaml

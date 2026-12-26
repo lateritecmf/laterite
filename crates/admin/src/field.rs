@@ -1894,6 +1894,7 @@ pub(crate) fn builtin_field_types() -> Vec<Arc<dyn FieldType>> {
         Arc::new(SectionField),
         Arc::new(RulerField),
         Arc::new(HintField),
+        Arc::new(ChangesField),
         Arc::new(PartialField),
         Arc::new(RelationField),
         Arc::new(DateField),
@@ -3362,6 +3363,136 @@ impl FieldType for HintField {
     }
 }
 
+/// What a record's update changed, read from a stored
+/// `{"changes": {attribute: {from, to}}}` document and shown as a table of
+/// what each attribute was and became. Any other stored text is shown as it
+/// is. Read-only: nothing is submitted.
+pub(crate) struct ChangesField;
+
+/// An attribute's name as a person reads it: `closing_time` as
+/// `Closing time`.
+fn readable(attribute: &str) -> String {
+    let spaced = attribute.replace('_', " ");
+    let mut chars = spaced.chars();
+    match chars.next() {
+        Some(first) => first.to_uppercase().chain(chars).collect(),
+        None => String::new(),
+    }
+}
+
+impl FieldType for ChangesField {
+    fn view_key(&self) -> &'static str {
+        "changes"
+    }
+
+    fn option_keys(&self, _raw: &serde_json::Value) -> Option<Vec<String>> {
+        keys(&[])
+    }
+
+    fn copies(&self) -> bool {
+        false
+    }
+
+    fn to_attr(
+        &self,
+        _field: &SubmittedField<'_>,
+        _opts: &ResolvedOptions,
+        _mode: Mode,
+    ) -> Result<Option<AttrValue>, String> {
+        Ok(None)
+    }
+
+    fn view_model(&self, cx: &FieldCx<'_>) -> FieldVm {
+        let said = |text: &'static str| cx.i18n.t(&laterite_core::Text::dynamic(text));
+        let stored = cx.value.as_text().trim().to_string();
+        let changes = serde_json::from_str::<serde_json::Value>(&stored)
+            .ok()
+            .and_then(|doc| doc.get("changes").and_then(|c| c.as_object().cloned()));
+        let rows: Option<Vec<serde_json::Value>> = changes.map(|changes| {
+            changes
+                .iter()
+                .map(|(attribute, change)| {
+                    let part =
+                        |key: &str| change.get(key).and_then(|v| v.as_str()).unwrap_or_default();
+                    serde_json::json!({
+                        "field": readable(attribute),
+                        "from": part("from"),
+                        "to": part("to"),
+                        "hidden": change.get("redacted").and_then(|v| v.as_bool()).unwrap_or(false),
+                    })
+                })
+                .collect()
+        });
+        let mut vm = scalar_vm("changes", cx);
+        vm.data = serde_json::json!({
+            "rows": rows,
+            "other": stored,
+            "words": {
+                "field": said("Field"),
+                "was": said("Was"),
+                "now": said("Now"),
+                "hidden": said("Changed. The value is not kept."),
+                "empty": said("empty"),
+                "nothing": said("Nothing was recorded."),
+            },
+        });
+        vm
+    }
+
+    fn render_default(&self, vm: &FieldVm) -> Markup {
+        let word = |key: &str| {
+            crate::form::escape_attr(
+                vm.data
+                    .pointer(&format!("/words/{key}"))
+                    .and_then(|v| v.as_str())
+                    .unwrap_or(""),
+            )
+        };
+        let Some(rows) = vm.data.get("rows").and_then(|r| r.as_array()) else {
+            let other = vm.data.get("other").and_then(|v| v.as_str()).unwrap_or("");
+            return Markup::from_override(if other.is_empty() {
+                format!(r#"<p class="lat-muted">{}</p>"#, word("nothing"))
+            } else {
+                format!(
+                    r#"<pre class="lat-changes__other">{}</pre>"#,
+                    crate::form::escape_attr(other)
+                )
+            });
+        };
+        let value = |row: &serde_json::Value, key: &str| match row
+            .get(key)
+            .and_then(|v| v.as_str())
+            .unwrap_or("")
+        {
+            "" => format!(r#"<span class="lat-muted">{}</span>"#, word("empty")),
+            text => crate::form::escape_attr(text),
+        };
+        let mut body = String::new();
+        for row in rows {
+            let field =
+                crate::form::escape_attr(row.get("field").and_then(|v| v.as_str()).unwrap_or(""));
+            if row.get("hidden").and_then(|v| v.as_bool()).unwrap_or(false) {
+                body.push_str(&format!(
+                    r#"<tr><th scope="row">{field}</th><td colspan="2" class="lat-muted">{}</td></tr>"#,
+                    word("hidden")
+                ));
+            } else {
+                body.push_str(&format!(
+                    r#"<tr><th scope="row">{field}</th><td>{}</td><td>{}</td></tr>"#,
+                    value(row, "from"),
+                    value(row, "to"),
+                ));
+            }
+        }
+        Markup::from_override(format!(
+            r#"<div class="lat-tablewrap lat-changes"><table class="lat-table"><thead><tr><th scope="col">{}</th><th scope="col">{}</th><th scope="col">{}</th></tr></thead><tbody>{body}</tbody></table></div>"#,
+            word("field"),
+            word("was"),
+            word("now"),
+        ))
+    }
+}
+
 /// A registered partial drawn among the fields, given the form's values. Its
 /// markup is rendered where the form is built, which holds those values.
 /// Nothing is stored or submitted.
@@ -4725,6 +4856,36 @@ mod tests {
 
     fn text_field() -> TextField {
         TextField::new(Arc::new(builtin_input_registry()))
+    }
+
+    #[test]
+    fn changes_are_shown_as_what_each_attribute_was_and_became() {
+        let stored = FieldValue::Text(
+            r#"{"changes":{"closing_time":{"from":"01:00","to":"01:30"},"note":{"from":"","to":"<b>late</b>"},"api_key":{"redacted":true}}}"#
+                .to_string(),
+        );
+        let opts = ResolvedOptions::none();
+        let html = ChangesField
+            .render_default(&ChangesField.view_model(&cx("detail", &stored, &opts)))
+            .into_string();
+        assert!(html.contains(r#"<th scope="row">Closing time</th><td>01:00</td><td>01:30</td>"#));
+        // An empty value says so, markup in a value is text, a secret is unnamed.
+        assert!(html
+            .contains(r#"<span class="lat-muted">empty</span></td><td>&lt;b&gt;late&lt;/b&gt;"#));
+        assert!(html.contains(r#"<th scope="row">Api key</th><td colspan="2""#));
+        assert!(!html.contains("redacted"));
+
+        // Anything else kept in the column is shown as written.
+        let other = FieldValue::Text("from event lead 12".to_string());
+        let html = ChangesField
+            .render_default(&ChangesField.view_model(&cx("detail", &other, &opts)))
+            .into_string();
+        assert!(html.contains("<pre") && html.contains("from event lead 12"));
+        let none = FieldValue::Null;
+        let html = ChangesField
+            .render_default(&ChangesField.view_model(&cx("detail", &none, &opts)))
+            .into_string();
+        assert!(html.contains("Nothing was recorded."));
     }
 
     /// An input that contributes a reserved attribute name, to prove boot rejects it.

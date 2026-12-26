@@ -1132,6 +1132,11 @@ impl FormField {
     }
 }
 
+/// The entity the audit log's own screen reads.
+const AUDIT_ENTITY: &str = "backend_audit_log";
+/// The permission that opens the audit log.
+const AUDIT_PERMISSION: &str = "backend.view_audit_log";
+
 /// A button beside Save on an existing record's form.
 ///
 /// `action` is a path under the admin root with `{id}` standing for the
@@ -4464,7 +4469,24 @@ fn build(
         } else {
             form.config.after_save.update.is_some()
         },
-        actions: action_views(&form.config.actions, action, &shell_base, &shell_i18n),
+        actions: {
+            // Every record's form leads to what was done to it, for anyone
+            // who may read the audit log.
+            let mut actions = form.config.actions.clone();
+            if form.config.entity != AUDIT_ENTITY {
+                let mut history = FormAction::new(
+                    laterite_core::t!("History"),
+                    format!(
+                        "audit-log?f_target_type={}&f_target_id={{id}}",
+                        form.config.entity
+                    ),
+                )
+                .link();
+                history.permission = Some(AUDIT_PERMISSION.to_string());
+                actions.push(history);
+            }
+            action_views(&actions, action, &shell_base, &shell_i18n)
+        },
         read_only,
         preview: false,
         edit_href: None,

@@ -7,14 +7,14 @@ permission: backend.view_audit_log
 preview:
   title: Change
   fields:
-    created_at:     { label: When, span: 1/3 }
+    created_at:     { label: When, type: datetime, span: 1/3 }
     actor_username: { label: Operator, span: 1/3 }
     channel:        { label: Through, span: 1/3 }
     action:         { label: Action, span: 1/3 }
     target_type:    { label: Target, span: 1/3 }
     target_id:      { label: Target ID, span: 1/3 }
     target_label:   { label: Name }
-    detail:         { label: What changed, type: textarea, rows: 12 }
+    detail:         { label: What changed, type: changes }
 list:
   order_by: created_at
   order_dir: desc
