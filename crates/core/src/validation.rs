@@ -491,7 +491,13 @@ async fn unique_conflict(
         let mut stmt = Query::select();
         stmt.expr(Expr::val(1))
             .from(Alias::new(table))
-            .and_where(Expr::col(Alias::new(column)).eq(value))
+            // The value arrives as text whatever the column holds, and a
+            // number column does not compare with text on every backend.
+            .and_where(
+                Expr::col(Alias::new(column))
+                    .cast_as(Alias::new(text_cast(db.backend)))
+                    .eq(value),
+            )
             .limit(1);
         if mode == Mode::Update {
             if let Some(id) = edited_id {

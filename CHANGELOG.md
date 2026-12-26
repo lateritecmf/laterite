@@ -24,6 +24,8 @@ versions follow [Semantic Versioning](https://semver.org/) as Cargo reads it: be
 
 ### Fixed
 
+- The `unique` rule on a number column no longer fails on PostgreSQL with
+  `operator does not exist: bigint = text`.
 - The visitor's token cookie is set by a theme page alone, no longer by a file the site serves beside its pages.
 
 ## [0.13.1] - 2026-12-24
