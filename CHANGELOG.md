@@ -18,6 +18,8 @@ versions follow [Semantic Versioning](https://semver.org/) as Cargo reads it: be
 
 - A picker or an editor inside a `repeater` row arrives with its script and
   styles; it was left unstyled.
+- `token::revoke`, `revoke_family`, `revoke_all` and `rotate` can be called
+  from a request handler; their futures could not cross threads.
 
 ## [0.13.2] - 2026-12-26
 

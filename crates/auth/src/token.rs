@@ -528,7 +528,13 @@ pub async fn rotate(
     Ok(Pair { access, refresh })
 }
 
-async fn revoke_where(db: &Db, condition: sea_query::SimpleExpr) -> Result<u64, TokenError> {
+/// Revokes the live tokens `condition` selects. The statement is built
+/// before anything waits: a condition is not held across a wait, so the
+/// future can cross threads as a request handler's must.
+fn revoke_where(
+    db: &Db,
+    condition: sea_query::SimpleExpr,
+) -> impl std::future::Future<Output = Result<u64, TokenError>> + Send + '_ {
     let (sql, values) = build(
         db.backend,
         Query::update()
@@ -538,33 +544,37 @@ async fn revoke_where(db: &Db, condition: sea_query::SimpleExpr) -> Result<u64, 
             .and_where(Expr::col(AuthTokens::RevokedAt).is_null())
             .to_owned(),
     );
-    Ok(bind_values(sqlx::query(&sql), values)
-        .execute(&db.pool)
-        .await?
-        .rows_affected())
+    async move {
+        Ok(bind_values(sqlx::query(&sql), values)
+            .execute(&db.pool)
+            .await?
+            .rows_affected())
+    }
 }
 
 /// Revokes the token `id`. `false` when there is none, or it already was.
 pub async fn revoke(db: &Db, id: i64) -> Result<bool, TokenError> {
-    Ok(revoke_where(db, Expr::col(AuthTokens::Id).eq(id)).await? > 0)
+    let revoked = revoke_where(db, Expr::col(AuthTokens::Id).eq(id));
+    Ok(revoked.await? > 0)
 }
 
 /// Revokes every token of `family`: a sign-in and all that was renewed from
 /// it. Returns how many were live.
 pub async fn revoke_family(db: &Db, family: &str) -> Result<u64, TokenError> {
-    revoke_where(db, Expr::col(AuthTokens::Family).eq(family)).await
+    let revoked = revoke_where(db, Expr::col(AuthTokens::Family).eq(family));
+    revoked.await
 }
 
 /// Revokes every token of `principal`: signed out everywhere, every key
 /// dead. Returns how many were live.
 pub async fn revoke_all(db: &Db, principal: &PrincipalRef) -> Result<u64, TokenError> {
-    revoke_where(
+    let revoked = revoke_where(
         db,
         Expr::col(AuthTokens::PrincipalKind)
             .eq(principal.kind.to_string())
             .and(Expr::col(AuthTokens::PrincipalId).eq(principal.id)),
-    )
-    .await
+    );
+    revoked.await
 }
 
 /// The tokens of `principal`, newest first, revoked and expired included.
