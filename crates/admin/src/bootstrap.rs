@@ -924,6 +924,8 @@ impl Bootstrap {
         for resource in &resources {
             if let Some(form) = &resource.form {
                 for field in form.fields.iter().filter(|f| f.field_type == "sensitive") {
+                    // And its values never reach the audit log.
+                    laterite_auth::redact_in_audit(form.entity.clone(), field.name.clone());
                     laterite_core::crypt::register_column(
                         &db,
                         &form.entity,

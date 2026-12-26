@@ -163,5 +163,26 @@ Builder | Description
 `AuditEntry::new(actor, action)` | Who, and a dot-keyed action under your module's id.
 `.target(type, id, name)` | What the action touched; `name` may be `None`.
 
+An update's entry holds what changed, as its detail:
+
+```json
+{ "changes": { "price": { "from": "1200", "to": "1500" }, "api_key": { "redacted": true } } }
+```
+
+Attribute | In the entry
+--- | ---
+Unchanged, or `created_at`, `updated_at`, `deleted_at` | Left out.
+A `sensitive` form field | `{ "redacted": true }`.
+A name holding `password`, `secret`, `token`, `hash`, `salt` or `api_key` | `{ "redacted": true }`.
+One you name with `redact_in_audit` | `{ "redacted": true }`.
+Any other | `from` and `to`, each up to 200 characters.
+
+```rust
+laterite_auth::redact_in_audit("acme_customers", "tax_number");
+```
+
+The Audit Log screen filters by operator, action, target, target ID and day.
+A row opens to show what changed.
+
 The audit write runs after the change commits. A failed audit write is logged;
 the operator's action stands.

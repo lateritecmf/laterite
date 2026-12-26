@@ -37,7 +37,7 @@ pub const ROLE_EDITOR: &str = "editor";
 mod models;
 mod schema;
 
-pub use audit_listener::AuditListener;
+pub use audit_listener::{redact as redact_in_audit, AuditListener};
 pub use error::AuthError;
 pub use guard::{
     Granted, Guard, Guards, Presented, Refusal, Requirement, ScopeSource, ScopeSourceReg,

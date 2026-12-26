@@ -4,6 +4,17 @@ entity: backend_audit_log
 path: /audit-log
 title: Audit Log
 permission: backend.view_audit_log
+preview:
+  title: Change
+  fields:
+    created_at:     { label: When, span: 1/3 }
+    actor_username: { label: Operator, span: 1/3 }
+    channel:        { label: Through, span: 1/3 }
+    action:         { label: Action, span: 1/3 }
+    target_type:    { label: Target, span: 1/3 }
+    target_id:      { label: Target ID, span: 1/3 }
+    target_label:   { label: Name }
+    detail:         { label: What changed, type: textarea, rows: 12 }
 list:
   order_by: created_at
   order_dir: desc
@@ -12,11 +23,21 @@ list:
   # The log is evidence: it can leave the panel for an auditor, but nothing
   # removes from it here.
   exportable: true
+  row_click: preview
+  search:
+    prompt: 'Search by operator, action or name'
+  no_records_message: Nothing has been changed yet.
   columns:
     created_at:     { label: When, type: datetime }
-    actor_username: { label: Operator }
+    actor_username: { label: Operator, searchable: true }
     channel:        { label: Through }
-    action:         { label: Action }
+    action:         { label: Action, searchable: true }
     target_type:    { label: Target }
     target_id:      { label: Target ID }
-    target_label:   { label: Name }
+    target_label:   { label: Name, searchable: true }
+  filters:
+    actor_username: { label: Operator, type: text }
+    action:         { label: Action, type: text }
+    target_type:    { label: Target, type: text }
+    target_id:      { label: Target ID, type: text }
+    created_at:     { label: When, type: date }
