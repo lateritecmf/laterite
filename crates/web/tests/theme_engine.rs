@@ -114,7 +114,7 @@ async fn assets_are_not_escaped_and_content_kinds_differ() {
         .unwrap();
     assert_eq!(css, "a > b { color: red }");
     let page = engine.render(Kind::Page, "p.htm", ()).unwrap();
-    assert_eq!(page, "<b>raw</b>|&lt;b&gt;text&lt;&#x2f;b&gt;");
+    assert_eq!(page, "<b>raw</b>|&lt;b&gt;text&lt;/b&gt;");
     let err = engine.render(Kind::Page, "missing.htm", ()).unwrap_err();
     assert_eq!(err.kind, "template not found");
 }

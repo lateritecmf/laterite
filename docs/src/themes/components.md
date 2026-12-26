@@ -105,6 +105,25 @@ Name | Gives
 
 `Content-Type`, `Content-Length`, `Set-Cookie`, `Cache-Control` and `Content-Security-Policy` are the page's own and are left as they are.
 
+## Set the page's meta fields
+
+```rust
+Ok(ComponentOutput::data(json!({ "name": member.name }))
+    .title(format!("{}: Acme", member.name))
+    .description(member.summary.clone())
+    .image(member.photo_url.clone())
+    .robots("noindex"))
+```
+
+Name | Sets
+--- | ---
+`.title(text)` | The page's title, in place of its `title` and `meta_title`.
+`.description(text)` | The page's description.
+`.image(url)` | The image the page is shared with.
+`.robots(directive)` | The page's `robots` directive.
+
+With several components on a page, the first to set a field keeps it.
+
 ## Ship markup with a component
 
 A component may ship markup; a theme overrides it per alias:

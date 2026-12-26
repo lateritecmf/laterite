@@ -266,6 +266,8 @@ impl Engine {
         let mut line_maps: HashMap<String, Vec<usize>> = HashMap::new();
         let mut page_paths: HashMap<String, String> = HashMap::new();
         let mut page_bags: HashMap<String, serde_json::Value> = HashMap::new();
+        // How each page's printed values are escaped, by what its URL names.
+        let mut escapes: HashMap<String, AutoEscape> = HashMap::new();
         for (path, (settings, markup)) in page_rows {
             let name = page_name(&path).to_string();
             page_paths.insert(name.clone(), path.clone());
@@ -277,6 +279,7 @@ impl Engine {
             let layout = parsed.layout_path();
             let (compiled, map) = compose_page(&markup, layout.as_deref());
             let template = template_name(Kind::Page, &path);
+            escapes.insert(template.clone(), escape_for(&parsed.url));
             sources.insert(template.clone(), compiled);
             line_maps.insert(template, map);
             pages.insert(name, parsed);
@@ -286,7 +289,7 @@ impl Engine {
             .into_iter()
             .next()
             .expect("a chain starts with its theme");
-        let mut env = base_environment();
+        let mut env = base_environment(escapes);
         env.add_global("theme", Value::from(Serde(theme_value(&theme))));
         let content = Arc::new(content);
         let block_snippets = Arc::clone(&snippets);
@@ -303,10 +306,7 @@ impl Engine {
                 let mut text = body.clone();
                 for key in kwargs.args() {
                     let value: Value = kwargs.get(key)?;
-                    text = text.replace(
-                        &format!("{{{key}}}"),
-                        &minijinja::HtmlEscape(&value.to_string()).to_string(),
-                    );
+                    text = text.replace(&format!("{{{key}}}"), &escaped(&value.to_string()));
                 }
                 kwargs.assert_all_used()?;
                 let html = render_content(&name, &text);
@@ -490,15 +490,62 @@ impl Engine {
     }
 }
 
-/// The environment every theme compiles into: HTML escaped outside assets,
-/// a printed undefined value an error, a fuel budget.
-fn base_environment() -> Environment<'static> {
+/// How a page at `url` escapes the values it prints: by what its address
+/// names. A page is HTML unless its address ends in another extension.
+fn escape_for(url: &str) -> AutoEscape {
+    let last = url.rsplit('/').next().unwrap_or_default();
+    let extension = match last.rsplit_once('.') {
+        Some((stem, extension)) if !stem.is_empty() => extension.to_ascii_lowercase(),
+        _ => return AutoEscape::Html,
+    };
+    match extension.as_str() {
+        // XML takes the same five characters as HTML.
+        "html" | "htm" | "xml" | "rss" | "atom" | "svg" | "xhtml" => AutoEscape::Html,
+        "json" | "webmanifest" | "jsonld" => AutoEscape::Json,
+        _ => AutoEscape::None,
+    }
+}
+
+/// `text` with the five characters that mean something in HTML and XML
+/// replaced: `&`, `<`, `>`, `"` and `'`.
+fn escaped(text: &str) -> String {
+    let mut out = String::with_capacity(text.len());
+    for c in text.chars() {
+        match c {
+            '&' => out.push_str("&amp;"),
+            '<' => out.push_str("&lt;"),
+            '>' => out.push_str("&gt;"),
+            '"' => out.push_str("&quot;"),
+            '\'' => out.push_str("&#x27;"),
+            other => out.push(other),
+        }
+    }
+    out
+}
+
+/// The environment every theme compiles into: a page escaped by what its
+/// address names and every other template as HTML, assets not at all, a
+/// printed undefined value an error, a fuel budget.
+fn base_environment(pages: HashMap<String, AutoEscape>) -> Environment<'static> {
     let mut env = Environment::new();
-    env.set_auto_escape_callback(|name| {
+    env.set_auto_escape_callback(move |name| {
         if name.starts_with("assets/") {
             AutoEscape::None
         } else {
-            AutoEscape::Html
+            pages.get(name).cloned().unwrap_or(AutoEscape::Html)
+        }
+    });
+    // A text value printed into HTML has its five special characters
+    // replaced and nothing else: a slash in an address stays a slash.
+    env.set_formatter(|out, state, value| {
+        let text = matches!(state.auto_escape(), AutoEscape::Html)
+            && !value.is_safe()
+            && value.as_str().is_some();
+        match value.as_str() {
+            Some(printed) if text => out
+                .write_str(&escaped(printed))
+                .map_err(minijinja::Error::from),
+            _ => minijinja::escape_formatter(out, state, value),
         }
     });
     env.set_undefined_behavior(UndefinedBehavior::SemiStrict);
@@ -717,14 +764,14 @@ pub fn render_content(path: &str, body: &str) -> String {
     match ext {
         "md" | "markdown" => laterite_core::markdown::render(body),
         "htm" | "html" => body.to_string(),
-        _ => minijinja::HtmlEscape(body).to_string(),
+        _ => escaped(body),
     }
 }
 
 /// Parses a template's markup without rendering it. The error carries the
 /// line, so an editor can point at it.
 pub fn check(source: &str) -> Result<(), RenderError> {
-    let env = base_environment();
+    let env = base_environment(HashMap::new());
     env.template_from_str(source)?;
     Ok(())
 }

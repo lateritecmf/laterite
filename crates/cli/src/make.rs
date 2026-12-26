@@ -314,7 +314,13 @@ pub fn run_plugin(args: MakePluginArgs) -> Result<()> {
     write(&root.join("Cargo.toml"), &plugin_cargo(&crate_name))?;
     write(
         &root.join(crate::plugin::MANIFEST_FILE),
-        &plugin_manifest(&args.id, name, args.r#static),
+        // Inside a static website every plugin builds statically, or the
+        // site refuses it.
+        &plugin_manifest(
+            &args.id,
+            name,
+            args.r#static || crate::plugin::is_static_site(&args.path),
+        ),
     )?;
     write(&root.join("src/lib.rs"), &plugin_lib(&args.id, args.admin))?;
     write(
@@ -1145,32 +1151,44 @@ async fn rows(db: &Db, slug: &str, limit: Option<u64>) -> Result<Vec<Value>, The
     )
 }
 
-/// Fills the register placeholders `make:plugin --admin` left, for the first
-/// resource. Returns whether it did; a later resource is registered by hand.
+/// Registers a resource in the plugin's `Module::register`: in place of the
+/// placeholders `make:plugin --admin` left for the first one, and after the
+/// last resource registered for a later one. Returns whether it did; a file
+/// with neither is registered by hand.
 fn register_in_lib(lib: &Path, entity: &str, declared: bool) -> Result<bool> {
     let Ok(src) = fs::read_to_string(lib) else {
         return Ok(false);
     };
-    let placeholders = [
-        "        // registry.add_permission(admin::thing::permission());\n",
-        "        // registry.add_resource(admin::thing::resource());\n",
-    ];
-    if !src.contains(placeholders[1]) {
-        return Ok(false);
-    }
+    let resource = format!("        registry.add_resource(admin::{entity}::resource());\n");
     // A permission declared in `plugin.yaml` is not registered in code as
     // well: the same one in both places stops the plugin.
     let permission = match declared {
         true => String::new(),
         false => format!("        registry.add_permission(admin::{entity}::permission());\n"),
     };
-    let wired = src
-        .replace(placeholders[0], &permission)
-        .replace(
-            placeholders[1],
-            &format!("        registry.add_resource(admin::{entity}::resource());\n"),
-        )
-        .replace("        let _ = registry;\n", "");
+    if src.contains(&resource) {
+        return Ok(true);
+    }
+    let placeholders = [
+        "        // registry.add_permission(admin::thing::permission());\n",
+        "        // registry.add_resource(admin::thing::resource());\n",
+    ];
+    let wired = if src.contains(placeholders[1]) {
+        src.replace(placeholders[0], &permission)
+            .replace(placeholders[1], &resource)
+            .replace("        let _ = registry;\n", "")
+    } else {
+        // After the last resource already registered, on its own line.
+        let Some(last) = src.rfind("registry.add_resource(admin::") else {
+            return Ok(false);
+        };
+        let Some(end) = src[last..].find('\n').map(|i| last + i + 1) else {
+            return Ok(false);
+        };
+        let mut wired = src.clone();
+        wired.insert_str(end, &format!("{permission}{resource}"));
+        wired
+    };
     fs::write(lib, wired).with_context(|| format!("writing {}", lib.display()))?;
     Ok(true)
 }
@@ -1856,6 +1874,38 @@ mod tests {
 
     /// An application's manifest carries its module impl after the set; the
     /// entry goes into the set, never into the impl's braces.
+    #[test]
+    fn a_second_resource_is_registered_after_the_first() {
+        let tmp = tempfile::tempdir().unwrap();
+        let lib = tmp.path().join("lib.rs");
+        fs::write(
+            &lib,
+            "impl Module for Site {\n    fn register(&self, registry: &mut Registry) {\n        \
+             // registry.add_permission(admin::thing::permission());\n        \
+             // registry.add_resource(admin::thing::resource());\n    }\n}\n",
+        )
+        .unwrap();
+        assert!(register_in_lib(&lib, "team_member", true).unwrap());
+        assert!(register_in_lib(&lib, "intern", false).unwrap());
+        // Asked again, it is left as it stands.
+        assert!(register_in_lib(&lib, "intern", false).unwrap());
+        let src = fs::read_to_string(&lib).unwrap();
+        assert!(
+            src.contains(
+                "        registry.add_resource(admin::team_member::resource());\n        \
+                 registry.add_permission(admin::intern::permission());\n        \
+                 registry.add_resource(admin::intern::resource());\n    }"
+            ),
+            "{src}"
+        );
+        assert_eq!(src.matches("admin::intern::resource()").count(), 1);
+
+        // A file that registers nothing this way is left for its author.
+        let bare = tmp.path().join("bare.rs");
+        fs::write(&bare, "fn register() {}\n").unwrap();
+        assert!(!register_in_lib(&bare, "intern", true).unwrap());
+    }
+
     #[test]
     fn make_lists_inside_the_set_not_the_module_impl() {
         let tmp = tempfile::tempdir().unwrap();

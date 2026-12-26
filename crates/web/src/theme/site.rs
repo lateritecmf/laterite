@@ -179,19 +179,39 @@ struct ThemeRef<'a> {
 
 /// A page's title and meta fields, each rendered through the engine when it
 /// carries an expression, as `<head>` tags.
+///
+/// An expression sees what the page's template sees: `this`, each attached
+/// component's data under its alias, and every injected value. A field a
+/// component set itself is used as it stands, before the page's own.
 fn head_tags(
     engine: &Engine,
     page: &PageSettings,
     this: &Value,
+    extras: &[(String, serde_json::Value)],
     origin: &str,
     path: &str,
 ) -> String {
-    let scope = Value::from_pairs([("this".to_string(), this.clone())]);
+    let mut pairs: Vec<(String, Value)> = extras
+        .iter()
+        .map(|(name, value)| (name.clone(), Value::from(Serde(value.clone()))))
+        .collect();
+    pairs.push(("this".to_string(), this.clone()));
+    let scope = Value::from_pairs(pairs);
+    let set = |field: &str| -> Option<String> {
+        extras
+            .iter()
+            .find(|(name, _)| name == component::META_KEY)
+            .and_then(|(_, meta)| meta.get(field)?.as_str())
+            .map(str::trim)
+            .filter(|text| !text.is_empty())
+            .map(str::to_string)
+    };
     let expand = |text: &str| -> String {
         if text.contains("{{") || text.contains("{%") {
+            // Rendered as plain text: the tags escape it, once.
             engine
                 .env()
-                .render_str(text, scope.clone())
+                .render_named_str("assets/meta", text, scope.clone())
                 .unwrap_or_else(|_| text.to_string())
         } else {
             text.to_string()
@@ -207,19 +227,29 @@ fn head_tags(
     } else {
         &page.meta_description
     };
-    let mut meta = crate::Meta::new(expand(title), expand(description)).canonical(format!(
-        "{}{}",
-        origin.trim_end_matches('/'),
-        path
-    ));
-    if !page.meta_image.is_empty() {
-        meta = meta.image(expand(&page.meta_image));
+    let mut meta = crate::Meta::new(
+        set("title").unwrap_or_else(|| expand(title)),
+        set("description").unwrap_or_else(|| expand(description)),
+    )
+    .canonical(format!("{}{}", origin.trim_end_matches('/'), path));
+    let image = set("image").or_else(|| {
+        (!page.meta_image.is_empty())
+            .then(|| expand(&page.meta_image))
+            .filter(|url| !url.trim().is_empty())
+    });
+    if let Some(image) = image {
+        meta = meta.image(image);
     }
     let mut tags = meta.head_tags();
-    if !page.meta_robots.is_empty() {
+    let robots = set("robots").or_else(|| {
+        (!page.meta_robots.is_empty())
+            .then(|| expand(&page.meta_robots))
+            .filter(|directive| !directive.trim().is_empty())
+    });
+    if let Some(robots) = robots {
         tags.push_str(&format!(
             "\n<meta name=\"robots\" content=\"{}\">",
-            crate::escape(&expand(&page.meta_robots))
+            crate::escape(&robots)
         ));
     }
     tags
@@ -1279,7 +1309,7 @@ fn render_fragment(
     extras: Vec<(String, serde_json::Value)>,
     fragment: Fragment,
 ) -> Result<String, RenderError> {
-    let (this, head) = page_values(engine, theme, name, params, path, preview, origin);
+    let (this, head) = page_values(engine, theme, name, params, path, preview, origin, &extras);
     let mut pairs: Vec<(String, Value)> = extras
         .into_iter()
         .map(|(k, v)| (k, Value::from(Serde(v))))
@@ -1337,7 +1367,7 @@ pub fn render_page_with(
     origin: &str,
     extras: Vec<(String, serde_json::Value)>,
 ) -> Result<String, RenderError> {
-    let (this, head) = page_values(engine, theme, name, params, path, preview, origin);
+    let (this, head) = page_values(engine, theme, name, params, path, preview, origin, &extras);
     let mut pairs: Vec<(String, Value)> = extras
         .into_iter()
         .map(|(k, v)| (k, Value::from(Serde(v))))
@@ -1355,6 +1385,7 @@ pub fn render_page_with(
 }
 
 /// The `this` and `head` values of a page render.
+#[allow(clippy::too_many_arguments)]
 fn page_values(
     engine: &Engine,
     theme: &Theme,
@@ -1363,6 +1394,7 @@ fn page_values(
     path: &str,
     preview: bool,
     origin: &str,
+    extras: &[(String, serde_json::Value)],
 ) -> (Value, Value) {
     let settings = engine.page(name).cloned().unwrap_or_default();
     let layout = settings.layout.clone();
@@ -1380,7 +1412,7 @@ fn page_values(
         url: path,
         preview,
     }));
-    let head = head_tags(engine, &settings, &this, origin, path);
+    let head = head_tags(engine, &settings, &this, extras, origin, path);
     (this, Value::from_safe_string(head))
 }
 
@@ -1407,7 +1439,7 @@ pub async fn finish_page(
         return Ok(html);
     }
     let figures = super::snippet::collect(&html);
-    let (this, head) = page_values(engine, theme, name, params, path, preview, origin);
+    let (this, head) = page_values(engine, theme, name, params, path, preview, origin, &[]);
     let mut rendered: HashMap<(String, String), String> = HashMap::new();
     for (code, props) in &figures {
         if !engine.component_snippets().contains(code) {

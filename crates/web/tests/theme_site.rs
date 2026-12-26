@@ -239,7 +239,7 @@ async fn pages_are_served_from_the_active_theme() {
 
     let (status, html, _) = get(&app, "/nowhere", None).await;
     assert_eq!(status, StatusCode::NOT_FOUND);
-    assert_eq!(html, "lost at &#x2f;nowhere", "the theme's own 404 page");
+    assert_eq!(html, "lost at /nowhere", "the theme's own 404 page");
 
     let (status, html, _) = get(&app, "/broken", None).await;
     assert_eq!(status, StatusCode::INTERNAL_SERVER_ERROR);

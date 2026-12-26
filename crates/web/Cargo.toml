@@ -20,7 +20,7 @@ laterite-media = { workspace = true }
 anyhow = { workspace = true }
 askama = { workspace = true }
 chrono = { workspace = true }
-minijinja = { version = "3", features = ["serde", "fuel"] }
+minijinja = { version = "3", features = ["serde", "fuel", "json"] }
 regex = { workspace = true }
 sea-query = { workspace = true }
 serde = { workspace = true }

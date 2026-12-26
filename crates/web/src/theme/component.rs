@@ -131,6 +131,36 @@ impl ComponentOutput {
         self
     }
 
+    /// Sets the page's title, in place of the page's own `title` and
+    /// `meta_title`. With several components on a page, the first to set a
+    /// meta field keeps it.
+    pub fn title(self, title: impl Into<String>) -> Self {
+        self.meta("title", title)
+    }
+
+    /// Sets the page's description, in place of the page's own.
+    pub fn description(self, description: impl Into<String>) -> Self {
+        self.meta("description", description)
+    }
+
+    /// Sets the image the page is shared with, as a URL, in place of the
+    /// page's own `meta_image`.
+    pub fn image(self, url: impl Into<String>) -> Self {
+        self.meta("image", url)
+    }
+
+    /// Sets the page's `robots` directive, such as `noindex`, in place of the
+    /// page's own `meta_robots`.
+    pub fn robots(self, directive: impl Into<String>) -> Self {
+        self.meta("robots", directive)
+    }
+
+    fn meta(mut self, field: &str, value: impl Into<String>) -> Self {
+        keyed(&mut self.inject, META_KEY)
+            .insert(field.to_string(), serde_json::Value::String(value.into()));
+        self
+    }
+
     /// Adds a header to the page's response. A second value under one name
     /// is sent beside the first.
     pub fn header(mut self, name: impl Into<String>, value: impl Into<String>) -> Self {
@@ -149,6 +179,10 @@ impl ComponentOutput {
 
 /// The page-scope name a page's other formats are kept under, by extension.
 pub const ALTERNATES_KEY: &str = "page_alternates";
+
+/// The page-scope name the meta fields components set are kept under:
+/// `title`, `description`, `image` and `robots`.
+pub const META_KEY: &str = "page_meta";
 
 /// The page-scope name the headers components add are kept under, by name.
 pub const HEADERS_KEY: &str = "page_headers";
@@ -863,8 +897,8 @@ pub async fn run_all(
     }
     // An alias wins over an injected variable of the same name.
     for (name, value) in injected {
-        // Formats and headers from several components add up.
-        if name == ALTERNATES_KEY || name == HEADERS_KEY {
+        // Formats, headers and meta fields from several components add up.
+        if name == ALTERNATES_KEY || name == HEADERS_KEY || name == META_KEY {
             if let Some((_, serde_json::Value::Object(kept))) =
                 pairs.iter_mut().find(|(n, _)| *n == name)
             {

@@ -9,6 +9,8 @@ versions follow [Semantic Versioning](https://semver.org/) as Cargo reads it: be
 
 ### Added
 
+- A page's meta fields read its components' data (`"meta_title": "{{ post.title }}"`),
+  and a component sets them with `.title`, `.description`, `.image`, `.robots`.
 - An update's audit entry records what changed, attribute by attribute, with
   `sensitive` fields and secrets redacted; `laterite_auth::redact_in_audit`.
 - The Audit Log screen filters by operator, action, target and day, and a row
@@ -28,8 +30,16 @@ versions follow [Semantic Versioning](https://semver.org/) as Cargo reads it: be
 - Response headers on theme pages: `ComponentOutput::header` for one page, `PageHeaderReg` for every page.
 - A handler's answer fires a browser event, loads a script or stylesheet, reloads the page or adds a header: `Handled::trigger`, `script`, `style`, `refresh` and `header`.
 
+### Changed
+
+- A theme page whose `url` names a file is escaped by its extension: `.txt`
+  and the like not at all, `.json` as JSON. HTML no longer escapes `/`.
+
 ### Fixed
 
+- `lat make:plugin` inside a static website writes `static: true`, and a second
+  `lat make:resource` registers its admin resource.
+- A meta field holding an expression was escaped twice in the head.
 - The `unique` rule on a number column no longer fails on PostgreSQL with
   `operator does not exist: bigint = text`.
 - The visitor's token cookie is set by a theme page alone, no longer by a file the site serves beside its pages.

@@ -28,6 +28,45 @@ Key | Default | Meaning
 
 The save refuses a pattern that does not parse or a layout the theme and its ancestors lack.
 
+## Name a record in the head
+
+```json
+{
+  "url": "/team/:slug",
+  "meta_title": "{{ member.name }}: {{ site_name }}",
+  "meta_description": "{{ member.summary }}",
+  "meta_image": "{{ member.photo }}",
+  "components": { "member": { "component": "acme.member", "slug": "{{ :slug }}" } }
+}
+```
+
+Name in a meta field | Gives
+--- | ---
+`this` | The page, its parameters and the theme.
+A component's alias (`member`) | That component's data.
+An injected name (`site_name`) | The value a component injected.
+
+`{{ head }}` prints the fields as tags, each value escaped. A component may set a field itself (see [Components](components.md)).
+
+## Serve a file from a page
+
+```json
+{ "url": "/robots.txt" }
+```
+
+```jinja
+Sitemap: {{ base_url }}/sitemap.xml
+```
+
+The page's `url` ends in | A printed value is
+--- | ---
+no extension, `.html`, `.htm` | Escaped for HTML: `&`, `<`, `>`, `"` and `'`.
+`.xml`, `.rss`, `.atom`, `.svg` | Escaped the same way.
+`.json`, `.webmanifest`, `.jsonld` | Written as JSON.
+any other (`.txt`, `.md`, `.csv`, `.ics`) | Written as it is.
+
+A partial or a layout the page includes is escaped for HTML.
+
 ## Write a URL pattern
 
 Pattern | Matches

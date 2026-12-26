@@ -607,7 +607,7 @@ fn add_plugin_with(
 }
 
 /// Whether the project at `root` is a static website (`[theme] folder`).
-fn is_static_site(root: &Path) -> bool {
+pub(crate) fn is_static_site(root: &Path) -> bool {
     crate::project::Project::locate_from(root)
         .ok()
         .and_then(|p| crate::theme::site_config_of(&p).ok())

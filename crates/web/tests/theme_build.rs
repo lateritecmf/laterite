@@ -169,7 +169,7 @@ async fn a_page_with_parameters_is_built_for_every_set_a_module_answers() {
     assert_eq!(report.skipped, vec!["orphan"]);
     let first = std::fs::read_to_string(out.path().join("blog/first/index.html")).unwrap();
     assert!(first.starts_with("post first at "), "{first}");
-    assert!(first.contains("blog&#x2f;first&#x2f;"), "{first}");
+    assert!(first.contains("blog/first/"), "{first}");
     assert!(out.path().join("blog/second/index.html").is_file());
 }
 

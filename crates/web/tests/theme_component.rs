@@ -129,7 +129,7 @@ async fn attached_components_run_and_read_under_their_alias() {
     assert_eq!(status, StatusCode::OK);
     assert_eq!(
         html,
-        "[post-1,post-2][Site of base]<p>hello/1/&#x2f;blog&#x2f;hello</p>"
+        "[post-1,post-2][Site of base]<p>hello/1//blog/hello</p>"
     );
 
     // The build runs them too.
@@ -160,6 +160,149 @@ async fn attached_components_run_and_read_under_their_alias() {
     .unwrap();
     let home = std::fs::read_to_string(out.path().join("index.html")).unwrap();
     assert_eq!(home, "[post-1,post-2][Site of base]home");
+}
+
+/// `acme.member`: the member named by `slug`, who describes the page.
+struct Member;
+
+#[laterite_core::strata::async_trait]
+impl Component for Member {
+    fn properties(&self) -> Vec<PropertyDef> {
+        vec![PropertyDef::new("slug", "Slug", PropertyKind::Text)]
+    }
+    async fn run(&self, cx: &ComponentContext<'_>) -> Result<ComponentOutput, ThemeError> {
+        let slug = cx.properties["slug"].as_str().unwrap_or_default();
+        let name = format!("Ada <{slug}>");
+        Ok(ComponentOutput::data(serde_json::json!({"name": name}))
+            .description(format!("About {slug}."))
+            .robots("noindex"))
+    }
+}
+
+#[tokio::test]
+async fn a_page_names_its_record_in_the_head_and_a_file_is_not_escaped_as_html() {
+    let (db, _g) = test_db().await;
+    let base = store::create_theme(&db, "base", "name: Base\n")
+        .await
+        .unwrap();
+    store::save_template(
+        &db,
+        base.id,
+        Kind::Page,
+        "member.htm",
+        Some(serde_json::json!({
+            "url": "/team/:slug",
+            "title": "Team",
+            "meta_title": "{{ member.name }}: {{ site_name }}",
+            "description": "Everyone.",
+            "meta_image": "/cards/{{ member.name|length }}.png",
+            "components": {
+                "member": {"component": "acme.member", "slug": "{{ :slug }}"},
+                "recent": {"component": "acme.posts", "limit": 1}
+            }
+        })),
+        "<head>{{ head }}</head><a href=\"{{ this.url }}\">{{ member.name }}</a>",
+        None,
+    )
+    .await
+    .unwrap();
+    store::save_template(
+        &db,
+        base.id,
+        Kind::Page,
+        "robots.htm",
+        Some(serde_json::json!({
+            "url": "/robots.txt",
+            "components": {"recent": {"component": "acme.posts", "limit": 1}}
+        })),
+        "Sitemap: {{ site_name }} <https://acme.test/sitemap.xml>",
+        None,
+    )
+    .await
+    .unwrap();
+    store::save_template(
+        &db,
+        base.id,
+        Kind::Page,
+        "feed.htm",
+        Some(serde_json::json!({
+            "url": "/feed.json",
+            "components": {"member": {"component": "acme.member", "slug": "ada"}}
+        })),
+        "{\"name\": {{ member.name }}}",
+        None,
+    )
+    .await
+    .unwrap();
+    store::save_template(
+        &db,
+        base.id,
+        Kind::Page,
+        "home.htm",
+        Some(serde_json::json!({"url": "/"})),
+        "home",
+        None,
+    )
+    .await
+    .unwrap();
+    theme::set_active_theme(&db, "base").await.unwrap();
+
+    let mut list = regs();
+    list.push(ComponentReg::new("acme.member", "Member", Arc::new(Member)));
+    let refs: Vec<&ComponentReg> = list.iter().collect();
+    struct Slugs;
+    #[laterite_core::strata::async_trait]
+    impl theme::build::Paths for Slugs {
+        async fn params(&self, _db: &Db) -> Result<Vec<theme::router::Params>, ThemeError> {
+            Ok(vec![theme::router::Params::from([(
+                "slug".to_string(),
+                "ada".to_string(),
+            )])])
+        }
+    }
+    let paths = [theme::build::PathsReg::new("/team/:slug", Arc::new(Slugs))];
+    let path_refs: Vec<&theme::build::PathsReg> = paths.iter().collect();
+    let out = tempfile::tempdir().unwrap();
+    theme::build::build_with(
+        &db,
+        "base",
+        out.path(),
+        "https://acme.test",
+        &[],
+        &refs,
+        &path_refs,
+    )
+    .await
+    .unwrap();
+
+    let member = std::fs::read_to_string(out.path().join("team/ada/index.html")).unwrap();
+    // The record's name, escaped once, with an injected value beside it.
+    assert!(
+        member.contains("<title>Ada &lt;ada&gt;: Site of base</title>"),
+        "{member}"
+    );
+    // What the component set wins over the page's own description.
+    assert!(member.contains("content=\"About ada.\""), "{member}");
+    assert!(!member.contains("Everyone."), "{member}");
+    assert!(
+        member.contains("<meta name=\"robots\" content=\"noindex\">"),
+        "{member}"
+    );
+    assert!(member.contains("/cards/9.png"), "{member}");
+    // A slash in an address stays a slash.
+    assert!(
+        member.contains("<a href=\"/team/ada/\">Ada &lt;ada&gt;</a>"),
+        "{member}"
+    );
+
+    // A text file is written as it reads, and JSON as JSON.
+    let robots = std::fs::read_to_string(out.path().join("robots.txt")).unwrap();
+    assert_eq!(
+        robots,
+        "Sitemap: Site of base <https://acme.test/sitemap.xml>"
+    );
+    let feed = std::fs::read_to_string(out.path().join("feed.json")).unwrap();
+    assert_eq!(feed, "{\"name\": \"Ada <ada>\"}");
 }
 
 #[test]
