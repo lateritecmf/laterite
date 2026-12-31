@@ -114,6 +114,9 @@ pub(crate) fn screen() -> ScreenReg {
         .menu(
             crate::nav::Placement::new()
                 .icon("image")
+                .description(t!(
+                    "Upload, find and reuse the images and files the site shows."
+                ))
                 .slot(laterite_core::arrange::slot::MEDIA),
         )
 }
