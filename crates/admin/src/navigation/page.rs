@@ -82,6 +82,10 @@ struct BoardData {
     orders: BTreeMap<String, &'static str>,
     versions: Vec<VersionView>,
     locked: bool,
+    /// Opens over the last [`super::USAGE_DAYS`] days, by entry.
+    opens: BTreeMap<String, i64>,
+    /// How many days the count has run, up to that.
+    counted_days: i64,
 }
 
 /// The scope a request names: the site's unless a known role is named.
@@ -291,6 +295,7 @@ async fn board(state: &AdminState, shell: &Shell, scope: &str) -> BoardData {
             empty: v.layout.is_empty(),
         })
         .collect();
+    let (opens, counted_days) = super::usage(&state.db).await.unwrap_or_default();
     BoardData {
         scope: scope.to_string(),
         scopes,
@@ -299,6 +304,8 @@ async fn board(state: &AdminState, shell: &Shell, scope: &str) -> BoardData {
         orders,
         versions,
         locked: !state.navigation_editor,
+        opens,
+        counted_days,
     }
 }
 
@@ -358,6 +365,11 @@ pub(crate) async fn index(
         "resetAsk": shell.tt(&t!("Put this scope back to what lies beneath it? Its history keeps what it was.")),
         "nothing": shell.tt(&t!("Nothing saved yet.")),
         "failed": shell.tt(&t!("That did not save. Try again.")),
+        "opens": shell.tt(&t!("opens")),
+        "open": shell.tt(&t!("open")),
+        "opensTitle": shell.tt(&t!("Opened in the last 30 days")),
+        "seldom": shell.tt(&t!("Seldom used")),
+        "seldomTitle": shell.tt(&t!("Opened fewer than 3 times in 30 days: Move to puts it in Settings.")),
     })
     .to_string()
     .replace("</", "<\\/");
@@ -554,6 +566,8 @@ fn board_from(state: &AdminState, shell: &Shell, layout: &Layout) -> BoardData {
         orders: BTreeMap::new(),
         versions: Vec::new(),
         locked: false,
+        opens: BTreeMap::new(),
+        counted_days: 0,
     }
 }
 

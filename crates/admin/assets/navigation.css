@@ -25,6 +25,8 @@
 .lat-navboard__chip{flex:none;font-size:var(--fs-11);padding:1px 6px;border-radius:999px;border:1px solid var(--border-subtle);color:var(--text-muted)}
 .lat-navboard__chip--installed{display:none}
 .lat-navboard__chip--here{border-color:var(--accent);color:var(--accent)}
+.lat-navboard__opens{flex:none;font-size:var(--fs-11);color:var(--text-muted);font-variant-numeric:tabular-nums}
+.lat-navboard__chip--seldom{cursor:pointer;background:var(--accent-quiet);border-color:var(--accent);color:var(--accent)}
 .lat-navboard__tools{display:flex;align-items:center;gap:4px;flex:none}
 .lat-navboard__arrow{min-width:28px;min-height:28px;padding:0 6px;justify-content:center}
 .lat-navboard__move{width:auto;max-width:150px;padding-top:2px;padding-bottom:2px;font-size:var(--fs-12)}

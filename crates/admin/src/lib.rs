@@ -6339,6 +6339,28 @@ async fn require_auth(
     // menu, so its request counts nothing.
     let fragment = request.headers().contains_key("hx-request")
         && !request.headers().contains_key("hx-boosted");
+    // The entries this page opened, counted for the Navigation page.
+    if safe && !fragment {
+        let opened: Vec<String> = active_nav
+            .iter()
+            .cloned()
+            .chain(
+                sidebar
+                    .iter()
+                    .flat_map(|g| g.items.iter())
+                    .filter(|i| i.active)
+                    .map(|i| i.key.clone()),
+            )
+            .collect();
+        if !opened.is_empty() {
+            let db = state.db.clone();
+            tokio::spawn(async move {
+                if let Err(e) = navigation::count_opens(&db, &opened).await {
+                    tracing::debug!(error = %e, "an opening could not be counted");
+                }
+            });
+        }
+    }
     let badges = if safe && !fragment && !state.counters.is_empty() {
         let seen: Vec<settings::SettingsItem> = visible_settings(&own_settings, &user.permissions)
             .into_iter()

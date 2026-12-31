@@ -307,8 +307,13 @@ Everyone | The Navigation page, scope Everyone | Everyone
 Role | The Navigation page, scope a role | Holders of the role; the first of an operator's roles with a layout
 Own | Dragging tabs, Preferences | The operator
 
-Each layer lies over the one above it. A card's chip names the layer that
-placed it; a lane's chip, the layer that ordered it.
+Each layer lies over the one above it.
+
+Card shows | Meaning
+--- | ---
+Chip | The layer that placed it; a lane's chip, the layer that ordered it.
+Opens | Pages opened under it in the last 30 days, counted daily in `backend_nav_usage`.
+Seldom used | A top-bar entry opened fewer than 3 times, once 14 days are counted.
 
 Hierarchy | Keys
 --- | ---

@@ -145,6 +145,12 @@
     return el("span", "lat-navboard__chip lat-navboard__chip--" + source, text);
   }
 
+  // A card's opens. A section's tab is counted on every page opened in it,
+  // so its own count already holds its entries'.
+  function opensOf(card) {
+    return data.opens[card.key] || 0;
+  }
+
   function cardNode(card, listId, children) {
     var li = el("li", "lat-navboard__card" + (card.fixed ? " is-fixed" : "") + (card.kind !== "link" ? " is-" + card.kind : ""));
     li.setAttribute("data-key", card.key);
@@ -159,6 +165,18 @@
     row.appendChild(ico);
     row.appendChild(el("span", "lat-navboard__label", card.kind === "ruler" ? "—" : card.label));
     row.appendChild(chip(card.source));
+    var count = opensOf(card);
+    if (card.kind === "link" && !card.fixed) {
+      var oc = el("span", "lat-navboard__opens", count + " " + (count === 1 ? words.open : words.opens));
+      oc.title = words.opensTitle;
+      row.appendChild(oc);
+      if (listId === "top" && data.counted_days >= 14 && count < 3 && !data.locked) {
+        var hint = el("button", "lat-navboard__chip lat-navboard__chip--seldom", words.seldom);
+        hint.type = "button"; hint.title = words.seldomTitle;
+        hint.addEventListener("click", function () { var s = li.querySelector(".lat-navboard__move"); if (s) s.focus(); });
+        row.appendChild(hint);
+      }
+    }
     if (card.fixed) { row.title = words.fixed; row.appendChild(el("span", "lat-navboard__chip", words.fixed)); }
     if (!card.fixed && !data.locked) {
       var tools = el("span", "lat-navboard__tools");

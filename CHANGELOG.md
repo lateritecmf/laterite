@@ -14,7 +14,7 @@ versions follow [Semantic Versioning](https://semver.org/) as Cargo reads it: be
 - Extension points in `laterite_core::extension`: a module registers an
   `ExtensionReg` for a point another module owns, and neither depends on the other.
 - A Navigation page under Settings arranges the menus for everyone or for a role,
-  versioned; `backend.navigation_editor` locks it. Store: `laterite_admin::navigation`.
+  versioned, with each entry's opens; `backend.navigation_editor` locks it.
 - `backend.settings.groups` orders the settings groups; `user_role_codes` in the auth store.
 
 ### Fixed

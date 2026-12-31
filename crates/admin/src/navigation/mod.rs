@@ -56,6 +56,106 @@ pub(crate) enum BackendNavLayouts {
     CreatedAt,
 }
 
+#[derive(Iden)]
+pub(crate) enum BackendNavUsage {
+    Table,
+    Entry,
+    Day,
+    Opens,
+}
+
+/// The days of opens the Navigation page shows.
+pub(crate) const USAGE_DAYS: i64 = 30;
+
+fn today() -> String {
+    chrono::Utc::now().format("%Y-%m-%d").to_string()
+}
+
+/// Counts one opening of each entry in `keys` today.
+pub(crate) async fn count_opens(db: &Db, keys: &[String]) -> Result<(), sqlx::Error> {
+    let day = today();
+    for key in keys.iter().filter(|k| !k.is_empty() && k.len() <= 255) {
+        let mut tx = db.pool.begin().await?;
+        let (sql, values) = build(
+            db.backend,
+            Query::update()
+                .table(BackendNavUsage::Table)
+                .value(
+                    BackendNavUsage::Opens,
+                    Expr::col(BackendNavUsage::Opens).add(1),
+                )
+                .and_where(Expr::col(BackendNavUsage::Entry).eq(key.as_str()))
+                .and_where(Expr::col(BackendNavUsage::Day).eq(day.as_str()))
+                .to_owned(),
+        );
+        let hit = bind_values(sqlx::query(&sql), values)
+            .execute(&mut *tx)
+            .await?
+            .rows_affected();
+        if hit == 0 {
+            let (sql, values) = build(
+                db.backend,
+                Query::insert()
+                    .into_table(BackendNavUsage::Table)
+                    .columns([
+                        BackendNavUsage::Entry,
+                        BackendNavUsage::Day,
+                        BackendNavUsage::Opens,
+                    ])
+                    .values_panic([key.as_str().into(), day.as_str().into(), 1.into()])
+                    .on_conflict(laterite_core::query::on_conflict_ignore([
+                        BackendNavUsage::Entry,
+                        BackendNavUsage::Day,
+                    ]))
+                    .to_owned(),
+            );
+            bind_values(sqlx::query(&sql), values)
+                .execute(&mut *tx)
+                .await?;
+        }
+        tx.commit().await?;
+    }
+    Ok(())
+}
+
+/// Opens by entry over the last [`USAGE_DAYS`] days, and how many days the
+/// count has run, up to that.
+pub(crate) async fn usage(db: &Db) -> Result<(BTreeMap<String, i64>, i64), sqlx::Error> {
+    use sqlx::Row;
+    let since = (chrono::Utc::now() - chrono::Duration::days(USAGE_DAYS))
+        .format("%Y-%m-%d")
+        .to_string();
+    let (sql, values) = build(
+        db.backend,
+        Query::select()
+            .columns([
+                BackendNavUsage::Entry,
+                BackendNavUsage::Day,
+                BackendNavUsage::Opens,
+            ])
+            .from(BackendNavUsage::Table)
+            .and_where(Expr::col(BackendNavUsage::Day).gt(since.as_str()))
+            .to_owned(),
+    );
+    let mut opens = BTreeMap::new();
+    let mut first: Option<String> = None;
+    for row in bind_values(sqlx::query(&sql), values)
+        .fetch_all(&db.pool)
+        .await?
+    {
+        let day = row.get_text("day")?;
+        if first.as_ref().is_none_or(|f| day < *f) {
+            first = Some(day);
+        }
+        *opens.entry(row.get_text("entry")?).or_insert(0) += row.try_get::<i64, _>("opens")?;
+    }
+    let days = first
+        .and_then(|f| chrono::NaiveDate::parse_from_str(&f, "%Y-%m-%d").ok())
+        .map(|f| (chrono::Utc::now().date_naive() - f).num_days() + 1)
+        .unwrap_or(0);
+    Ok((opens, days))
+}
+
 /// Orders and moves for the admin's menus.
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
 #[serde(default)]
@@ -325,6 +425,18 @@ mod tests {
         let roles = ["viewer".to_string(), "editor".to_string()];
         assert_eq!(for_roles(&all, &roles).order["backend.nav"], ["acme.blog"]);
         assert_eq!(for_roles(&all, &[]).order["backend.nav"], ["acme.shop"]);
+    }
+
+    #[tokio::test]
+    async fn opens_are_counted_by_entry_and_day() {
+        let (db, _guard) = connect_test(&[migrations::migrations()]).await;
+        let keys = ["acme.shop".to_string(), "screen:/media".to_string()];
+        count_opens(&db, &keys).await.unwrap();
+        count_opens(&db, &keys[..1]).await.unwrap();
+        let (opens, days) = usage(&db).await.unwrap();
+        assert_eq!(opens["acme.shop"], 2);
+        assert_eq!(opens["screen:/media"], 1);
+        assert_eq!(days, 1);
     }
 
     #[tokio::test]
