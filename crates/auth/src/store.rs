@@ -2283,6 +2283,33 @@ pub async fn user_role_ids(db: &Db, user_id: i64) -> Result<Vec<i64>, AuthError>
         .collect()
 }
 
+/// The codes of the roles this operator holds, oldest role first.
+pub async fn user_role_codes(db: &Db, user_id: i64) -> Result<Vec<String>, AuthError> {
+    let (sql, values) = build(
+        db.backend,
+        Query::select()
+            .column((BackendRoles::Table, BackendRoles::Code))
+            .from(BackendUserRoles::Table)
+            .inner_join(
+                BackendRoles::Table,
+                Expr::col((BackendRoles::Table, BackendRoles::Id))
+                    .equals((BackendUserRoles::Table, BackendUserRoles::BackendRoleId)),
+            )
+            .and_where(
+                Expr::col((BackendUserRoles::Table, BackendUserRoles::BackendUserId)).eq(user_id),
+            )
+            .order_by(
+                (BackendRoles::Table, BackendRoles::Id),
+                sea_query::Order::Asc,
+            )
+            .to_owned(),
+    );
+    let rows = bind_values(sqlx::query(&sql), values)
+        .fetch_all(&db.pool)
+        .await?;
+    rows.iter().map(|row| Ok(row.get_text("code")?)).collect()
+}
+
 /// Replaces this operator's roles with exactly `role_ids`.
 ///
 /// One transaction, so an operator is never briefly left holding none of them.

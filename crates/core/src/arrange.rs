@@ -174,7 +174,7 @@ where
 /// "backend.access_log" = { in = "backend.nav", slot = "tools" }
 /// "resource:/orders" = { in = "backend.settings", category = "Shop" }
 /// ```
-#[derive(Debug, Clone, Default, Deserialize)]
+#[derive(Debug, Clone, Default, Deserialize, serde::Serialize)]
 #[serde(deny_unknown_fields, default)]
 #[non_exhaustive]
 pub struct Move {

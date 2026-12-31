@@ -1020,6 +1020,7 @@ pub(crate) fn sidebar_groups(
     order: Option<&[String]>,
     own_order: Option<&[String]>,
     collapsed: &[String],
+    group_order: Option<&[String]>,
 ) -> Vec<CategoryView> {
     let placed: Vec<Placed<'_>> = items
         .iter()
@@ -1076,6 +1077,12 @@ pub(crate) fn sidebar_groups(
                 })
             }
         }
+    }
+    // The groups named in `group_order` first, as listed; the rest after
+    // them in the order they first appeared. A stable sort keeps that.
+    if let Some(wanted) = group_order.filter(|w| !w.is_empty()) {
+        let rank = |key: &str| wanted.iter().position(|w| w == key).unwrap_or(wanted.len());
+        groups.sort_by_key(|g| rank(&g.key));
     }
     groups
 }
@@ -1597,6 +1604,7 @@ mod tests {
             None,
             None,
             &["System".to_string()],
+            None,
         );
         // "Logs" holds the first-arranged item, so it comes before "System".
         assert_eq!(groups[0].name, "Logs");
@@ -1625,6 +1633,7 @@ mod tests {
             None,
             None,
             &[],
+            None,
         );
         let active: Vec<&str> = groups
             .iter()
@@ -1633,6 +1642,30 @@ mod tests {
             .map(|i| i.label.as_str())
             .collect();
         assert_eq!(active, ["Log Settings"]);
+    }
+
+    #[test]
+    fn groups_follow_their_own_order() {
+        let mut logs = item();
+        logs.category = Text::from("Logs");
+        let mut system = item();
+        system.code = "test.system".into();
+        system.category = Text::from("System");
+        let items = vec![logs, system];
+        let wanted = ["System".to_string()];
+        let groups = sidebar_groups(
+            &items,
+            "/admin",
+            None,
+            &Translator::new("en"),
+            crate::icons::Icons::new(&laterite_core::icons::IconSet::new(), "/s.svg"),
+            None,
+            None,
+            &[],
+            Some(&wanted),
+        );
+        let names: Vec<&str> = groups.iter().map(|g| g.key.as_str()).collect();
+        assert_eq!(names, ["System", "Logs"]);
     }
 
     #[test]

@@ -15,6 +15,7 @@ upload_extensions = []
 max_upload_mb = 256              # the largest file one upload may be
 default_avatar = "initial"
 keep_unsaved = true              # forms keep what is typed and not saved
+navigation_editor = true         # the Navigation page arranges the menus
 origin_check_except = ["/webhooks/*"]
 
 [backend.brand]                  # see Branding
@@ -39,6 +40,7 @@ Key | Description
 `timezone` | Default display timezone until a user picks their own. See [Dates and Timezones](dates-and-timezones.md).
 `path` | URL path the admin mounts under.
 `keep_unsaved` | `false` stops every form keeping unsaved values in the browser tab. A form sets its own with `keep_unsaved`.
+`navigation_editor` | `false` locks the Navigation page and ignores the layouts saved there; `order` and `menu` rule. Default `true`. See [Navigation](../admin/navigation.md).
 `trusted_proxies` | CIDR ranges. `X-Forwarded-For` is read only from a peer inside one. Empty records the peer address.
 `paths` | Remounts a module's screens, or one screen, at another path. Two claims on one path abort the boot.
 `upload_extensions` | The file extensions an upload may carry, lowercased. Empty applies the default list (images, documents, audio, video, fonts, archives). See [Media Library](../media/library.md).
@@ -61,6 +63,6 @@ Key | Default | Meaning
 `media.folder` | none | A folder of the project the library stores its files in. Unset, the library uses `<backend.storage>/media`. With `[theme] source = "git"`, every stored or removed file is committed.
 
 A static build writes every file and variant under `dist/storage/media/`, at the paths the pages link to.
-`order` | Arrangement overrides by hierarchy: `"backend.nav"`, `"backend.nav.<section>"`, `"backend.settings"` or a plugin's own, each a list of keys in the wanted order. See [Navigation](../admin/navigation.md).
+`order` | Arrangement overrides by hierarchy: `"backend.nav"`, `"backend.nav.<section>"`, `"backend.settings"`, `"backend.settings.groups"` or a plugin's own, each a list of keys in the wanted order. See [Navigation](../admin/navigation.md).
 `menu` | Entries moved out of their home, keyed by entry: `{ in, slot, order, category }`. See [Navigation](../admin/navigation.md).
 `secret` | The key timed URLs are signed with (a private file's). Set it when several instances share one database.

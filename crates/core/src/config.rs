@@ -421,6 +421,10 @@ pub struct BackendConfig {
     /// entry (`"backend.access_log"`, `"resource:/orders"`); see
     /// [`crate::arrange::Move`].
     pub menu: std::collections::BTreeMap<String, crate::arrange::Move>,
+    /// Whether the admin's Navigation page may arrange the menus for
+    /// everyone and for each role (default `true`). Off, the page is locked
+    /// and layouts saved there are not applied: `order` and `menu` rule.
+    pub navigation_editor: bool,
     /// The URL path the admin panel is mounted under, without a trailing slash
     /// (default `/admin`). Change it to move or obscure the panel (`/manage`,
     /// `/backend`). A leading slash is added if missing and a trailing slash is
@@ -484,6 +488,7 @@ impl Default for BackendConfig {
             upload_extensions: Vec::new(),
             max_upload_mb: 256,
             keep_unsaved: true,
+            navigation_editor: true,
             default_avatar: "initial".to_string(),
             brand: BrandConfig::default(),
             origin_check_except: Vec::new(),

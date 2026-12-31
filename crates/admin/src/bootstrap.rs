@@ -1166,6 +1166,7 @@ impl Bootstrap {
             origin_check_except: config.backend.origin_check_except.clone(),
             order: config.backend.order.clone(),
             menu: config.backend.menu.clone(),
+            navigation_editor: config.backend.navigation_editor,
             secret,
             crypt: Some(crypt),
             cache: Some(cache.clone()),

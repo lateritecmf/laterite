@@ -279,6 +279,51 @@ into settings opens at its own path with the settings sidebar beside it, and
 a settings item moved into the top bar is a tab. A section moved into settings
 is one item with its entries as tabs.
 
+## Arrange from the admin
+
+```toml
+[backend]
+navigation_editor = true    # false locks the page
+```
+
+```rust
+use laterite_admin::navigation::{self, Layout};
+
+let layout = navigation::current(&db, navigation::SITE).await?;
+let editor = navigation::current(&db, &navigation::role_scope("editor")).await?;
+navigation::save(&db, navigation::SITE, &Layout::default(), Some(user_id)).await?;
+```
+
+Settings › System › Navigation draws the top bar with each section's entries
+and the settings groups with their items, for everyone or for one role. Drag
+a card, or use its arrows and Move to; the top bar previews the change until
+Save or Discard.
+
+Layer | Arranged by | Applies to
+--- | --- | ---
+Installed | Each module's menu declarations | Everyone
+Config file | `[backend.order]`, `[backend.menu]` | Everyone
+Everyone | The Navigation page, scope Everyone | Everyone
+Role | The Navigation page, scope a role | Holders of the role; the first of an operator's roles with a layout
+Own | Dragging tabs, Preferences | The operator
+
+Each layer lies over the one above it. A card's chip names the layer that
+placed it; a lane's chip, the layer that ordered it.
+
+Hierarchy | Keys
+--- | ---
+`backend.settings.groups` | Settings group names in order (`"Website"`, `"System"`).
+
+Page action | Result
+--- | ---
+Save | A new version of the scope: the moves and orders that differ from the layer beneath.
+Reset | A new, empty version: the scope shows the layer beneath.
+Restore | A new version copying an earlier one.
+
+Permission | Grants
+--- | ---
+`backend.arrange_navigation` | The Navigation page: arrange, reset and restore every scope.
+
 ## Register a palette source
 
 ```yaml

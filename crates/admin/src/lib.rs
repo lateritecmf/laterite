@@ -49,6 +49,7 @@ mod mailtemplates;
 pub mod manifest;
 pub mod medialib;
 pub mod nav;
+pub mod navigation;
 pub mod options;
 pub mod palette;
 mod palette_do;
@@ -357,6 +358,14 @@ pub(crate) struct AdminState {
     /// The menu entries the tree was built from (after the deployment's
     /// moves), for an operator whose own moves need a tree of their own.
     nav_items: Arc<Vec<nav::NavItem>>,
+    /// The site's and the roles' layouts saved from the admin.
+    layouts: Arc<navigation::Cache>,
+    /// Whether those layouts may be saved and are applied
+    /// (`backend.navigation_editor`).
+    navigation_editor: bool,
+    /// The deployment's own moves (`backend.menu`), which the Navigation page
+    /// marks as the configuration's.
+    config_moves: Arc<std::collections::BTreeMap<String, laterite_core::arrange::Move>>,
     settings: Arc<Vec<settings::SettingsItem>>,
     permissions: Arc<Vec<Permission>>,
     /// The URL path the panel is mounted under, without a trailing slash (e.g.
@@ -493,6 +502,9 @@ impl AdminState {
             db,
             nav: Arc::new(nav::NavTree::default()),
             nav_items: Arc::new(Vec::new()),
+            layouts: Arc::default(),
+            navigation_editor: true,
+            config_moves: Arc::default(),
             settings: Arc::new(Vec::new()),
             permissions: Arc::new(builtin_permissions()),
             trusted_proxies: Arc::new(Vec::new()),
@@ -654,6 +666,9 @@ pub struct AdminConfig {
     pub order: std::collections::BTreeMap<String, Vec<String>>,
     /// Entries moved out of their home (`backend.menu`), keyed by entry.
     pub menu: std::collections::BTreeMap<String, laterite_core::arrange::Move>,
+    /// Whether the Navigation page may arrange the menus
+    /// (`backend.navigation_editor`, default `true`).
+    pub navigation_editor: bool,
     /// Key material for the application key when [`crypt`](Self::crypt) is
     /// unset: a key is derived from it (`backend.secret`, else the key stored at
     /// the first boot). The default is fresh random bytes, so tokens outlive the
@@ -700,6 +715,7 @@ impl Default for AdminConfig {
             origin_check_except: Vec::new(),
             order: std::collections::BTreeMap::new(),
             menu: std::collections::BTreeMap::new(),
+            navigation_editor: true,
             secret: random_key(),
             crypt: None,
             cache: None,
@@ -1442,19 +1458,55 @@ impl OwnMenu {
     }
 }
 
+/// The layout saved from the admin for this operator: the site's, with the
+/// first of their roles that has one over it. Their roles are looked up only
+/// when some role has a layout.
+async fn stored_layout(state: &AdminState, user_id: i64) -> navigation::Layout {
+    if !state.navigation_editor {
+        return navigation::Layout::default();
+    }
+    let all = state.layouts.get(&state.db).await;
+    if all.is_empty() {
+        return navigation::Layout::default();
+    }
+    let roles = match navigation::any_role(&all) {
+        true => laterite_auth::store::user_role_codes(&state.db, user_id)
+            .await
+            .unwrap_or_default(),
+        false => Vec::new(),
+    };
+    navigation::for_roles(&all, &roles)
+}
+
+/// The deployment's `[backend.order]` with a stored layout's orders laid over
+/// it, hierarchy by hierarchy.
+fn layered_order(
+    state: &AdminState,
+    stored: &navigation::Layout,
+) -> std::collections::BTreeMap<String, Vec<String>> {
+    let mut order = state.order.clone();
+    order.extend(stored.order.iter().map(|(k, v)| (k.clone(), v.clone())));
+    order
+}
+
 /// The menu tree and the settings items as one operator has them: the boot
-/// tree, or one rebuilt around their own moves when they made any.
+/// tree, or one rebuilt around the stored layout's moves and orders and their
+/// own moves when there are any. `order` is the deployment's orders with the
+/// stored layout's laid over them.
 fn own_tree(
     state: &AdminState,
     own: &OwnMenu,
+    stored: &navigation::Layout,
+    order: &std::collections::BTreeMap<String, Vec<String>>,
 ) -> (Arc<nav::NavTree>, Arc<Vec<settings::SettingsItem>>) {
-    if own.moves.is_empty() {
+    if own.moves.is_empty() && stored.is_empty() {
         return (Arc::clone(&state.nav), Arc::clone(&state.settings));
     }
     let mut items: Vec<nav::NavItem> = state.nav_items.as_ref().clone();
     let mut settings: Vec<settings::SettingsItem> = state.settings.as_ref().clone();
+    nav::apply_moves(&mut items, &mut settings, &stored.moves);
     nav::apply_moves(&mut items, &mut settings, &own.moves);
-    match nav::NavTree::build_with(items, &state.admin_path, &state.order) {
+    match nav::NavTree::build_with(items, &state.admin_path, order) {
         Ok(tree) => (Arc::new(tree), Arc::new(settings)),
         Err(e) => {
             tracing::warn!(error = %e, "an operator's menu moves could not be applied");
@@ -1502,6 +1554,7 @@ fn resolve_nav_context(
             order.get(settings::HIERARCHY).map(Vec::as_slice),
             own_sequence.as_deref(),
             own_collapsed,
+            order.get(navigation::GROUPS_HIERARCHY).map(Vec::as_slice),
         );
         return (visible_nav, sidebar, Some("settings".to_string()));
     }
@@ -2203,6 +2256,11 @@ fn builtin_permissions() -> Vec<Permission> {
             "Backend",
         ),
         Permission::new(plugins::MANAGE_PERMISSION, "Manage plugins", "Backend"),
+        Permission::new(
+            navigation::page::PERMISSION,
+            "Arrange the menus for everyone and for each role",
+            "Backend",
+        ),
         Permission::new(jobs::PERMISSION, "Manage jobs", "Backend"),
         Permission::new(scheduled::PERMISSION, "Manage scheduled tasks", "Backend"),
         Permission::new(settings::mail::PERMISSION, "Manage mail", "Backend"),
@@ -2274,6 +2332,7 @@ pub fn builtin_modules() -> Vec<Box<dyn laterite_core::Module>> {
         Box::new(laterite_core::schedule::ScheduleModule),
         Box::new(laterite_core::mail::MailModule),
         Box::new(requestlog::RequestLogModule),
+        Box::new(navigation::NavigationModule),
         Box::new(eventlog::EventLogModule),
         Box::new(inbox::InboxModule),
         Box::new(plugins::PluginsModule),
@@ -3194,6 +3253,9 @@ pub fn router(
         db,
         nav: Arc::new(nav),
         nav_items: Arc::new(nav_items),
+        layouts: Arc::default(),
+        navigation_editor: config.navigation_editor,
+        config_moves: Arc::new(config.menu.clone()),
         settings: settings.clone(),
         permissions: Arc::new(permissions),
         admin_path: Arc::from(admin_path.as_str()),
@@ -3659,6 +3721,31 @@ pub fn router(
             )
             .route(&format!("{admin_path}/plugins/data"), post(plugins::data)),
         plugins::MANAGE_PERMISSION,
+    ));
+    // The Navigation page arranges the menus for everyone and for each role.
+    protected = protected.merge(guard_with_permission(
+        Router::new()
+            .route(
+                &format!("{admin_path}/navigation"),
+                get(navigation::page::index),
+            )
+            .route(
+                &format!("{admin_path}/navigation/data"),
+                get(navigation::page::data),
+            )
+            .route(
+                &format!("{admin_path}/navigation/save"),
+                post(navigation::page::save),
+            )
+            .route(
+                &format!("{admin_path}/navigation/reset"),
+                post(navigation::page::reset),
+            )
+            .route(
+                &format!("{admin_path}/navigation/restore"),
+                post(navigation::page::restore),
+            ),
+        navigation::page::PERMISSION,
     ));
     // The Jobs and Scheduled tasks screens, each behind its own permission.
     protected = protected.merge(guard_with_permission(
@@ -4692,6 +4779,20 @@ pub(crate) fn builtin_assets() -> AssetRegistry {
             AdminAsset {
                 mime: "text/javascript; charset=utf-8",
                 bytes: std::borrow::Cow::Borrowed(include_bytes!("../assets/board.js")),
+            },
+        ),
+        (
+            "navigation.css",
+            AdminAsset {
+                mime: "text/css; charset=utf-8",
+                bytes: std::borrow::Cow::Borrowed(include_bytes!("../assets/navigation.css")),
+            },
+        ),
+        (
+            "navigation.js",
+            AdminAsset {
+                mime: "text/javascript; charset=utf-8",
+                bytes: std::borrow::Cow::Borrowed(include_bytes!("../assets/navigation.js")),
             },
         ),
         (
@@ -6211,7 +6312,9 @@ async fn require_auth(
     let translator = i18n.clone();
     // The operator's own arrangement: their drag orders and their moves.
     let own = OwnMenu::load(&state, user.user.id).await;
-    let (own_nav, own_settings) = own_tree(&state, &own);
+    let stored = stored_layout(&state, user.user.id).await;
+    let order = layered_order(&state, &stored);
+    let (own_nav, own_settings) = own_tree(&state, &own, &stored, &order);
     let (visible_nav, sidebar, active_nav) = resolve_nav_context(
         &own_nav,
         &own_settings,
@@ -6221,7 +6324,7 @@ async fn require_auth(
         &path,
         &i18n,
         icons::Icons::new(&state.icons, &state.sprite_url),
-        &state.order,
+        &order,
         own.settings_order.as_deref(),
         &own.settings_collapsed,
     );
@@ -7998,6 +8101,14 @@ fn builtin_settings() -> Vec<settings::SettingsItem> {
             .icon("plug")
             .permission(plugins::MANAGE_PERMISSION)
             .link("/plugins"),
+        settings::SettingsItem::new("backend.navigation", "Navigation", Vec::new())
+            .description("Arrange the top bar and Settings for everyone or for a role.")
+            .category(settings::category::SYSTEM)
+            .slot(laterite_core::arrange::slot::SYSTEM)
+            .order(11)
+            .icon("menu")
+            .permission(navigation::page::PERMISSION)
+            .link("/navigation"),
         settings::SettingsItem::new("backend.jobs", "Jobs", Vec::new())
             .description("Watch the queues and retry or drop failed jobs.")
             .category(settings::category::SYSTEM)
@@ -8795,6 +8906,9 @@ mod tests {
             default_avatar: None,
             nav: Arc::new(nav::NavTree::default()),
             nav_items: Arc::new(Vec::new()),
+            layouts: Arc::default(),
+            navigation_editor: true,
+            config_moves: Arc::default(),
             settings: Arc::new(Vec::new()),
             permissions: Arc::new(builtin_permissions()),
             trusted_proxies: Arc::new(Vec::new()),
