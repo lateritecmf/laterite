@@ -17,6 +17,11 @@ versions follow [Semantic Versioning](https://semver.org/) as Cargo reads it: be
   versioned; `backend.navigation_editor` locks it. Store: `laterite_admin::navigation`.
 - `backend.settings.groups` orders the settings groups; `user_role_codes` in the auth store.
 
+### Fixed
+
+- A SQLite database from 0.12 starts on 0.13: the migrations table gains its `run` and
+  `applied_at` columns; it failed with "no column named run".
+
 ## [0.13.3] - 2026-12-27
 
 ### Added

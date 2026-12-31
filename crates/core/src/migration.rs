@@ -419,9 +419,11 @@ async fn ensure_tracking_table(pool: &AnyPool, backend: DbBackend) -> CoreResult
     sqlx::query(&schema_sql(backend, &stmt))
         .execute(pool)
         .await?;
-    // A table made before runs were recorded gains the two columns.
+    // A table made before runs were recorded gains the two columns. The
+    // column is named with its table: SQLite reads a lone quoted name it
+    // cannot find as a string, so an unqualified probe never fails there.
     let probe = Query::select()
-        .column(LateriteMigrations::Run)
+        .column((LateriteMigrations::Table, LateriteMigrations::Run))
         .from(LateriteMigrations::Table)
         .limit(1)
         .to_owned();
@@ -744,6 +746,37 @@ mod tests {
             .await
             .unwrap()
             .is_empty());
+    }
+
+    #[tokio::test]
+    async fn a_tracking_table_from_before_runs_gains_its_columns() {
+        let pool = sqlite_pool().await;
+        let backend = DbBackend::Sqlite;
+        // The table as releases before runs were recorded made it.
+        let old = Table::create()
+            .table(LateriteMigrations::Table)
+            .col(
+                ColumnDef::new(LateriteMigrations::ModuleId)
+                    .string_len(255)
+                    .not_null(),
+            )
+            .col(
+                ColumnDef::new(LateriteMigrations::Name)
+                    .string_len(255)
+                    .not_null(),
+            )
+            .to_owned();
+        sqlx::query(&schema_sql(backend, &old))
+            .execute(&pool)
+            .await
+            .unwrap();
+        let set = MigrationSet::new("test.demo", vec![Box::new(CreateDemo)]);
+        run(&pool, backend, std::slice::from_ref(&set))
+            .await
+            .unwrap();
+        let rows = history(&pool, backend).await.unwrap();
+        assert_eq!(rows.len(), 1);
+        assert!(rows[0].run.is_some());
     }
 
     #[tokio::test]
