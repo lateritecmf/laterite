@@ -672,6 +672,9 @@ pub struct ScreenReg {
     /// The permission every route under this screen requires. Required, because
     /// an unguarded screen exposes whatever it serves to any signed-in operator.
     pub permission: String,
+    /// The [feature switch](crate::switches) the screen answers under: while
+    /// it is off, its menu entry is gone and its routes answer `404 Not Found`.
+    pub switch: Option<String>,
     /// The screen's routes.
     pub screen: Arc<dyn Screen>,
 }
@@ -688,6 +691,7 @@ impl ScreenReg {
             nav_label: None,
             menu: crate::nav::Placement::default(),
             permission: permission.into(),
+            switch: None,
             screen,
         }
     }
@@ -701,6 +705,13 @@ impl ScreenReg {
     /// Where the menu entry sits. See [`Placement`](crate::nav::Placement).
     pub fn menu(mut self, placement: crate::nav::Placement) -> Self {
         self.menu = placement;
+        self
+    }
+
+    /// Serves the screen only while the [feature switch](crate::switches)
+    /// `key` is on.
+    pub fn switch(mut self, key: impl Into<String>) -> Self {
+        self.switch = Some(key.into());
         self
     }
 }

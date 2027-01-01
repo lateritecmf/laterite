@@ -169,6 +169,9 @@ pub struct SettingsItem {
     /// Permission required to edit, enforced by middleware. `None` means any
     /// authenticated operator.
     pub permission: Option<String>,
+    /// The [feature switch](crate::switches) the item shows under: while it
+    /// is off, the item leaves Settings and its screen is not found.
+    pub switch: Option<String>,
     /// When set, the item links to this route (e.g. a resource list) instead of
     /// its settings form. Used to place list/form screens (like Administrators)
     /// in the settings menu rather than the main menu.
@@ -197,6 +200,9 @@ pub struct SettingsItem {
     #[serde(skip)]
     pub(crate) tab_counters:
         std::collections::HashMap<String, (crate::counter::CounterRef, Option<Text>)>,
+    /// Each tab's feature switch, by the tab's key.
+    #[serde(skip)]
+    pub(crate) tab_switches: std::collections::HashMap<String, String>,
 }
 
 /// One tab of a [`SettingsItem`] that holds several pages.
@@ -254,6 +260,7 @@ impl SettingsItem {
             order: 0,
             icon: None,
             permission: None,
+            switch: None,
             link: None,
             fields,
             route: None,
@@ -263,6 +270,7 @@ impl SettingsItem {
             counter: crate::counter::CounterRef::Inherit,
             counter_label: None,
             tab_counters: std::collections::HashMap::new(),
+            tab_switches: std::collections::HashMap::new(),
         }
     }
 
@@ -402,6 +410,13 @@ impl SettingsItem {
     /// The permission required to edit, enforced by middleware.
     pub fn permission(mut self, permission: impl Into<String>) -> Self {
         self.permission = Some(permission.into());
+        self
+    }
+
+    /// Shows the item only while the [feature switch](crate::switches) `key`
+    /// is on.
+    pub fn switch(mut self, key: impl Into<String>) -> Self {
+        self.switch = Some(key.into());
         self
     }
 
@@ -1333,6 +1348,7 @@ mod field_system_tests {
             order: 0,
             icon: None,
             permission: None,
+            switch: None,
             link: None,
             fields,
             route: None,
@@ -1342,6 +1358,7 @@ mod field_system_tests {
             counter: Default::default(),
             counter_label: None,
             tab_counters: Default::default(),
+            tab_switches: Default::default(),
         }
     }
 
@@ -1489,6 +1506,7 @@ mod tests {
             order: 10,
             icon: None,
             permission: None,
+            switch: None,
             link: None,
             fields: vec![
                 FormField::switch("log_events", "Log events"),
@@ -1502,6 +1520,7 @@ mod tests {
             counter: Default::default(),
             counter_label: None,
             tab_counters: Default::default(),
+            tab_switches: Default::default(),
         }
     }
 
@@ -1540,6 +1559,7 @@ mod tests {
                 order: 20,
                 icon: None,
                 permission: None,
+                switch: None,
                 link: None,
                 fields: vec![],
                 route: None,
@@ -1549,6 +1569,7 @@ mod tests {
                 counter: Default::default(),
                 counter_label: None,
                 tab_counters: Default::default(),
+                tab_switches: Default::default(),
             },
             SettingsItem {
                 code: "a".into(),
@@ -1562,6 +1583,7 @@ mod tests {
                 order: 10,
                 icon: None,
                 permission: None,
+                switch: None,
                 link: None,
                 fields: vec![],
                 route: None,
@@ -1571,6 +1593,7 @@ mod tests {
                 counter: Default::default(),
                 counter_label: None,
                 tab_counters: Default::default(),
+                tab_switches: Default::default(),
             },
             SettingsItem {
                 code: "l".into(),
@@ -1584,6 +1607,7 @@ mod tests {
                 order: 5,
                 icon: None,
                 permission: None,
+                switch: None,
                 link: None,
                 fields: vec![],
                 route: None,
@@ -1593,6 +1617,7 @@ mod tests {
                 counter: Default::default(),
                 counter_label: None,
                 tab_counters: Default::default(),
+                tab_switches: Default::default(),
             },
         ];
         let groups = sidebar_groups(

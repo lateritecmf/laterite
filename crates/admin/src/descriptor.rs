@@ -54,6 +54,9 @@ struct ResourceFile {
     /// Grants for create, update and delete beside `permission`.
     #[serde(default)]
     permissions: crate::ActionPermissions,
+    /// The feature switch the resource answers under.
+    #[serde(default)]
+    switch: Option<String>,
     /// The primary key column.
     #[serde(default = "default_id_field")]
     id_field: String,
@@ -240,6 +243,9 @@ pub fn from_yaml(yaml: &str, source: &str) -> Result<Resource, DescriptorError> 
         resource = resource.permission(permission);
     }
     resource.permissions = file.permissions;
+    if let Some(switch) = file.switch {
+        resource = resource.switch(switch);
+    }
     if let Some(mut form) = file.form {
         form.entity = file.entity;
         form.id_field = file.id_field;
@@ -332,6 +338,9 @@ pub(crate) struct SettingsFile {
     icon: Option<String>,
     #[serde(default)]
     permission: Option<String>,
+    /// The feature switch the screen shows under.
+    #[serde(default)]
+    switch: Option<String>,
     #[serde(default)]
     order: Option<i32>,
     #[serde(default)]
@@ -397,6 +406,9 @@ pub(crate) fn settings_from_file(
     }
     if let Some(permission) = file.permission {
         item = item.permission(permission);
+    }
+    if let Some(switch) = file.switch {
+        item = item.switch(switch);
     }
     if let Some(order) = file.order {
         item = item.order(order);

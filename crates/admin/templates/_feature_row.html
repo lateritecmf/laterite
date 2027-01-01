@@ -1,0 +1,12 @@
+<tr>
+  <td><strong>{{ s.label }}</strong> <span class="lat-help">{{ s.key }}</span>{% if !s.description.is_empty() %}<p class="lat-help">{{ s.description }}</p>{% endif %}</td>
+  <td>{% if s.on %}<span class="lat-status lat-status--on">{{ shell.t("On") }}</span>{% else %}<span class="lat-status lat-status--off">{{ shell.t("Off") }}</span>{% endif %}</td>
+  <td class="lat-table__actions">
+    <form method="post" action="{{ toggle_action }}" hx-post="{{ toggle_action }}" hx-target="closest tr" hx-swap="outerHTML">
+      {% include "_csrf.html" %}
+      <input type="hidden" name="key" value="{{ s.key }}">
+      <input type="hidden" name="on" value="{% if s.on %}0{% else %}1{% endif %}">
+      <button class="lat-btn lat-btn--secondary lat-btn--sm" type="submit" role="switch" aria-checked="{% if s.on %}true{% else %}false{% endif %}" aria-label="{{ s.label }}">{% if s.on %}{{ shell.t("Turn off") }}{% else %}{{ shell.t("Turn on") }}{% endif %}</button>
+    </form>
+  </td>
+</tr>

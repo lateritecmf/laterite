@@ -77,6 +77,9 @@ pub struct NavItem {
     /// The key of another entry under the same section: this one shows only
     /// while that entry's page, or its own, is open.
     pub visible_on: Option<String>,
+    /// The [feature switch](crate::switches) the entry shows under: while it
+    /// is off, the entry is out of the menu.
+    pub switch: Option<String>,
 }
 
 impl laterite_core::arrange::Arranged for NavNode {
@@ -111,6 +114,7 @@ impl NavItem {
             counter_label: None,
             kind: NavKind::Link,
             visible_on: None,
+            switch: None,
         }
     }
 
@@ -133,6 +137,7 @@ impl NavItem {
             counter_label: None,
             kind: NavKind::Link,
             visible_on: None,
+            switch: None,
         }
     }
 
@@ -178,6 +183,13 @@ impl NavItem {
     /// Sets the permission a user must hold to see the entry.
     pub fn permission(mut self, permission: impl Into<String>) -> Self {
         self.permission = Some(permission.into());
+        self
+    }
+
+    /// Shows the entry only while the [feature switch](crate::switches)
+    /// `key` is on.
+    pub fn switch(mut self, key: impl Into<String>) -> Self {
+        self.switch = Some(key.into());
         self
     }
 
@@ -576,11 +588,17 @@ impl NavTree {
         Ok(Self { top: arranged })
     }
 
-    /// The tree as one operator sees it: entries they may not open are gone,
-    /// and a section with nothing left beneath it and no page of its own goes
-    /// too.
-    pub(crate) fn visible(&self, allows: &dyn Fn(&str) -> bool) -> Vec<NavNode> {
-        let allowed = |item: &NavItem| item.permission.as_deref().is_none_or(allows);
+    /// The tree as one operator sees it: entries they may not open, and
+    /// entries under a feature switch that is off, are gone, and a section
+    /// with nothing left beneath it and no page of its own goes too.
+    pub(crate) fn visible(
+        &self,
+        allows: &dyn Fn(&str) -> bool,
+        switches: &crate::switches::Switches,
+    ) -> Vec<NavNode> {
+        let allowed = |item: &NavItem| {
+            item.permission.as_deref().is_none_or(allows) && switches.allows(item.switch.as_deref())
+        };
         self.top
             .iter()
             .filter_map(|node| {
@@ -595,6 +613,9 @@ impl NavTree {
                     return None;
                 }
                 if node.item.path.is_some() && !allowed(&node.item) {
+                    return None;
+                }
+                if !switches.allows(node.item.switch.as_deref()) {
                     return None;
                 }
                 Some(NavNode {
@@ -854,6 +875,7 @@ pub(crate) fn apply_moves(
                 .order(spec.order.unwrap_or(item.order));
             moved.icon = item.icon.clone();
             moved.permission = item.permission.clone();
+            moved.switch = item.switch.clone();
             moved.counter = item.counter.clone();
             moved.counter_label = item.counter_label.clone();
             moved.under = section;
@@ -927,9 +949,13 @@ fn into_settings(
     if let Some(permission) = item.permission.clone() {
         moved = moved.permission(permission);
     }
+    moved.switch = item.switch.clone();
     moved.counter = item.counter.clone();
     moved.counter_label = item.counter_label.clone();
     for entry in entries {
+        if let Some(switch) = &entry.switch {
+            moved.tab_switches.insert(entry.key.clone(), switch.clone());
+        }
         if !entry.counter.is_inherit() || entry.counter_label.is_some() {
             moved.tab_counters.insert(
                 entry.key.clone(),
@@ -968,6 +994,7 @@ fn into_menu(
                 .order(order.unwrap_or(item.order));
             section.icon = item.icon.clone();
             section.permission = item.permission.clone();
+            section.switch = item.switch.clone();
             section.counter = item.counter.clone();
             section.counter_label = item.counter_label.clone();
             if !item.description.source().is_empty() {
@@ -978,8 +1005,10 @@ fn into_menu(
         }
     };
     let mut tab_counters = item.tab_counters;
+    let mut tab_switches = item.tab_switches;
     for tab in item.tabs {
         let counter = tab_counters.remove(&tab.key);
+        let switch = tab_switches.remove(&tab.key);
         let mut entry = NavItem::new(tab.key, tab.label, tab.link)
             .under(parent.clone())
             .order(tab.order);
@@ -989,6 +1018,7 @@ fn into_menu(
         }
         entry.icon = tab.icon;
         entry.permission = tab.permission;
+        entry.switch = switch;
         items.push(entry);
     }
 }
@@ -1112,7 +1142,7 @@ mod tests {
     #[test]
     fn an_operators_order_moves_tabs_but_never_the_ends() {
         let tree = NavTree::build(items(), "/admin").unwrap();
-        let mut visible = tree.visible(&|_| true);
+        let mut visible = tree.visible(&|_| true, &crate::switches::Switches::all_on());
         apply_order(&mut visible, "settings,acme.shop,gone,dashboard");
         let keys: Vec<&str> = visible.iter().map(|n| n.item.key.as_str()).collect();
         assert_eq!(keys, ["dashboard", "acme.shop", "content", "settings"]);
@@ -1138,20 +1168,53 @@ mod tests {
     #[test]
     fn an_operator_sees_only_what_they_may_open() {
         let tree = NavTree::build(items(), "/admin").unwrap();
-        let visible = tree.visible(&|code| code == "acme.posts");
+        let visible = tree.visible(
+            &|code| code == "acme.posts",
+            &crate::switches::Switches::all_on(),
+        );
         let keys: Vec<&str> = visible.iter().map(|n| n.item.key.as_str()).collect();
         assert_eq!(keys, ["dashboard", "content", "settings"], "no shop");
         assert_eq!(visible[1].children.len(), 1, "only posts under content");
         assert_eq!(tab_path(&visible[1]), Some("/admin/posts"));
-        let none = tree.visible(&|_| false);
+        let none = tree.visible(&|_| false, &crate::switches::Switches::all_on());
         let keys: Vec<&str> = none.iter().map(|n| n.item.key.as_str()).collect();
         assert_eq!(keys, ["dashboard", "settings"], "an empty section goes");
     }
 
     #[test]
+    fn an_entry_under_a_switch_that_is_off_is_gone() {
+        let mut switched = items();
+        switched.push(
+            NavItem::new("acme.tags", "Tags", "/tags")
+                .under("content")
+                .switch("acme.blog.tags"),
+        );
+        switched.push(NavItem::new("acme.help", "Help", "/help").switch("acme.blog.help"));
+        let tree = NavTree::build(switched, "/admin").unwrap();
+        let keys = |nodes: &[NavNode]| -> Vec<String> {
+            nodes
+                .iter()
+                .flat_map(|n| {
+                    std::iter::once(&n.item.key).chain(n.children.iter().map(|c| &c.item.key))
+                })
+                .cloned()
+                .collect()
+        };
+        let on = keys(&tree.visible(&|_| true, &crate::switches::Switches::all_on()));
+        assert!(on.contains(&"acme.tags".to_string()) && on.contains(&"acme.help".to_string()));
+        let off = crate::switches::Switches::all_on()
+            .with_state("acme.blog.tags", false)
+            .with_state("acme.blog.help", false);
+        let left = keys(&tree.visible(&|_| true, &off));
+        assert!(!left.contains(&"acme.tags".to_string()));
+        assert!(!left.contains(&"acme.help".to_string()));
+        assert!(left.contains(&"acme.posts".to_string()));
+    }
+
+    #[test]
     fn the_active_tab_is_the_longest_match() {
         let tree = NavTree::build(items(), "/admin").unwrap();
-        let visible = tree.visible(&|_| true);
+        let visible = tree.visible(&|_| true, &crate::switches::Switches::all_on());
         let at = |path: &str| active_top(&visible, "/admin", path).map(|n| n.item.key.clone());
         assert_eq!(at("/admin/posts/3/edit").as_deref(), Some("content"));
         assert_eq!(at("/admin/shop").as_deref(), Some("acme.shop"));

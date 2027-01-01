@@ -1,5 +1,5 @@
 //! What a plugin's `plugin.yaml` adds to the admin panel: its permissions,
-//! its menu entries and its settings screens.
+//! its menu entries, its settings screens and its feature switches.
 //!
 //! ```yaml
 //! permissions:
@@ -19,6 +19,10 @@
 //!     permission: acme.blog.manage
 //!     fields:
 //!       posts_per_page: { type: number }
+//! switches:
+//!   acme.blog.comments:
+//!     label: Comments
+//!     description: Readers comment on posts.
 //! ```
 //!
 //! Every YAML file at the top of the plugin's `descriptors/` folder is a
@@ -35,6 +39,7 @@ use serde::Deserialize;
 
 use crate::nav::NavItem;
 use crate::settings::SettingsItem;
+use crate::switches::{SwitchEntry, SwitchReg};
 use crate::{AdminRegistry, Permission};
 
 /// One permission as the manifest writes it, under its code.
@@ -117,7 +122,8 @@ pub fn register(module: &dyn laterite_core::Module, registry: &mut Registry) {
 }
 
 /// The text a manifest shows an operator: the plugin's name and description,
-/// and every label its permissions, menu entries and settings screens carry.
+/// and every label its permissions, menu entries, settings screens and
+/// feature switches carry.
 /// `lat i18n extract` collects these, so they are translated like the rest.
 pub fn sources(manifest: &Manifest) -> Result<Vec<String>, String> {
     let id = manifest.id();
@@ -137,14 +143,18 @@ pub fn sources(manifest: &Manifest) -> Result<Vec<String>, String> {
     for item in registry.items::<SettingsItem>() {
         all.extend(laterite_core::collect_sources(item));
     }
+    for item in registry.items::<SwitchReg>() {
+        all.push(item.label.source().to_string());
+        all.extend(item.description.iter().map(|d| d.source().to_string()));
+    }
     Ok(all)
 }
 
 /// Adds what `manifest` declares to the registry, on behalf of `plugin`.
 ///
 /// Refuses a manifest written for another plugin, an entry that does not
-/// read, and a permission, menu key or settings code something has already
-/// registered.
+/// read, and a permission, menu key, settings code or switch key something
+/// has already registered.
 pub(crate) fn contribute(
     manifest: &Manifest,
     plugin: ModuleId,
@@ -217,6 +227,20 @@ pub(crate) fn contribute(
         registry.add_settings(item);
     }
 
+    for (key, fields) in entries("switches", &manifest.switches) {
+        let entry: SwitchEntry =
+            serde_json::from_value(fields.into()).map_err(|e| wrong("switches", &key, e))?;
+        if let Some(by) = registry
+            .contributions::<SwitchReg>()
+            .iter()
+            .find(|c| c.item.key == key)
+            .map(|c| c.owner)
+        {
+            return Err(taken("feature switch", &key, by, plugin));
+        }
+        registry.add_switch(entry.into_reg(key, Text::new(manifest.name.clone())));
+    }
+
     // Every descriptor at the top of `descriptors/` is a resource. One whose
     // name starts with an underscore, or that sits in a folder there, is left
     // for the plugin's code to read.
@@ -262,7 +286,9 @@ mod tests {
         roles: [editor]\n  acme.blog.publish: { label: Publish, group: Publishing, order: 2 }\n\
         navigation:\n  acme.blog:\n    label: Blog\n    icon: newspaper\n    path: /posts\n    \
         permission: acme.blog.manage\nsettings:\n  acme.blog:\n    label: Blog\n    \
-        permission: acme.blog.manage\n    fields:\n      tagline: {}\n      per_page: { type: number }\n";
+        permission: acme.blog.manage\n    fields:\n      tagline: {}\n      per_page: { type: number }\n\
+        switches:\n  acme.blog.comments:\n    label: Comments\n    description: Readers comment.\n  \
+        acme.blog.drafts: { label: Drafts, default: false }\n";
 
     #[test]
     fn a_manifest_adds_its_permissions_menu_and_settings() {
@@ -285,12 +311,24 @@ mod tests {
             ["tagline", "per_page"],
             "fields keep the file's order"
         );
+        let switches = registry.items::<SwitchReg>();
+        assert_eq!(switches.len(), 2);
+        assert_eq!(switches[0].key, "acme.blog.comments");
+        assert!(switches[0].default && !switches[1].default);
+        assert_eq!(switches[0].group.as_ref().map(Text::source), Some("Blog"));
     }
 
     #[test]
     fn a_manifest_gives_its_text_for_translation() {
         let said = sources(&manifest(SECTIONS)).unwrap();
-        for text in ["Blog", "Manage the blog", "Publish", "Publishing"] {
+        for text in [
+            "Blog",
+            "Manage the blog",
+            "Publish",
+            "Publishing",
+            "Comments",
+            "Readers comment.",
+        ] {
             assert!(said.iter().any(|s| s == text), "{text} in {said:?}");
         }
     }

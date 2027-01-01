@@ -3,7 +3,7 @@
 //!
 //! `plugin.yaml` sits beside a plugin's `Cargo.toml` and says what the plugin
 //! is: its code, its name, who wrote it, what it needs, and the permissions,
-//! menu entries and settings screens it declares. `updates/version.yaml`
+//! menu entries, settings screens and feature switches it declares. `updates/version.yaml`
 //! lists its versions. A one-line build script embeds both, with the
 //! plugin's descriptors, and stops the build when the plugin departs from
 //! the layout every plugin shares:
@@ -77,6 +77,10 @@ pub struct Manifest {
     /// The settings screens it declares, as written, by code.
     #[serde(default)]
     pub settings: serde_json::Value,
+    /// The feature switches it declares, as written, by key. Each key starts
+    /// with the plugin's code (`acme.blog.comments`).
+    #[serde(default)]
+    pub switches: serde_json::Value,
     /// The version of the crate the manifest was compiled into.
     #[serde(skip)]
     pub version: String,
@@ -259,9 +263,21 @@ impl Manifest {
             ("permissions", &manifest.permissions),
             ("navigation", &manifest.navigation),
             ("settings", &manifest.settings),
+            ("switches", &manifest.switches),
         ] {
             if !(value.is_null() || value.is_object()) {
                 return Err(format!("`{section}` is not a map"));
+            }
+        }
+        if let Some(switches) = manifest.switches.as_object() {
+            let prefix = format!("{}.", manifest.code);
+            if let Some(key) = switches.keys().find(|k| {
+                k.strip_prefix(&prefix)
+                    .is_none_or(|rest| rest.is_empty() || rest.contains(char::is_whitespace))
+            }) {
+                return Err(format!(
+                    "`switches.{key}` does not start with the plugin's code `{prefix}`"
+                ));
             }
         }
         let caps = |names: &[String]| -> &'static [Capability] {
@@ -438,6 +454,12 @@ mod tests {
         assert!(parse(own).contains("the plugin itself"));
         let list = "code: acme.blog\nname: Blog\npermissions: [a]\n";
         assert!(parse(list).contains("`permissions` is not a map"));
+        let stray = "code: acme.blog\nname: Blog\nswitches:\n  acme.shop.tax: { label: Tax }\n";
+        assert!(parse(stray).contains(
+            "`switches.acme.shop.tax` does not start with the plugin's code `acme.blog.`"
+        ));
+        let own = "code: acme.blog\nname: Blog\nswitches:\n  acme.blog.comments: { label: C }\n";
+        assert!(Manifest::parse(own, "1.0.0").unwrap().switches.is_object());
     }
 
     const HISTORY: &str = "0.1.0: First version.\n0.2.0:\n  note: Added categories.\n  \

@@ -16,6 +16,8 @@ versions follow [Semantic Versioning](https://semver.org/) as Cargo reads it: be
 - A Navigation page under Settings arranges the menus for everyone or for a role,
   versioned, with each entry's opens; `backend.navigation_editor` locks it.
 - `backend.settings.groups` orders the settings groups; `user_role_codes` in the auth store.
+- Feature switches: `switches:` in `plugin.yaml` and `switch:` on a menu entry, settings screen,
+  resource or screen, turned on and off in Settings > Features; `switches::is_on` reads one.
 
 ### Fixed
 

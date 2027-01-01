@@ -94,6 +94,8 @@ pub(crate) struct RecordSource {
     /// The resource's path under the admin mount.
     pub base_path: String,
     pub permission: Option<String>,
+    /// The resource's feature switch.
+    pub switch: Option<String>,
 }
 
 /// One thing the palette found.
@@ -134,7 +136,8 @@ pub(crate) async fn find(
     let q = &q.chars().take(MAX_QUERY).collect::<String>().to_lowercase();
     let mut hits = Vec::new();
     let allows = |code: &str| user.permissions.allows(code);
-    for node in state.nav.visible(&allows) {
+    let switched = state.switches().await;
+    for node in state.nav.visible(&allows, &switched) {
         let section = shell.tt(&node.item.label);
         if let Some(path) = nav::tab_path(&node) {
             if matches(&section, q) {
@@ -161,7 +164,10 @@ pub(crate) async fn find(
         }
     }
     for item in state.settings.iter() {
-        if item.per_operator || !item.permission.as_deref().is_none_or(allows) {
+        if item.per_operator
+            || !item.permission.as_deref().is_none_or(allows)
+            || !switched.allows(item.switch.as_deref())
+        {
             continue;
         }
         let label = shell.tt(&item.label);
@@ -178,7 +184,9 @@ pub(crate) async fn find(
         return hits;
     }
     for source in state.palette.iter() {
-        if !source.permission.as_deref().is_none_or(allows) {
+        if !source.permission.as_deref().is_none_or(allows)
+            || !switched.allows(source.switch.as_deref())
+        {
             continue;
         }
         let Some(reg) = state.pickers.get(&source.source) else {

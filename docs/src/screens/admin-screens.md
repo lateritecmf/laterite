@@ -40,6 +40,7 @@ fn register(&self, registry: &mut Registry) {
 --- | ---
 `new(path, permission, screen)` | `path` sits under the module's identity: `acme.places` at `/import` serves `/admin/acme/places/import`. `permission` is required and enforced before the handler runs.
 `.in_menu(label)` | Adds it to the main menu. Without it the screen still mounts, reached by link.
+`.switch(key)` | Serves it only while that [feature switch](../plugins/manifest.md#declare-feature-switches) is on; off, its pages answer `404`.
 
 The screen runs behind the session, CSRF protection and the error pages.
 

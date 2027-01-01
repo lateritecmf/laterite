@@ -1036,6 +1036,27 @@ impl Bootstrap {
         let nav = contributions.take::<crate::nav::NavItem>();
         let resource_hooks = contributions.take::<crate::ResourceHook>();
         let nav_hooks = contributions.take::<crate::nav::NavHook>();
+        // A feature switch's key starts with the code of the module declaring
+        // it, and the Features screen lists it under the module's name.
+        let mut switches = Vec::new();
+        for (owner, mut switch) in contributions.take_owned::<crate::switches::SwitchReg>() {
+            if !switch.key.starts_with(&format!("{owner}.")) {
+                anyhow::bail!(
+                    "module {owner}: the feature switch `{}` does not start with its code `{owner}.`",
+                    switch.key
+                );
+            }
+            if switch.group.is_none() {
+                let name = active
+                    .iter()
+                    .find(|m| m.id() == owner)
+                    .map(|m| m.about().name)
+                    .filter(|n| !n.is_empty())
+                    .unwrap_or_else(|| owner.to_string());
+                switch.group = Some(laterite_core::Text::dynamic(name));
+            }
+            switches.push(switch);
+        }
         let widgets = contributions.take::<crate::widget::WidgetReg>();
         let skins = contributions.take::<crate::skin::Skin>();
         let assets = contributions.take::<crate::AssetReg>();
@@ -1216,6 +1237,7 @@ impl Bootstrap {
                 nav,
                 resource_hooks,
                 nav_hooks,
+                switches,
                 widgets,
                 skins,
                 assets,

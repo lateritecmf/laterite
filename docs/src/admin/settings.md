@@ -83,6 +83,7 @@ Key | Default | Meaning
 `category` | the band's name | Groups items in the index, in order of first appearance. An item without one is under Miscellaneous.
 `icon` | a generic glyph | An [icon](../reference/icons.md). An unknown name stops the boot.
 `permission` | any operator | Hides the item from operators without the grant.
+`switch` | none | A [feature switch](../plugins/manifest.md#declare-feature-switches): while it is off, the item is left out and its page answers `404`.
 `order`, `slot` | `0`, `application` | Sort within the band; the band (`laterite_core::arrange::slot`).
 `per_operator` | `false` | A value kept per operator; see below.
 `confirm_leave` | `true` | Ask before leaving with changes unsaved.

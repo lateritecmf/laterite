@@ -73,6 +73,7 @@ pub mod source;
 mod sql;
 pub mod statics;
 pub mod surface;
+pub mod switches;
 pub mod ui;
 mod upload;
 mod users;
@@ -162,6 +163,8 @@ pub trait AdminRegistry {
     fn add_static_renderer(&mut self, renderer: std::sync::Arc<dyn statics::StaticRenderer>);
     /// Adds a menu entry or section. See [`nav::NavItem`].
     fn add_nav(&mut self, item: nav::NavItem);
+    /// Declares a feature switch. See [`switches::SwitchReg`].
+    fn add_switch(&mut self, switch: switches::SwitchReg);
     /// Changes another module's resource before it mounts. See [`ResourceHook`].
     fn add_resource_hook(&mut self, hook: ResourceHook);
     /// Changes or removes another module's menu entry. See [`nav::NavHook`].
@@ -239,6 +242,9 @@ impl AdminRegistry for laterite_core::Registry {
     }
     fn add_nav(&mut self, item: nav::NavItem) {
         self.add(item);
+    }
+    fn add_switch(&mut self, switch: switches::SwitchReg) {
+        self.add(switch);
     }
     fn add_resource_hook(&mut self, hook: ResourceHook) {
         self.add(hook);
@@ -367,6 +373,8 @@ pub(crate) struct AdminState {
     /// marks as the configuration's.
     config_moves: Arc<std::collections::BTreeMap<String, laterite_core::arrange::Move>>,
     settings: Arc<Vec<settings::SettingsItem>>,
+    /// The feature switches every module declared. See [`switches`].
+    pub(crate) switch_regs: Arc<Vec<switches::SwitchReg>>,
     permissions: Arc<Vec<Permission>>,
     /// The URL path the panel is mounted under, without a trailing slash (e.g.
     /// `/admin`). Every route, redirect and link is built from it, so one config
@@ -506,6 +514,7 @@ impl AdminState {
             navigation_editor: true,
             config_moves: Arc::default(),
             settings: Arc::new(Vec::new()),
+            switch_regs: Arc::new(Vec::new()),
             permissions: Arc::new(builtin_permissions()),
             trusted_proxies: Arc::new(Vec::new()),
             icons: Arc::new(laterite_core::icons::IconSet::new()),
@@ -585,6 +594,11 @@ impl AdminState {
             )
             .await
             .unwrap_or_default()
+    }
+
+    /// Every feature switch's state, through the cache.
+    pub(crate) async fn switches(&self) -> switches::Switches {
+        switches::cached(&self.cache, &self.db).await
     }
 
     /// The settings store, writing through the cache.
@@ -1521,6 +1535,7 @@ fn resolve_nav_context(
     items: &[settings::SettingsItem],
     admin_path: &str,
     perms: &PermissionSet,
+    switches: &switches::Switches,
     own_order: Option<&str>,
     path: &str,
     tr: &Translator,
@@ -1533,13 +1548,13 @@ fn resolve_nav_context(
     Vec<settings::CategoryView>,
     Option<String>,
 ) {
-    let mut visible_nav = nav.visible(&|code| perms.allows(code));
+    let mut visible_nav = nav.visible(&|code| perms.allows(code), switches);
     if let Some(order) = own_order {
         nav::apply_order(&mut visible_nav, order);
     }
     let own_sequence = own_settings_order.map(laterite_core::arrange::parse_sequence);
     // A per-operator item lives on the Preferences page, not in Settings.
-    let visible: Vec<settings::SettingsItem> = visible_settings(items, perms)
+    let visible: Vec<settings::SettingsItem> = visible_settings(items, perms, switches)
         .into_iter()
         .filter(|i| !i.per_operator)
         .collect();
@@ -1750,6 +1765,9 @@ pub struct Resource {
     /// What a caller of abilities may do with the records. See
     /// [`Resource::abilities`].
     pub abilities: records::RecordAbilities,
+    /// The [feature switch](switches) the resource answers under: while it is
+    /// off, its menu entry is gone and its routes answer `404 Not Found`.
+    pub switch: Option<String>,
 }
 
 /// The grants a resource's writes ask for, each in addition to the resource's
@@ -2071,6 +2089,7 @@ impl Resource {
             soft_delete: false,
             preview: None,
             abilities: records::RecordAbilities::default(),
+            switch: None,
         }
     }
 
@@ -2145,6 +2164,13 @@ impl Resource {
     /// The permission gating every route this resource mounts.
     pub fn permission(mut self, permission: impl Into<String>) -> Self {
         self.permission = Some(permission.into());
+        self
+    }
+
+    /// Serves the resource only while the [feature switch](switches) `key` is
+    /// on.
+    pub fn switch(mut self, key: impl Into<String>) -> Self {
+        self.switch = Some(key.into());
         self
     }
 
@@ -2256,6 +2282,11 @@ fn builtin_permissions() -> Vec<Permission> {
             "Backend",
         ),
         Permission::new(plugins::MANAGE_PERMISSION, "Manage plugins", "Backend"),
+        Permission::new(
+            switches::PERMISSION,
+            "Turn plugin features on and off",
+            "Backend",
+        ),
         Permission::new(
             navigation::page::PERMISSION,
             "Arrange the menus for everyone and for each role",
@@ -2425,6 +2456,8 @@ pub struct Contributions {
     /// Changes to other modules' menu entries, applied before the menu is
     /// built. See [`nav::NavHook`].
     pub nav_hooks: Vec<nav::NavHook>,
+    /// Feature switches, listed on the Features screen. See [`switches`].
+    pub switches: Vec<switches::SwitchReg>,
     /// Dashboard widgets a module contributes. See [`widget::Widget`].
     pub widgets: Vec<widget::WidgetReg>,
     /// Skins a module offers, beyond the two built in. See [`skin::Skin`].
@@ -2484,6 +2517,7 @@ pub fn router(
         nav: app_nav,
         resource_hooks,
         nav_hooks,
+        switches: app_switches,
         plugin_defined,
     } = contributions;
     // The admin's own screen and route beside the application's: the media
@@ -2600,6 +2634,13 @@ pub fn router(
         }
     }
     settings.extend(app_settings);
+    // Feature switches: each key starts with a module's code, and the
+    // Features screen lists them while any is declared.
+    switches::check(&app_switches).unwrap_or_else(|e| panic!("{e}"));
+    switches::declare(&app_switches);
+    if !app_switches.is_empty() {
+        settings.push(switches::settings_item());
+    }
     // The framework's own listeners run before the modules', so a contributed
     // one can see what they decided.
     let mut app_listeners = app_listeners;
@@ -2680,6 +2721,7 @@ pub fn router(
         .order(resource.menu.order);
         item.icon = resource.menu.icon.clone();
         item.permission = resource.permission.clone();
+        item.switch = resource.switch.clone();
         item.under = resource.menu.under.clone();
         item.after = resource.menu.after.clone();
         item.before = resource.menu.before.clone();
@@ -2704,6 +2746,7 @@ pub fn router(
         .permission(reg.permission.clone())
         .slot(reg.menu.slot)
         .order(reg.menu.order);
+        item.switch = reg.switch.clone();
         item.icon = reg.menu.icon.clone();
         item.under = reg.menu.under.clone();
         item.after = reg.menu.after.clone();
@@ -2738,6 +2781,38 @@ pub fn router(
     // Entries a module placed in Settings, then a deployment's moves.
     nav::settle(&mut nav_items, &mut settings);
     nav::apply_moves(&mut nav_items, &mut settings, &config.menu);
+    // Every `switch:` names a declared switch.
+    {
+        let named = nav_items
+            .iter()
+            .filter_map(|i| {
+                i.switch
+                    .clone()
+                    .map(|k| (format!("menu entry `{}`", i.key), k))
+            })
+            .chain(settings.iter().flat_map(|i| {
+                let own = i
+                    .switch
+                    .clone()
+                    .map(|k| (format!("settings item `{}`", i.code), k));
+                let tabs = i
+                    .tab_switches
+                    .iter()
+                    .map(|(tab, k)| (format!("settings tab `{tab}`"), k.clone()));
+                own.into_iter().chain(tabs).collect::<Vec<_>>()
+            }))
+            .chain(app_resources.iter().filter_map(|r| {
+                r.switch
+                    .clone()
+                    .map(|k| (format!("admin resource `{}`", r.base_path), k))
+            }))
+            .chain(app_screens.iter().filter_map(|r| {
+                r.switch
+                    .clone()
+                    .map(|k| (format!("screen `{}`", r.base_path), k))
+            }));
+        switches::check_named(&app_switches, named).unwrap_or_else(|e| panic!("{e}"));
+    }
     // Counters, and every name an entry or a settings item gives one.
     let mut counters = counter::CounterRegistry::new();
     for reg in app_counters {
@@ -2810,6 +2885,7 @@ pub fn router(
                 source: source.clone(),
                 base_path: r.base_path.clone(),
                 permission: r.permission.clone(),
+                switch: r.switch.clone(),
             })
         })
         .collect();
@@ -3257,6 +3333,7 @@ pub fn router(
         navigation_editor: config.navigation_editor,
         config_moves: Arc::new(config.menu.clone()),
         settings: settings.clone(),
+        switch_regs: Arc::new(app_switches),
         permissions: Arc::new(permissions),
         admin_path: Arc::from(admin_path.as_str()),
         secure_cookie: config.secure_cookie,
@@ -3548,11 +3625,15 @@ pub fn router(
             link.permission.clone(),
             form::FormHandle::new(state.db.clone(), state.cache.clone(), prepared.clone()),
         );
-        protected = protected.merge(guard_with_permission(
+        let mut pages = guard_with_permission(
             Router::new()
                 .nest_service(&base, routes::ResourceFeature::mount(&feature, &ctx, &info)),
             &link.permission,
-        ));
+        );
+        if let Some(switch) = &resource.switch {
+            pages = guard_with_switch(pages, switch);
+        }
+        protected = protected.merge(pages);
     }
     // The import job's handler, now that the forms and the private disk exist;
     // a run pushed in any mode comes back here.
@@ -3635,10 +3716,14 @@ pub fn router(
         .with_media_uses(media_uses.clone())
         .with_records(record_kinds.clone())
         .with_surfaces(mounted.clone());
-        protected = protected.merge(guard_with_permission(
+        let mut screen = guard_with_permission(
             Router::new().nest_service(&base, reg.screen.mount(&ctx)),
             &reg.permission,
-        ));
+        );
+        if let Some(switch) = &reg.switch {
+            screen = guard_with_switch(screen, switch);
+        }
+        protected = protected.merge(screen);
         // Private files serve beside the library, behind the session alone:
         // the route decides file by file who may open one.
         if reg.base_path == medialib::SCREEN_PATH {
@@ -3722,6 +3807,16 @@ pub fn router(
             .route(&format!("{admin_path}/plugins/data"), post(plugins::data)),
         plugins::MANAGE_PERMISSION,
     ));
+    // The Features screen turns each declared feature switch on and off.
+    if !state.switch_regs.is_empty() {
+        protected = protected.merge(guard_with_permission(
+            Router::new().route(
+                &format!("{admin_path}{}", switches::PATH),
+                get(switches::index).post(switches::toggle),
+            ),
+            switches::PERMISSION,
+        ));
+    }
     // The Navigation page arranges the menus for everyone and for each role.
     protected = protected.merge(guard_with_permission(
         Router::new()
@@ -3978,7 +4073,8 @@ pub fn router(
                       Extension(session): Extension<session::SessionHandle>| {
                     let code = reset_code.clone();
                     async move {
-                        let items = visible_settings(&state.settings, &user.permissions);
+                        let switched = state.switches().await;
+                        let items = visible_settings(&state.settings, &user.permissions, &switched);
                         match items.iter().find(|i| i.code == code && i.link.is_none()) {
                             Some(item) => settings::reset(&state, item, &session, &user).await,
                             None => not_found(),
@@ -3998,7 +4094,9 @@ pub fn router(
                           Path(field): Path<String>| {
                         let code = reveal_code.clone();
                         async move {
-                            let items = visible_settings(&state.settings, &user.permissions);
+                            let switched = state.switches().await;
+                            let items =
+                                visible_settings(&state.settings, &user.permissions, &switched);
                             match items.iter().find(|i| i.code == code && i.link.is_none()) {
                                 Some(item) => settings::reveal(&state, item, &field, &user).await,
                                 None => not_found(),
@@ -6041,7 +6139,29 @@ fn mount_resource(
     if let Some(permission) = &resource.permission {
         router = guard_with_permission(router, permission);
     }
+    // And on its feature switch, which answers first.
+    if let Some(switch) = &resource.switch {
+        router = guard_with_switch(router, switch);
+    }
     (router, prepared_form, deletes)
+}
+
+/// Wraps every route currently in `router` in a feature switch guard: while
+/// the switch `key` is off, each answers `404 Not Found`. The auth guard
+/// reads the switches once per request and injects them.
+fn guard_with_switch(router: Router<AdminState>, key: &str) -> Router<AdminState> {
+    let key: Arc<str> = Arc::from(key);
+    router.route_layer(middleware::from_fn(
+        move |switches: Option<Extension<switches::Switches>>, req: Request, next: Next| {
+            let key = key.clone();
+            async move {
+                match switches {
+                    Some(Extension(switches)) if !switches.is_on(&key) => not_found(),
+                    _ => next.run(req).await,
+                }
+            }
+        },
+    ))
 }
 
 /// Wraps every route currently in `router` in a permission guard: the auth guard
@@ -6315,11 +6435,14 @@ async fn require_auth(
     let stored = stored_layout(&state, user.user.id).await;
     let order = layered_order(&state, &stored);
     let (own_nav, own_settings) = own_tree(&state, &own, &stored, &order);
+    // Every feature switch, read once for the menus and the routes' guards.
+    let switched = state.switches().await;
     let (visible_nav, sidebar, active_nav) = resolve_nav_context(
         &own_nav,
         &own_settings,
         &state.admin_path,
         &user.permissions,
+        &switched,
         own.nav_order.as_deref(),
         &path,
         &i18n,
@@ -6332,6 +6455,7 @@ async fn require_auth(
         &own_settings,
         &state.admin_path,
         &user.permissions,
+        &switched,
         &path,
         &i18n,
     );
@@ -6362,10 +6486,11 @@ async fn require_auth(
         }
     }
     let badges = if safe && !fragment && !state.counters.is_empty() {
-        let seen: Vec<settings::SettingsItem> = visible_settings(&own_settings, &user.permissions)
-            .into_iter()
-            .filter(|i| !i.per_operator)
-            .collect();
+        let seen: Vec<settings::SettingsItem> =
+            visible_settings(&own_settings, &user.permissions, &switched)
+                .into_iter()
+                .filter(|i| !i.per_operator)
+                .collect();
         counter::badges(
             &state.counters,
             &visible_nav,
@@ -6445,6 +6570,7 @@ async fn require_auth(
     let viewer_of = user.clone();
     request.extensions_mut().insert(user);
     request.extensions_mut().insert(shell);
+    request.extensions_mut().insert(switched);
     request.extensions_mut().insert(handle.clone());
     // Present only when the token check was deferred to an upload extractor.
     if let Some(pending) = &deferred {
@@ -7208,11 +7334,28 @@ async fn dashboard(
 }
 
 /// Whether an operator may see a settings item: items with no permission are
-/// public, otherwise the operator must hold the item's permission.
-fn operator_can_see(item: &settings::SettingsItem, perms: &PermissionSet) -> bool {
+/// public, otherwise the operator must hold the item's permission; and an item
+/// under a feature switch shows while the switch is on.
+fn operator_can_see(
+    item: &settings::SettingsItem,
+    perms: &PermissionSet,
+    switches: &switches::Switches,
+) -> bool {
     let allowed = |p: &Option<String>| p.as_deref().is_none_or(|p| perms.allows(p));
     allowed(&item.permission)
-        && (item.tabs.is_empty() || item.tabs.iter().any(|t| allowed(&t.permission)))
+        && switches.allows(item.switch.as_deref())
+        && (item.tabs.is_empty() || item.tabs.iter().any(|t| tab_open(item, t, perms, switches)))
+}
+
+/// Whether an operator may open one tab of a settings item.
+fn tab_open(
+    item: &settings::SettingsItem,
+    tab: &settings::SettingsTab,
+    perms: &PermissionSet,
+    switches: &switches::Switches,
+) -> bool {
+    tab.permission.as_deref().is_none_or(|p| perms.allows(p))
+        && switches.allows(item.tab_switches.get(&tab.key).map(String::as_str))
 }
 
 /// The settings items this operator may see, in registry order. Both the index
@@ -7221,19 +7364,21 @@ fn operator_can_see(item: &settings::SettingsItem, perms: &PermissionSet) -> boo
 fn visible_settings(
     items: &[settings::SettingsItem],
     perms: &PermissionSet,
+    switches: &switches::Switches,
 ) -> Vec<settings::SettingsItem> {
     items
         .iter()
-        .filter(|item| operator_can_see(item, perms))
+        .filter(|item| operator_can_see(item, perms, switches))
         .cloned()
         .map(|mut item| {
             // An item of tabs leads to the first tab this operator may open.
-            if let Some(tab) = item
+            if let Some(link) = item
                 .tabs
                 .iter()
-                .find(|t| t.permission.as_deref().is_none_or(|p| perms.allows(p)))
+                .find(|t| tab_open(&item, t, perms, switches))
+                .map(|t| t.link.clone())
             {
-                item.link = Some(tab.link.clone());
+                item.link = Some(link);
             }
             item
         })
@@ -7251,8 +7396,9 @@ async fn settings_edit(
     code: String,
 ) -> Response {
     // Filter first, so an operator cannot open a settings form they lack the
-    // permission to see.
-    let items = visible_settings(&state.settings, &user.permissions);
+    // permission to see, or one under a feature switch that is off.
+    let switched = state.switches().await;
+    let items = visible_settings(&state.settings, &user.permissions, &switched);
     match items
         .iter()
         .find(|item| item.code == code && item.link.is_none())
@@ -7270,7 +7416,8 @@ async fn settings_update(
     code: String,
     data: HashMap<String, String>,
 ) -> Response {
-    let items = visible_settings(&state.settings, &user.permissions);
+    let switched = state.switches().await;
+    let items = visible_settings(&state.settings, &user.permissions, &switched);
     match items
         .iter()
         .find(|item| item.code == code && item.link.is_none())
@@ -7288,15 +7435,17 @@ async fn preferences_form(
     jar: CookieJar,
 ) -> Response {
     let account = account_security(&state, &user, &shell, &jar).await;
-    let items: Vec<PreferenceLink> = visible_settings(&state.settings, &user.permissions)
-        .into_iter()
-        .filter(|i| i.per_operator)
-        .map(|i| PreferenceLink {
-            label: shell.tt(&i.label),
-            description: shell.tt(&i.description),
-            href: i.path(&state.admin_path),
-        })
-        .collect();
+    let switched = state.switches().await;
+    let items: Vec<PreferenceLink> =
+        visible_settings(&state.settings, &user.permissions, &switched)
+            .into_iter()
+            .filter(|i| i.per_operator)
+            .map(|i| PreferenceLink {
+                label: shell.tt(&i.label),
+                description: shell.tt(&i.description),
+                href: i.path(&state.admin_path),
+            })
+            .collect();
     let own = OwnMenu::load(&state, user.user.id).await;
     let chosen = |key: &str| -> String {
         own.moves
@@ -7318,6 +7467,7 @@ async fn preferences_form(
             i.permission
                 .as_deref()
                 .is_none_or(|p| user.permissions.allows(p))
+                && switched.allows(i.switch.as_deref())
         })
         .map(|i| MenuEntryView {
             key: i.key.clone(),
@@ -7327,7 +7477,7 @@ async fn preferences_form(
         })
         .collect();
     menu_entries.extend(
-        visible_settings(&state.settings, &user.permissions)
+        visible_settings(&state.settings, &user.permissions, &switched)
             .into_iter()
             .filter(|i| !i.per_operator)
             .map(|i| MenuEntryView {
@@ -8058,6 +8208,7 @@ fn builtin_resources() -> Vec<Resource> {
             preview: None,
             abilities: records::RecordAbilities::off(),
             menu: nav::Placement::default(),
+            switch: None,
         },
         Resource {
             base_path: "/roles".to_string(),
@@ -8076,6 +8227,7 @@ fn builtin_resources() -> Vec<Resource> {
             preview: None,
             abilities: records::RecordAbilities::off(),
             menu: nav::Placement::default(),
+            switch: None,
         },
         resource!("descriptors/groups.yaml"),
         resource!("descriptors/audit-log.yaml"),
@@ -8441,11 +8593,12 @@ fn page_tabs(
     items: &[settings::SettingsItem],
     admin_path: &str,
     perms: &PermissionSet,
+    switches: &switches::Switches,
     path: &str,
     tr: &Translator,
 ) -> Vec<PageTab> {
     let Some(item) = items.iter().find(|i| {
-        operator_can_see(i, perms)
+        operator_can_see(i, perms, switches)
             && i.tabs
                 .iter()
                 .any(|t| path == format!("{admin_path}{}", t.link))
@@ -8454,7 +8607,7 @@ fn page_tabs(
     };
     item.tabs
         .iter()
-        .filter(|t| t.permission.as_deref().is_none_or(|p| perms.allows(p)))
+        .filter(|t| tab_open(item, t, perms, switches))
         .map(|t| {
             let href = format!("{admin_path}{}", t.link);
             PageTab {
@@ -8563,6 +8716,7 @@ mod tests {
             preview: None,
             abilities: records::RecordAbilities::off(),
             menu: nav::Placement::default(),
+            switch: None,
         }
     }
 
@@ -8932,6 +9086,7 @@ mod tests {
             navigation_editor: true,
             config_moves: Arc::default(),
             settings: Arc::new(Vec::new()),
+            switch_regs: Arc::new(Vec::new()),
             permissions: Arc::new(builtin_permissions()),
             trusted_proxies: Arc::new(Vec::new()),
             icons: Arc::new(laterite_core::icons::IconSet::new()),
@@ -9022,6 +9177,7 @@ mod tests {
             order: 1,
             icon: None,
             permission: permission.map(str::to_string),
+            switch: None,
             link: None,
             fields: Vec::new(),
             route: None,
@@ -9031,6 +9187,7 @@ mod tests {
             counter: Default::default(),
             counter_label: None,
             tab_counters: Default::default(),
+            tab_switches: Default::default(),
         }
     }
 
@@ -9043,7 +9200,8 @@ mod tests {
 
         // An operator without the grant sees only the unpermissioned item.
         let none = PermissionSet::new(false, Vec::<String>::new());
-        let codes: Vec<String> = visible_settings(&items, &none)
+        let on = switches::Switches::all_on();
+        let codes: Vec<String> = visible_settings(&items, &none, &on)
             .into_iter()
             .map(|i| i.code)
             .collect();
@@ -9051,11 +9209,21 @@ mod tests {
 
         // Holding the permission reveals the gated item.
         let granted = PermissionSet::new(false, ["backend.manage_users".to_string()]);
-        assert_eq!(visible_settings(&items, &granted).len(), 2);
+        assert_eq!(visible_settings(&items, &granted, &on).len(), 2);
 
         // A superuser sees everything.
         let superuser = PermissionSet::new(true, Vec::<String>::new());
-        assert_eq!(visible_settings(&items, &superuser).len(), 2);
+        assert_eq!(visible_settings(&items, &superuser, &on).len(), 2);
+
+        // An item under a feature switch that is off is gone, for everyone.
+        let mut switched = items.clone();
+        switched[0].switch = Some("acme.blog.comments".to_string());
+        let off = switches::Switches::all_on().with_state("acme.blog.comments", false);
+        let codes: Vec<String> = visible_settings(&switched, &superuser, &off)
+            .into_iter()
+            .map(|i| i.code)
+            .collect();
+        assert_eq!(codes, ["gated"]);
     }
 
     #[test]
@@ -9070,6 +9238,7 @@ mod tests {
                 &items,
                 "/admin",
                 &superuser,
+                &switches::Switches::all_on(),
                 None,
                 path,
                 &tr,

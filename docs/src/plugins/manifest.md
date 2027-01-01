@@ -1,6 +1,6 @@
 # The Plugin Manifest
 
-A plugin's `plugin.yaml` sits beside its `Cargo.toml` and declares what the plugin is, what it needs, and its permissions, menu entries and settings screens. Its `updates/version.yaml` lists its versions.
+A plugin's `plugin.yaml` sits beside its `Cargo.toml` and declares what the plugin is, what it needs, and its permissions, menu entries, settings screens and feature switches. Its `updates/version.yaml` lists its versions.
 
 ```yaml
 code: acme.blog
@@ -167,7 +167,7 @@ navigation:
     under: acme.blog
 ```
 
-Each entry is written under its key and takes the keys of a [menu item](../admin/navigation.md).
+Each entry is written under its key and takes the keys of a [menu item](../admin/navigation.md), `switch` among them.
 
 ## Declare settings screens
 
@@ -184,6 +184,68 @@ settings:
 
 Each screen is written under its code and takes the keys of a [settings file](../admin/settings.md), without `code`.
 
+## Declare feature switches
+
+```yaml
+switches:
+  acme.blog.comments:
+    label: Comments
+    description: Readers comment on posts.
+  acme.blog.drafts:
+    label: Shared drafts
+    default: false
+navigation:
+  acme.blog.moderation:
+    label: Moderation
+    path: /moderation
+    switch: acme.blog.comments
+```
+
+```yaml
+# descriptors/comments.yaml
+entity: comments
+path: /comments
+title: Comments
+permission: acme.blog.manage
+switch: acme.blog.comments
+```
+
+Key | Description
+--- | ---
+`label` | The switch's name on Settings > Features. Required
+`description` | A line under the label
+`default` | `false` starts it off. Default: `true`
+
+Each key starts with the plugin's `code` and a dot. A switch is turned on and off on Settings > Features, which asks for `backend.manage_features` and writes the audit log.
+
+`switch:` on | While the switch is off
+--- | ---
+A menu entry | Left out of the menu
+A settings screen | Left out of Settings; its page answers `404`
+A resource descriptor | Its menu entry is left out; its pages answer `404`
+`ScreenReg::switch(key)` | Its menu entry is left out; its pages answer `404`
+
+A key that does not start with the plugin's code, or a `switch:` naming a switch nobody declares, stops the start with a message naming it.
+
+## Read a switch
+
+```rust
+use laterite_admin::switches;
+
+if !switches::is_on(ctx.db(), "acme.blog.comments").await {
+    return StatusCode::NOT_FOUND.into_response();
+}
+
+let state = switches::current(&db).await;
+let comments = state.is_on("acme.blog.comments");
+```
+
+Function | Answers
+--- | ---
+`is_on(db, key)` | The switch as set, else its `default`
+`current(db)` | Every switch, read once
+`cached(cache, db)` | Every switch, through the cache
+
 ## Add more from code
 
 ```rust
@@ -191,8 +253,9 @@ fn register(&self, registry: &mut Registry) {
     use laterite_admin::AdminRegistry;
     if cfg!(feature = "reports") {
         registry.add_permission(Permission::new("acme.blog.reports", "Read reports", "Blog"));
+        registry.add_switch(SwitchReg::new("acme.blog.reports", "Reports").off_by_default());
     }
 }
 ```
 
-A permission, menu key or settings code declared in `plugin.yaml` and registered in code stops the plugin from loading, with a message naming it. So does a resource in `descriptors/` that code also registers.
+A permission, menu key, settings code or switch key declared in `plugin.yaml` and registered in code stops the plugin from loading, with a message naming it. So does a resource in `descriptors/` that code also registers.

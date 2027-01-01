@@ -42,6 +42,7 @@ Key | Description
 `path` | Where the resource mounts, under your module's namespace. Required.
 `title` | The navigation label, and the default title of both screens. Required.
 `permission` | The permission gating it. Required once a `form` is present.
+`switch` | A [feature switch](../plugins/manifest.md#declare-feature-switches): while it is off, the menu entry is left out and every page answers `404`. Optional.
 `id_field` | The primary key column. Default `id`.
 `list` | The list screen. Required.
 `form` | The create and edit screen. Optional.

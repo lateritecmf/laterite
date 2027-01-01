@@ -1,0 +1,30 @@
+{% extends "base.html" %}
+{% block title %}{{ shell.t("Features") }} - {{ shell.brand }}{% endblock %}
+{% block content %}
+<div class="lat-toolbar">
+  <h1>{{ shell.t("Features") }}</h1>
+</div>
+<p class="lat-help" style="margin:0 0 16px">{{ shell.t("A feature that is off leaves the menu and Settings, and its pages are not found.") }}</p>
+{% if groups.is_empty() %}
+<p class="lat-help">{{ shell.t("No plugin declares a feature switch.") }}</p>
+{% endif %}
+{% for g in groups %}
+<section class="lat-card" style="margin-bottom:16px">
+<h2 class="lat-card__title">{{ g.name }}</h2>
+<div class="lat-tablewrap">
+  <table class="lat-table lat-features">
+    <thead><tr>
+      <th scope="col">{{ shell.t("Feature") }}</th>
+      <th scope="col">{{ shell.t("Status") }}</th>
+      <th scope="col"><span class="lat-visually-hidden">{{ shell.t("Actions") }}</span></th>
+    </tr></thead>
+    <tbody>
+      {% for s in g.switches %}
+      {% include "_feature_row.html" %}
+      {% endfor %}
+    </tbody>
+  </table>
+</div>
+</section>
+{% endfor %}
+{% endblock %}

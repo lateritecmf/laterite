@@ -59,6 +59,7 @@ Slot | Value | Holds
 `NavItem::ruler(key, section)` | A dividing line there.
 `.primary()` | Draws the entry as its section's main button.
 `.visible_on(key)` | Shows the entry only while the entry with that key, under the same section, is open.
+`.switch(key)` | Shows the entry only while that [feature switch](../plugins/manifest.md#declare-feature-switches) is on. YAML: `switch`.
 
 A resource's entry carries the resource's permission, a screen's its own. A
 duplicate key, `under` naming a key nobody declared, or `after` and `before`
