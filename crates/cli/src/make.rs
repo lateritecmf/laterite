@@ -411,7 +411,7 @@ fn plugin_lib(id: &str, admin: bool) -> String {
     let admin_mod = if admin { "mod admin;\n\n" } else { "" };
     let register = if admin {
         "\n    fn register(&self, registry: &mut Registry) {\n        \
-         use laterite_admin::AdminRegistry;\n        let _ = registry;\n        \
+         // use laterite_admin::AdminRegistry;\n        let _ = registry;\n        \
          // registry.add_resource(admin::thing::resource());\n    }\n"
     } else {
         ""
@@ -1177,6 +1177,10 @@ fn register_in_lib(lib: &Path, entity: &str, declared: bool) -> Result<bool> {
         src.replace(placeholders[0], &permission)
             .replace(placeholders[1], &resource)
             .replace("        let _ = registry;\n", "")
+            .replace(
+                "        // use laterite_admin::AdminRegistry;\n",
+                "        use laterite_admin::AdminRegistry;\n",
+            )
     } else {
         // After the last resource already registered, on its own line.
         let Some(last) = src.rfind("registry.add_resource(admin::") else {
@@ -1808,6 +1812,10 @@ mod tests {
         assert_eq!(read[1].version, "unreleased");
         assert_eq!(read[1].migrations, ["0001_create_posts"]);
         assert!(!lib.contains("let _ = registry;"));
+        assert!(
+            lib.contains("        use laterite_admin::AdminRegistry;\n"),
+            "{lib}"
+        );
         assert!(lib.contains("mod site;"), "{lib}");
         assert!(
             lib.contains("        site::post::register(registry);"),

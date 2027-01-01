@@ -34,7 +34,7 @@ Prompt | Value
 **Database** | PostgreSQL, MySQL/MariaDB or SQLite, and its connection details. Offers to create the database. A `folder` or `git` site uses SQLite without asking.
 **First administrator** | Username, email, password. Not asked for a site of files you edit.
 
-Every prompt has a flag: `--static`, `--content`, `--url`, `--timezone`, `--listen`, `--admin` with `--admin-email`, `--admin-name` and the password in `LAT_NEW_ADMIN_PASSWORD`. A script runs `lat new` without a terminal.
+Every prompt has a flag: `--application` or `--static`, `--database`, `--content`, `--url`, `--timezone`, `--listen`, `--admin` with `--admin-email`, `--admin-name` and the password in `LAT_NEW_ADMIN_PASSWORD`. A script runs `lat new` without a terminal.
 
 ## Serve
 

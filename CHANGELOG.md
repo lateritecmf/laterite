@@ -19,6 +19,9 @@ versions follow [Semantic Versioning](https://semver.org/) as Cargo reads it: be
 
 ### Fixed
 
+- `lat new --application --database sqlite` answers the last two prompts, so a script
+  can scaffold an application without a terminal, as the guide said it could.
+- A plugin from `lat make:plugin --admin` builds without an unused-import warning.
 - The Media tab has a description, shown under its name when it is moved into Settings.
 - A SQLite database from 0.12 starts on 0.13: the migrations table gains its `run` and
   `applied_at` columns; it failed with "no column named run".

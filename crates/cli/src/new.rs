@@ -33,8 +33,17 @@ pub struct NewArgs {
     pub framework_path: Option<PathBuf>,
     /// Scaffold a static website: a theme folder built and previewed with
     /// `lat theme`, no database and no Rust project. Prompted if omitted.
-    #[arg(long)]
+    #[arg(long, conflicts_with = "application")]
     pub r#static: bool,
+    /// Scaffold an application with an admin panel. Prompted if neither this
+    /// nor `--static` is given.
+    #[arg(long)]
+    pub application: bool,
+    /// The database an application uses: `postgres`, `mysql` or `sqlite`.
+    /// SQLite needs nothing more; the others prompt for the server. Prompted
+    /// if omitted.
+    #[arg(long, value_enum)]
+    pub database: Option<Database>,
     /// Install a plugin into the new project, by path or git URL; repeatable.
     /// A static website gets a Cargo project with its first plugin.
     #[arg(long = "plugin", value_name = "SOURCE")]
@@ -105,7 +114,7 @@ pub async fn run(args: NewArgs) -> Result<()> {
         );
     }
 
-    let static_site = args.r#static || !ask_application(&theme)?;
+    let static_site = args.r#static || (!args.application && !ask_application(&theme)?);
     let (display_name, name) = app_meta(&theme, args.name.clone())?;
     let dir = PathBuf::from(&name);
     if dir.exists() {
@@ -167,7 +176,7 @@ pub async fn run(args: NewArgs) -> Result<()> {
     // asks nothing; the database shape asks where the content lives.
     let conn = match site.as_ref().map(|s| s.content) {
         Some(Content::Folder) | Some(Content::Git) => sqlite_connection(),
-        _ => connection(&theme, &name)?,
+        _ => connection(&theme, &name, args.database)?,
     };
 
     // Scaffold first so the app's storage directory exists before a SQLite
@@ -321,6 +330,17 @@ fn ask_application(theme: &ColorfulTheme) -> Result<bool> {
         .default(0)
         .interact()?
         == 0)
+}
+
+/// The database `lat new --database` names.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, clap::ValueEnum)]
+pub enum Database {
+    /// PostgreSQL.
+    Postgres,
+    /// MySQL or MariaDB.
+    Mysql,
+    /// A SQLite file under `storage/`.
+    Sqlite,
 }
 
 /// Where a static website's content lives.
@@ -560,16 +580,21 @@ fn match_zone<'a>(zones: &[&'a str], name: &str) -> Option<&'a str> {
     zones.iter().copied().find(|&z| z == name)
 }
 
-fn connection(theme: &ColorfulTheme, app: &str) -> Result<Connection> {
-    let backend = match Select::with_theme(theme)
-        .with_prompt("Database")
-        .items(&["PostgreSQL", "MySQL / MariaDB", "SQLite"])
-        .default(0)
-        .interact()?
-    {
-        0 => DbBackend::Postgres,
-        1 => DbBackend::Mysql,
-        _ => DbBackend::Sqlite,
+fn connection(theme: &ColorfulTheme, app: &str, chosen: Option<Database>) -> Result<Connection> {
+    let backend = match chosen {
+        Some(Database::Postgres) => DbBackend::Postgres,
+        Some(Database::Mysql) => DbBackend::Mysql,
+        Some(Database::Sqlite) => DbBackend::Sqlite,
+        None => match Select::with_theme(theme)
+            .with_prompt("Database")
+            .items(&["PostgreSQL", "MySQL / MariaDB", "SQLite"])
+            .default(0)
+            .interact()?
+        {
+            0 => DbBackend::Postgres,
+            1 => DbBackend::Mysql,
+            _ => DbBackend::Sqlite,
+        },
     };
 
     match backend {
@@ -820,7 +845,7 @@ fn scaffold(
         }
         None => {
             write(dir.join(".gitignore"), GITIGNORE)?;
-            write(dir.join("README.md"), &readme(display_name))?;
+            write(dir.join("README.md"), &readme(display_name, listen))?;
         }
     }
     // Track the otherwise-empty storage directory, but not its contents.
@@ -1516,7 +1541,7 @@ const GITIGNORE: &str = r#"/target
 !/storage/.gitkeep
 "#;
 
-fn readme(name: &str) -> String {
+fn readme(name: &str, listen: &str) -> String {
     format!(
         r#"# {name}
 
@@ -1526,7 +1551,7 @@ A Laterite application.
 
     cargo run
 
-Then open http://127.0.0.1:8080/admin and sign in.
+Then open http://{listen}/admin and sign in.
 
 ## Configuration
 
